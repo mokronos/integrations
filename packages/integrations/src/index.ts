@@ -39,6 +39,7 @@ export {
   httpsOnlyUrlPolicy,
   isLoopbackHostname,
   isPrivateHostname,
+  isPublicAddress,
   parseDestination,
   parseEndpoint,
   UrlPolicy,
