@@ -10,7 +10,7 @@ import { checkedFetch, DestinationRefused } from "../src/egress/egress.ts"
 import type { Connect } from "../src/egress/egress.ts"
 import { nativeConnect } from "../src/egress/native.ts"
 import type { AddressLookup } from "../src/egress/native.ts"
-import { AllowedOrigin, defaultUrlPolicy, parseDestination } from "../src/egress/url-policy.ts"
+import { AllowedOrigin, defaultUrlPolicy, exemptHostname, parseDestination } from "../src/egress/url-policy.ts"
 
 const reachable = (url: string, policy = defaultUrlPolicy) => parseDestination(url, policy) !== undefined
 
@@ -38,6 +38,38 @@ describe("the URL policy", () => {
       reachable("http://nas.lan:8081/api", nas),
       reachable("http://127.0.0.1:4788/mcp", nas)
     ]).toEqual([true, true, true, false, false])
+  })
+
+  it("allows the names below a *. origin, on its scheme and port only", () => {
+    const zone = {
+      allowLoopbackHttp: false,
+      allowedOrigins: [AllowedOrigin.make("https://*.int.example.com"), AllowedOrigin.make("http://*.lan:8080")]
+    }
+    expect({
+      exempt: [
+        "mcp.int.example.com",
+        "a.b.int.example.com",
+        "MCP.int.example.com.",
+        "int.example.com",
+        "evil-int.example.com",
+        "int.example.com.evil.net"
+      ].map((host) => exemptHostname(host, zone)),
+      reachable: [
+        "http://nas.lan:8080/api",
+        "http://nas.lan:8081/api",
+        "http://lan:8080/api",
+        "http://mcp.int.example.com/"
+      ].map((url) => reachable(url, zone))
+    }).toEqual({ exempt: [true, true, true, false, false, false], reachable: [true, false, false, false] })
+  })
+
+  it("accepts *. only as the whole first label of an origin's host", () => {
+    const valid = Schema.is(AllowedOrigin)
+    expect(
+      ["https://*.int.example.com", "https://*", "https://*.", "https://a*.example.com", "https://*.*.example.com"].map(
+        valid
+      )
+    ).toEqual([true, false, false, false, false])
   })
 })
 

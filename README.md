@@ -109,8 +109,11 @@ The gateway only fetches public HTTPS destinations on a user's behalf (OAuth
 discovery and tokens, MCP servers, OpenAPI specs and calls, approval webhooks),
 plus plain HTTP to loopback. Private, link-local and internal addresses are
 refused, including names that resolve to them and redirects that lead to them.
-To reach an internal service, list its exact origin, comma-separated, in
-`INTEGRATIONS_URL_ALLOWED_ORIGINS` (for example `http://nas.lan:8080`). Set
+To reach an internal service, list its origin, comma-separated, in
+`INTEGRATIONS_URL_ALLOWED_ORIGINS` (for example `http://nas.lan:8080`). An
+origin whose host starts with `*.` covers every name below that domain, on its
+scheme and port only: `https://*.int.example.com` lets the gateway reach the
+internal services of a zone you control over HTTPS. Set
 `INTEGRATIONS_URL_ALLOW_LOOPBACK_HTTP=false` to refuse loopback too.
 
 ### Docker

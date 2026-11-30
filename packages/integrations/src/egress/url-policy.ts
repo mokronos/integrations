@@ -12,19 +12,24 @@ export const isLoopbackHostname = (hostname: string): boolean => {
   )
 }
 
-/** An exact HTTP(S) origin, port included: no path, credentials, wildcard, query or fragment. */
+/** Leads a host pattern that stands for every name below the rest of it. */
+const wildcardLabel = "*."
+
+/**
+ * An HTTP(S) origin, port included: no path, credentials, query or fragment.
+ * Its host is exact, or `*.` and a domain for every name below that domain.
+ */
 export const AllowedOrigin = Schema.String.check(
   Schema.makeFilter(
     (value) => {
       const url = URL.parse(value)
-      return (
-        url !== null &&
-        (url.protocol === "http:" || url.protocol === "https:") &&
-        !url.hostname.includes("*") &&
-        url.origin === value
-      )
+      if (url === null || (url.protocol !== "http:" && url.protocol !== "https:") || url.origin !== value) return false
+      const domain = url.hostname.startsWith(wildcardLabel) ? url.hostname.slice(wildcardLabel.length) : url.hostname
+      return domain !== "" && !domain.includes("*")
     },
-    { message: "Expected an exact http(s) origin without a trailing slash" }
+    {
+      message: "Expected an http(s) origin without a trailing slash, its host exact or *.<domain>"
+    }
   )
 ).pipe(Schema.brand("AllowedOrigin"))
 export type AllowedOrigin = typeof AllowedOrigin.Type
@@ -32,7 +37,7 @@ export type AllowedOrigin = typeof AllowedOrigin.Type
 /**
  * Where the gateway may send requests on a user's behalf. HTTPS to public
  * hosts always; plain HTTP to loopback when allowed; anything else private
- * only through an exact origin the operator named.
+ * only through an origin the operator named.
  */
 export const UrlPolicy = Schema.Struct({
   allowLoopbackHttp: Schema.Boolean,
@@ -103,7 +108,23 @@ export const isPrivateHostname = (hostname: string): boolean => {
   return internalSuffixes.some((suffix) => host.endsWith(suffix))
 }
 
-const explicitlyAllowed = (url: URL, policy: UrlPolicy) => policy.allowedOrigins.some((origin) => origin === url.origin)
+const hostMatches = (pattern: string, hostname: string): boolean => {
+  const host = hostname.toLowerCase().replace(/\.$/, "")
+  if (!pattern.startsWith(wildcardLabel)) return host === pattern
+  const suffix = pattern.slice(wildcardLabel.length - 1)
+  return host.length > suffix.length && host.endsWith(suffix)
+}
+
+const explicitlyAllowed = (url: URL, policy: UrlPolicy) =>
+  policy.allowedOrigins.some((origin) => {
+    const allowed = URL.parse(origin)
+    return (
+      allowed !== null &&
+      allowed.protocol === url.protocol &&
+      allowed.port === url.port &&
+      hostMatches(allowed.hostname, url.hostname)
+    )
+  })
 
 /** An absolute http(s) URL the transport rules accept; no userinfo or fragment. */
 export const parseEndpoint = (value: string, policy: UrlPolicy): URL | undefined => {
@@ -127,7 +148,10 @@ export const parseDestination = (value: string, policy: UrlPolicy): URL | undefi
 
 /** The hostname an operator exception names, which a connection-time check sees without the origin. */
 export const exemptHostname = (hostname: string, policy: UrlPolicy): boolean =>
-  policy.allowedOrigins.some((origin) => URL.parse(origin)?.hostname === hostname)
+  policy.allowedOrigins.some((origin) => {
+    const pattern = URL.parse(origin)?.hostname
+    return pattern !== undefined && hostMatches(pattern, hostname)
+  })
 
 /** Whether a resolved address may be connected to under `policy`. */
 export const permittedAddress = (address: string, policy: UrlPolicy): boolean =>
