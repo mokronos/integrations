@@ -8,7 +8,7 @@ import type {
   FakeAuthorizationServer,
   FakeAuthorizationServerOptions
 } from "@integragents/integrations/test-oauth-server"
-import { prepareFlow } from "../src/connection-oauth/flows.ts"
+import { prepareFlow, startRemoteAuthorization } from "../src/connection-oauth/flows.ts"
 import { testEncryption } from "./fixtures.ts"
 
 const services = integrationLayer({ encryption: testEncryption, blobs: BlobStore.sqlLayer }).pipe(
@@ -68,6 +68,23 @@ describe("choosing the OAuth client", () => {
           clientId: "https://gateway.example/v1/oauth/client-metadata.json",
           registrations: 0
         })
+      })
+    ).pipe(Effect.provide(services))
+  )
+
+  it.effect("registers where the host's public URL is out of the server's reach, though it accepts the document", () =>
+    withServer({ cimd: true }, (fake) =>
+      Effect.gen(function* () {
+        yield* startRemoteAuthorization({
+          integration: "provider",
+          connection: "default",
+          authMethod: oauthMethod(fake),
+          publicUrl: "https://gateway.example",
+          clientMetadataDocument: false
+        })
+        expect(fake.registrations.map((registration) => registration["redirect_uris"])).toEqual([
+          ["https://gateway.example/v1/oauth/callback"]
+        ])
       })
     ).pipe(Effect.provide(services))
   )

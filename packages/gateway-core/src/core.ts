@@ -32,6 +32,11 @@ export interface GatewayCoreOptions {
   readonly blobs: Layer.Layer<BlobStore, never, SqlClient.SqlClient>
   /** Where OAuth callbacks and approval links resolve to, read when needed. */
   readonly publicUrlOf?: () => string | undefined
+  /**
+   * Whether authorization servers can fetch the client metadata document at the public URL, which they only do from
+   * public addresses. Off, the gateway registers with servers that would accept the document. On when absent.
+   */
+  readonly clientMetadataDocument?: boolean
   /** Completes OAuth on a host-owned loopback listener when there is no public URL. */
   readonly authorizeLocally?: LocalAuthorizer
   /** Bring the tables up to date on start. Off when the host runs the migrations itself. */
@@ -52,7 +57,7 @@ export interface GatewayCoreOptions {
 }
 
 const oauthSessionsLayer = (
-  options: Pick<GatewayCoreOptions, "publicUrlOf" | "authorizeLocally">
+  options: Pick<GatewayCoreOptions, "publicUrlOf" | "clientMetadataDocument" | "authorizeLocally">
 ): Layer.Layer<OAuthFlowSessions, never, SqlClient.SqlClient | GatewayStoreService | GatewayEvents | OAuthOperations> =>
   Layer.effect(
     OAuthFlowSessions,
@@ -73,6 +78,7 @@ const oauthSessionsLayer = (
                 )
             },
             ...whenPresent("publicUrlOf", options.publicUrlOf),
+            ...whenPresent("clientMetadataDocument", options.clientMetadataDocument),
             ...whenPresent("authorizeLocally", options.authorizeLocally),
             onConnected: (session) =>
               session.bindingTenant === undefined ||

@@ -277,11 +277,15 @@ export type RemoteAuthorization =
   | { readonly status: "connected"; readonly connection: Connection }
 
 export const startRemoteAuthorization = Effect.fn("OAuth.startRemote")(function* (
-  input: AuthorizationRequest & { readonly publicUrl: string }
+  input: AuthorizationRequest & { readonly publicUrl: string; readonly clientMetadataDocument?: boolean }
 ): Effect.fn.Return<RemoteAuthorization, OAuthFlowError, OAuthOperations> {
   const options = yield* decodeAuthorizationRequest(input)
   const origin = trimmedOrigin(input.publicUrl)
-  const prepared = yield* prepareFlow(options, `${origin}${oauthCallbackPath}`, origin)
+  const prepared = yield* prepareFlow(
+    options,
+    `${origin}${oauthCallbackPath}`,
+    input.clientMetadataDocument === false ? undefined : origin
+  )
   if (prepared.status === "connected") {
     return { status: "connected", connection: prepared.connection }
   }

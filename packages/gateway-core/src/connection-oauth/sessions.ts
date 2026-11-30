@@ -195,6 +195,8 @@ export interface OAuthSessions {
 export interface OAuthSessionsOptions {
   readonly publicUrl?: string
   readonly publicUrlOf?: () => string | undefined
+  /** Whether authorization servers can fetch the client metadata document at the public URL; on when absent. */
+  readonly clientMetadataDocument?: boolean
   /** Completes flows on a host-owned listener when no public URL is configured. */
   readonly authorizeLocally?: LocalAuthorizer
   readonly store?: OAuthSessionStore
@@ -283,6 +285,7 @@ export const createOAuthSessions = (
           ...owner,
           authMethod: input.authMethod,
           publicUrl,
+          ...whenPresent("clientMetadataDocument", options.clientMetadataDocument),
           ...whenPresent("clientId", client.clientId),
           ...whenPresent("clientSecret", client.clientSecret),
           ...whenPresent("timeoutMs", input.timeoutMs)
