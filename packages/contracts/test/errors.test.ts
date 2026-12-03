@@ -1,6 +1,14 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Schema } from "effect"
-import { describeError, GatewayError, NotFound, presentError, ToolCallFailed } from "../src/errors.ts"
+import {
+  describeError,
+  DiscoveryFailed,
+  GatewayError,
+  McpServerFailed,
+  NotFound,
+  presentError,
+  ToolCallFailed
+} from "../src/errors.ts"
 
 const encode = Schema.encodeSync(GatewayError)
 const decode = Schema.decodeUnknownSync(GatewayError)
@@ -38,5 +46,34 @@ describe("gateway errors on the wire", () => {
         "Code: ToolCallFailed (HTTP 502); retryable: no"
       ].join("\n")
     )
+  })
+
+  it("name an MCP server by its host and leave the endpoint and each probe's reason to their fields", () => {
+    const server = encode(
+      new McpServerFailed({
+        endpoint: "https://mcp.example.com/v1/mcp?workspace=7",
+        reason: "unavailable",
+        status: 503,
+        detail: "HTTP 503"
+      })
+    )
+    const unrecognized = encode(
+      new DiscoveryFailed({
+        url: "https://docs.example.com/api",
+        reason: "not-recognized",
+        mcp: "HTTP 404",
+        openapi: "the document is HTML"
+      })
+    )
+
+    expect(server).toMatchObject({
+      endpoint: "https://mcp.example.com/v1/mcp?workspace=7",
+      message: "MCP server mcp.example.com: HTTP 503"
+    })
+    expect(unrecognized).toMatchObject({
+      mcp: "HTTP 404",
+      openapi: "the document is HTML",
+      message: "https://docs.example.com/api is neither an MCP endpoint nor an OpenAPI document"
+    })
   })
 })

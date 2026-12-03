@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { OAuthFailureReason, UpstreamFailure } from "@integragents/contracts"
+import { OAuthFailureReason, serverHost, UpstreamFailure } from "@integragents/contracts"
 
 export class StorageError extends Schema.TaggedError<StorageError>()("StorageError", {
   message: Schema.String,
@@ -59,7 +59,7 @@ export class McpError extends Schema.TaggedError<McpError>()("McpError", {
   cause: Schema.optional(Schema.Defect())
 }) {
   override get message(): string {
-    return `MCP endpoint ${this.endpoint} failed: ${this.detail}`
+    return `MCP server ${serverHost(this.endpoint)}: ${this.detail}`
   }
 }
 
