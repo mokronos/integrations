@@ -264,7 +264,7 @@ describe("gateway approval settlement", () => {
 
       expect(decided.status).toBe(200)
       expect(decided.body["results"]).toMatchObject([
-        { id: first, status: "refused" },
+        { id: first, status: "refused", failure: { _tag: "ApprovalConflict", approval: first, state: "decided" } },
         { id: second, status: "decided", approval: { status: "approved" } }
       ])
       expect(calls.map((entry) => entry.input)).toEqual([{ to: "d@e.f", subject: "Launch" }])

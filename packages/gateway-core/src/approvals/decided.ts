@@ -1,6 +1,6 @@
 import { Effect } from "effect"
 import type { InvocationOutcome } from "@integragents/contracts"
-import { whenTrue } from "@integragents/contracts"
+import { whenPresent, whenTrue } from "@integragents/contracts"
 import type { ApprovalId, PendingApproval, ProfileId, TenantId } from "../domain.ts"
 import type { GatewayStore, SettledApproval } from "../store/index.ts"
 
@@ -17,7 +17,7 @@ export const approvalOutcome = (approval: PendingApproval): ApprovalOutcome | un
             result: approval.result,
             ...whenTrue(approval.attachments.length > 0, () => ({ attachments: approval.attachments }))
           }
-        : { status: "failed", message: approval.error }
+        : { status: "failed", message: approval.error, ...whenPresent("error", approval.failure ?? undefined) }
     case "denied":
       return {
         status: "denied",

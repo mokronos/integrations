@@ -1,8 +1,9 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Clock, Effect, Fiber, Layer } from "effect"
+import { Clock, Effect, Fiber, Layer, Predicate } from "effect"
 import { TestClock } from "effect/testing"
 import { IdempotencyKey, whenPresent, whenPresentMap } from "@integragents/contracts"
 import {
+  HostToolError,
   HostTools,
   Integrations,
   McpClient,
@@ -77,17 +78,19 @@ const unusedMcp = Layer.succeed(McpClient, {
   callTool: () => Effect.die("unused")
 })
 
-/** The real integration host with a sandbox integration whose commands land in `seen`. */
+/** The real integration host with a sandbox integration whose commands land in `seen`; `fail` fails. */
 const hostLayer = (seen: Array<HostToolInvocation>) =>
   Layer.mergeAll(
     stubbedLayer(Layer.mergeAll(unusedMcp, OpenApiInvoker.unavailableTestLayer)).pipe(
       Layer.provide(
         HostTools.layer({
           execute: (invocation) =>
-            Effect.sync((): Json => {
-              seen.push(invocation)
-              return { exitCode: 0, ran: invocation.arguments }
-            })
+            Predicate.hasProperty(invocation.arguments, "command") && invocation.arguments.command === "fail"
+              ? Effect.fail(new HostToolError({ handler: invocation.handler, detail: "disk full" }))
+              : Effect.sync((): Json => {
+                  seen.push(invocation)
+                  return { exitCode: 0, ran: invocation.arguments }
+                })
         })
       )
     ),
@@ -190,6 +193,32 @@ describe("host tools through the gateway", () => {
           ["succeeded", "approved", "approved by operator@example.com"]
         ].toSorted()
       )
+    }).pipe(Effect.provide(hostLayer(seen)))
+  })
+
+  it.effect("an approved call that fails keeps its failure, on the approval and for the caller's repeat", () => {
+    const seen: Array<HostToolInvocation> = []
+    return Effect.gen(function* () {
+      const { dependencies, invoke } = yield* harness({ decision: "require_approval" })
+      const pending = yield* invoke("fail")
+      if (pending.status !== "pending") return yield* Effect.die(`expected pending, got ${pending.status}`)
+
+      const { approval, outcome } = yield* approveApproval(dependencies, {
+        tenantId: defaultTenantId,
+        id: pending.approvalId,
+        decidedBy: "ann"
+      })
+      const repeat = yield* invoke("fail")
+
+      const failure = {
+        _tag: "ToolCallFailed",
+        tool: "run_command",
+        reason: "tool_error",
+        detail: "run_command: disk full"
+      }
+      expect(outcome).toMatchObject({ status: "failed", error: failure })
+      expect(approval).toMatchObject({ error: outcome.status === "failed" ? outcome.message : null, failure })
+      expect(repeat).toEqual(outcome)
     }).pipe(Effect.provide(hostLayer(seen)))
   })
 

@@ -286,5 +286,12 @@ export const gatewayMigrations: ReadonlyArray<Migration> = [
     statements: [
       "ALTER TABLE `gateway_api_key` ADD `subject_id` text REFERENCES gateway_subject(id);"
     ]
+  },
+  {
+    id: 26,
+    name: "0026_calm_chat",
+    statements: [
+      "ALTER TABLE `gateway_pending_approval` ADD `failure` text;"
+    ]
   }
 ]

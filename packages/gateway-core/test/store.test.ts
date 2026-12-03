@@ -93,6 +93,7 @@ describe("gateway store", () => {
         result: null,
         attachments: null,
         error: null,
+        failure: null,
         collected_at: null
       })
       const approval = yield* approvalOf(row, (sealed) => sealed)

@@ -1,5 +1,5 @@
 import { Context, Effect, Layer, Schema } from "effect"
-import { Attachment } from "@integragents/contracts"
+import { Attachment, GatewayError } from "@integragents/contracts"
 import {
   ApprovalId,
   ApprovalRuleId,
@@ -100,6 +100,8 @@ export interface ApprovalStore {
     readonly result: typeof Schema.Json.Type | null
     readonly attachments?: ReadonlyArray<Attachment>
     readonly error: string | null
+    /** The typed failure behind `error`, when the approved call failed. */
+    readonly failure?: GatewayError
   }): Effect.Effect<boolean, GatewayStoreError>
   /**
    * Settles every execution claimed at or before `claimedBefore` that never
@@ -136,6 +138,7 @@ export const ApprovalRow = Schema.Struct({
   result: Schema.NullOr(Schema.String),
   attachments: Schema.NullOr(Schema.String),
   error: Schema.NullOr(Schema.String),
+  failure: Schema.NullOr(Schema.String),
   collected_at: NullableMillis
 })
 type ApprovalRow = typeof ApprovalRow.Type
@@ -176,6 +179,10 @@ export const approvalOf = (row: ApprovalRow, open: (sealed: string) => string) =
           ? []
           : yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(Attachment)))(open(row.attachments)),
       error: row.error,
+      failure:
+        row.failure === null
+          ? null
+          : yield* Schema.decodeUnknownEffect(Schema.fromJsonString(GatewayError))(open(row.failure)),
       collectedAt: row.collected_at
     }
     return approval
@@ -452,9 +459,13 @@ export class ApprovalStoreService extends Context.Service<ApprovalStoreService, 
           operation(
             "settleApproval",
             Effect.gen(function* () {
+              const failure =
+                input.failure === undefined
+                  ? null
+                  : db.seal(yield* Schema.encodeEffect(Schema.fromJsonString(GatewayError))(input.failure))
               const settled = yield* settledRows(
                 `UPDATE gateway_pending_approval
-                SET status = ?, decided_at = ?, decided_by = ?, result = ?, attachments = ?, error = ?
+                SET status = ?, decided_at = ?, decided_by = ?, result = ?, attachments = ?, error = ?, failure = ?
               WHERE tenant_id = ? AND id = ? AND status = ?
               RETURNING *`,
                 [
@@ -466,6 +477,7 @@ export class ApprovalStoreService extends Context.Service<ApprovalStoreService, 
                     ? null
                     : db.seal(JSON.stringify(input.attachments)),
                   input.error,
+                  failure,
                   input.tenantId,
                   input.id,
                   input.status === "approved" ? "executing" : "pending"
