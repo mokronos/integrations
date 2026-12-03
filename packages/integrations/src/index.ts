@@ -88,6 +88,7 @@ export {
   EventsRefusal,
   EventsRefused,
   failureDetails,
+  fromOAuthError,
   InvocationError,
   InvocationFailure,
   McpError,

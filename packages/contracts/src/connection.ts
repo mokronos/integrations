@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import { GatewayError } from "./errors.ts"
 import { ConnectionName, IntegrationSlug, ConnectionOwner } from "./vocabulary.ts"
 
 export const Connection = Schema.Struct({
@@ -16,6 +17,9 @@ export const Connection = Schema.Struct({
   missingOAuthScopes: Schema.optional(Schema.Array(Schema.String)),
   expiresAt: Schema.optional(Schema.NullOr(Schema.Number)),
   status: Schema.Literals(["connected", "reauthorization_required"]),
-  error: Schema.optional(Schema.String)
+  /** Why the connection needs authorizing again, as a person reads it. */
+  error: Schema.optional(Schema.String),
+  /** The failure behind `error`, with its hint and fields, when it is one a caller can act on. */
+  failure: Schema.optional(GatewayError)
 })
 export type Connection = typeof Connection.Type

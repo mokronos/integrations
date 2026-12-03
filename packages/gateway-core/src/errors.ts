@@ -7,8 +7,8 @@ import {
   whenPresent
 } from "@integragents/contracts"
 import type { DiscoveryFailed, IntegrationError, OAuthStage, RegistryUnavailable } from "@integragents/contracts"
-import { fromInvocationError } from "@integragents/integrations"
-import type { IntegrationFailure, OAuthError, StorageError } from "@integragents/integrations"
+import { fromInvocationError, fromOAuthError } from "@integragents/integrations"
+import type { IntegrationFailure, StorageError } from "@integragents/integrations"
 import type { OAuthFlowError } from "./connection-oauth/flows.ts"
 
 /** A failure a caller can act on; storage failures are not, and leave as a trace id instead. */
@@ -19,10 +19,8 @@ export type CallerFailure =
   | RegistryUnavailable
   | IntegrationError
 
-const oauthStageOf = (stage: OAuthError["stage"] | OAuthFlowError["stage"]): OAuthStage => {
+const oauthStageOf = (stage: OAuthFlowError["stage"]): OAuthStage => {
   switch (stage) {
-    case "complete":
-      return "exchange"
     case "client-required":
       return "configure"
     case "timeout":
@@ -33,7 +31,6 @@ const oauthStageOf = (stage: OAuthError["stage"] | OAuthFlowError["stage"]): OAu
     case "start":
     case "callback":
     case "exchange":
-    case "refresh":
       return stage
   }
 }
@@ -67,6 +64,7 @@ export const toGatewayError = (failure: CallerFailure, integration?: string): In
         detail: `${failure.method} (${failure.refusal}): ${failure.detail}`
       })
     case "OAuthError":
+      return fromOAuthError(failure, integration ?? "the integration")
     case "OAuthFlowError":
       return new OAuthFailed({
         integration: integration ?? "the integration",

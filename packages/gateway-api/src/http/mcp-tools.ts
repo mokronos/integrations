@@ -4,7 +4,9 @@ import {
   ApprovalId,
   asJson,
   blobHandleKey,
+  Connection,
   ConnectionName,
+  IntegrationOverview,
   IntegrationSearchKind,
   InvalidInput,
   NotFound,
@@ -201,6 +203,8 @@ const mentionsKey = (value: Json, key: string): boolean =>
       : false
 
 const encodeSession = Schema.encodeSync(OAuthSessionView)
+const encodeOverview = Schema.encodeSync(IntegrationOverview)
+const encodeConnection = Schema.encodeSync(Connection)
 
 const filesUnsupported = new NotImplemented({
   feature: `Local file arguments (${localFileKey}) over MCP`,
@@ -403,7 +407,7 @@ const integrationsTool = agentTool({
       ok({
         integrations: integrations.map((integration) =>
           input.verbose === true
-            ? integration
+            ? encodeOverview(integration)
             : {
                 slug: integration.slug,
                 name: integration.name,
@@ -597,9 +601,9 @@ const connectTool = agentTool({
       )
       return ok(
         input.verbose === true
-          ? connected
+          ? { ...connected, connection: encodeConnection(connected.connection) }
           : {
-              connection: connected.connection,
+              connection: encodeConnection(connected.connection),
               toolCount: connected.tools.length
             }
       )
@@ -632,7 +636,9 @@ const connectionsTool = agentTool({
   run: () =>
     Effect.gen(function* () {
       const integrations = yield* Integrations
-      return ok({ connections: yield* capture(integrations.listConnections()) })
+      return ok({
+        connections: (yield* capture(integrations.listConnections())).map((connection) => encodeConnection(connection))
+      })
     })
 })
 

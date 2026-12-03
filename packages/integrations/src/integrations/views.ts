@@ -1,6 +1,7 @@
 import { Effect, Schema } from "effect"
 import { connectionAddress, whenPresent } from "@integragents/contracts"
 import { Connection, Integration, Tool, ToolSummary } from "@integragents/contracts"
+import type { GatewayError } from "@integragents/contracts"
 import type { ConnectionRecord, IntegrationRecord } from "../catalog/store.ts"
 import { StorageError } from "../errors.ts"
 import type { Tool as IntegrationTool } from "../tool.ts"
@@ -28,6 +29,7 @@ export const toConnection = (
     readonly status: "connected" | "reauthorization_required"
     readonly expiresAt?: number
     readonly error?: string
+    readonly failure?: GatewayError
   } = { status: "connected" }
 ): Effect.Effect<Connection, StorageError> =>
   Schema.decodeUnknownEffect(Connection)({
@@ -49,7 +51,8 @@ export const toConnection = (
     missingOAuthScopes: [],
     expiresAt: health.expiresAt ?? null,
     status: health.status,
-    ...whenPresent("error", health.error)
+    ...whenPresent("error", health.error),
+    ...whenPresent("failure", health.failure)
   }).pipe(
     Effect.mapError((cause) => new StorageError({ message: `Could not describe connection ${record.name}`, cause }))
   )

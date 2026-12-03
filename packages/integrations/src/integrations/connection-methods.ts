@@ -1,5 +1,5 @@
 import { Clock, Duration, Effect, Option } from "effect"
-import { connectionAddress, InvalidInput, whenPresent } from "@integragents/contracts"
+import { connectionAddress, InvalidInput, OAuthReconnectRequired, whenPresent } from "@integragents/contracts"
 import type {
   ConnectionName,
   ConnectionOwner,
@@ -13,6 +13,8 @@ import { AuthTemplateSlug, gatewayOAuthClientSlug, OAuthClientSlug } from "../ca
 import { CatalogStore } from "../catalog/store.ts"
 import type { ConnectionRecord, IntegrationRecord } from "../catalog/store.ts"
 import type { Tool as IntegrationTool } from "../tool.ts"
+import { fromOAuthError } from "../errors.ts"
+import type { OAuthError, StorageError } from "../errors.ts"
 import { McpClient } from "../mcp/client.ts"
 import { OAuthFlows } from "../oauth/flows.ts"
 import { SpecCache } from "../openapi/cache.ts"
@@ -274,18 +276,23 @@ export const connectionMethods = (access: ConnectionAccess) =>
         } = {}
       ) {
         const records = yield* store.listConnections(filter)
+        const reauthorize = (record: ConnectionRecord, failure: OAuthReconnectRequired | OAuthError | StorageError) => {
+          const presented = failure._tag === "OAuthError" ? fromOAuthError(failure, record.integration) : failure
+          return toConnection(record, {
+            status: "reauthorization_required",
+            error: presented.message,
+            // A storage failure is the gateway's own, not one the caller can act on.
+            ...whenPresent("failure", presented._tag === "StorageError" ? undefined : presented)
+          })
+        }
         return yield* Effect.forEach(
           records,
           (record) => {
             if (record.provider !== "oauth") return toConnection(record)
+            const lapsed = new OAuthReconnectRequired({ integration: record.integration, connection: record.name })
             const client = record.oauthClient
             const clientOwner = record.oauthClientOwner
-            if (client === undefined || clientOwner === undefined) {
-              return toConnection(record, {
-                status: "reauthorization_required",
-                error: `${record.integration}/${record.name} is an OAuth connection with no client recorded`
-              })
-            }
+            if (client === undefined || clientOwner === undefined) return reauthorize(record, lapsed)
             return oauth
               .accessToken({
                 owner: record.owner,
@@ -297,11 +304,7 @@ export const connectionMethods = (access: ConnectionAccess) =>
               .pipe(
                 Effect.flatMap(
                   Option.match({
-                    onNone: () =>
-                      toConnection(record, {
-                        status: "reauthorization_required",
-                        error: `${record.integration}/${record.name} has no OAuth grant. Connect it again.`
-                      }),
+                    onNone: () => reauthorize(record, lapsed),
                     onSome: (access) =>
                       toConnection(record, {
                         status: "connected",
@@ -309,12 +312,7 @@ export const connectionMethods = (access: ConnectionAccess) =>
                       })
                   })
                 ),
-                Effect.catch((cause) =>
-                  toConnection(record, {
-                    status: "reauthorization_required",
-                    error: cause.message
-                  })
-                )
+                Effect.catch((cause) => reauthorize(record, cause))
               )
           },
           { concurrency: "unbounded" }
