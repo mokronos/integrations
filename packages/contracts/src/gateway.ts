@@ -253,7 +253,10 @@ export const PendingApproval = Schema.Struct({
   result: Schema.NullOr(Schema.Json),
   /** What the approved call returned beside its result. */
   attachments: Schema.Array(Attachment),
+  /** Why the call failed or was denied, as a person reads it. */
   error: Schema.NullOr(Schema.String),
+  /** The failure behind `error` when the approved call failed, with its hint and fields. */
+  failure: Schema.NullOr(GatewayError),
   collectedAt: Schema.NullOr(Schema.Date)
 })
 export type PendingApproval = typeof PendingApproval.Type
@@ -276,7 +279,8 @@ export const ApprovalVerdict = Schema.Literals(["approve", "deny"])
 export type ApprovalVerdict = typeof ApprovalVerdict.Type
 export const DecidedApproval = Schema.Union([
   Schema.Struct({ id: ApprovalId, status: Schema.Literal("decided"), approval: PendingApproval }),
-  Schema.Struct({ id: ApprovalId, status: Schema.Literal("refused"), error: Schema.String })
+  /** `error` is `failure`'s message. */
+  Schema.Struct({ id: ApprovalId, status: Schema.Literal("refused"), error: Schema.String, failure: GatewayError })
 ])
 export type DecidedApproval = typeof DecidedApproval.Type
 

@@ -1,4 +1,4 @@
-import { whenPresent } from "@integragents/contracts"
+import { PendingApproval, whenPresent } from "@integragents/contracts"
 import { Effect, Option, Predicate, Schema } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { ApprovalId } from "@integragents/gateway-core/domain"
@@ -96,12 +96,14 @@ export const approvalsCommand = Command.make(
     )
 ).pipe(Command.withDescription("List frozen invocations awaiting a decision"))
 
+const encodeApproval = Schema.encodeSync(PendingApproval)
+
 export const approvalCommand = Command.make(
   "approval",
   { id: Argument.String("approval-id"), verbose: verboseFlag() },
   ({ id, verbose }) =>
     gatewayTask((client) => client.delegated.approval({ params: { id: ApprovalId.make(id) } })).pipe(
-      Effect.flatMap((approval) => writeStdoutLine(jsonOutput(approval, verbose)))
+      Effect.flatMap((approval) => writeStdoutLine(jsonOutput(encodeApproval(approval), verbose)))
     )
 ).pipe(Command.withDescription("Read one frozen invocation, as the caller that proposed it"))
 

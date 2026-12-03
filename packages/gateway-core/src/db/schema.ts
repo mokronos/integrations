@@ -326,6 +326,8 @@ export const gatewayPendingApproval = sqliteTable(
     /** What the call returned beside its result, sealed like it. */
     attachments: text("attachments"),
     error: text("error"),
+    /** The typed failure behind an approved call's `error`, sealed like its result. */
+    failure: text("failure"),
     collectedAt: integer("collected_at")
   },
   (table) => [

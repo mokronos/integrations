@@ -1,7 +1,7 @@
 import { Clock, Effect, Option, Schema } from "effect"
 import type { Integrations } from "@integragents/integrations"
 import { ApprovalConflict, argumentPattern, NotFound, whenPresent } from "@integragents/contracts"
-import type { Json } from "@integragents/contracts"
+import type { InvalidInput, Json } from "@integragents/contracts"
 import {
   aliasForConnection,
   ApprovalId,
@@ -177,7 +177,8 @@ export const approveApproval = Effect.fn("Approvals.approve")(function* (
       decidedBy,
       result: outcome.status === "succeeded" ? outcome.result : null,
       ...whenPresent("attachments", outcome.status === "succeeded" ? outcome.attachments : undefined),
-      error: outcome.status === "failed" ? outcome.message : null
+      error: outcome.status === "failed" ? outcome.message : null,
+      ...whenPresent("failure", outcome.status === "failed" ? outcome.error : undefined)
     })
     if (outcome.status === "input-required") yield* store.collectApproval(tenantId, id)
     const settled = yield* store.getApproval(tenantId, id)
@@ -259,6 +260,13 @@ export const decideWaitingApproval = Effect.fn("Approvals.decideWaiting")(functi
   return outcome
 })
 
+const refusedDecision = (id: ApprovalId, failure: ApprovalConflict | InvalidInput | NotFound): DecidedApproval => ({
+  id,
+  status: "refused",
+  error: failure.message,
+  failure
+})
+
 /** One decision applied to many calls; a call that cannot be decided is reported, not fatal. */
 export const decideApprovals = Effect.fn("Approvals.decideMany")(function* (
   dependencies: Parameters<typeof approveApproval>[0],
@@ -286,12 +294,9 @@ export const decideApprovals = Effect.fn("Approvals.decideMany")(function* (
       return decided.pipe(
         Effect.map((approval): DecidedApproval => ({ id, status: "decided", approval })),
         Effect.catchTags({
-          NotFound: ({ message }): Effect.Effect<DecidedApproval> =>
-            Effect.succeed({ id, status: "refused", error: message }),
-          ApprovalConflict: ({ message }): Effect.Effect<DecidedApproval> =>
-            Effect.succeed({ id, status: "refused", error: message }),
-          InvalidInput: ({ message }): Effect.Effect<DecidedApproval> =>
-            Effect.succeed({ id, status: "refused", error: message })
+          NotFound: (failure) => Effect.succeed(refusedDecision(id, failure)),
+          ApprovalConflict: (failure) => Effect.succeed(refusedDecision(id, failure)),
+          InvalidInput: (failure) => Effect.succeed(refusedDecision(id, failure))
         })
       )
     },

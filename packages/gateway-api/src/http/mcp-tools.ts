@@ -13,6 +13,7 @@ import {
   NotImplemented,
   OAuthSessionView,
   IntegrationSlug,
+  PendingApproval,
   InvocationOutcome,
   isJsonObject,
   localFileKey,
@@ -205,6 +206,7 @@ const mentionsKey = (value: Json, key: string): boolean =>
 const encodeSession = Schema.encodeSync(OAuthSessionView)
 const encodeOverview = Schema.encodeSync(IntegrationOverview)
 const encodeConnection = Schema.encodeSync(Connection)
+const encodeApproval = Schema.encodeSync(PendingApproval)
 
 const filesUnsupported = new NotImplemented({
   feature: `Local file arguments (${localFileKey}) over MCP`,
@@ -707,7 +709,7 @@ const approvalTool = agentTool({
     Effect.flatMap(findProfileApproval(caller.profile, input.approvalId), (approval) =>
       approval === undefined
         ? Effect.fail(new NotFound({ resource: "approval", id: input.approvalId }))
-        : Effect.succeed(ok(approval))
+        : Effect.succeed(ok(encodeApproval(approval)))
     )
 })
 
