@@ -42,7 +42,8 @@ export const requestMeta = {
   "io.modelcontextprotocol/clientCapabilities": {}
 } as const
 
-const connectTimeout = Duration.seconds(30)
+/** How long a server may take to connect, or to answer a request that only probes it. */
+export const connectTimeout = Duration.seconds(30)
 const cleanupTimeout = Duration.seconds(1)
 
 export interface McpCredential {

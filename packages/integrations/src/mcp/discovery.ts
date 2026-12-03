@@ -7,7 +7,15 @@ import { hostOf, refusedDestination, transportCode } from "../unreachable.ts"
 import { serviceName, slugify } from "@integragents/contracts"
 import { parseJsonString, type Json } from "@integragents/contracts"
 import { McpProbe } from "@integragents/contracts"
-import { asMcpError, failure, httpFailure, PROTOCOL_VERSION, requestMeta, withClient } from "./session.ts"
+import {
+  asMcpError,
+  connectTimeout,
+  failure,
+  httpFailure,
+  PROTOCOL_VERSION,
+  requestMeta,
+  withClient
+} from "./session.ts"
 
 interface McpAuthority {
   readonly supportsDynamicRegistration: boolean
@@ -130,6 +138,12 @@ const probeDiscovery = (client: HttpClient.HttpClient, endpoint: string): Effect
           return asMcpError(endpoint, Option.some("server/discover"))(failed)
         }
         return Effect.map(readBody(endpoint, response), (body) => ({ kind: "answered", body }))
+      }),
+      // A server that takes the connection and never answers would otherwise hold discovery forever.
+      Effect.timeoutOrElse({
+        duration: connectTimeout,
+        orElse: () =>
+          asMcpError(endpoint, Option.some("server/discover"))(failure("timeout", "the server did not answer in time"))
       })
     )
 
