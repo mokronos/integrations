@@ -479,7 +479,7 @@ export class DiscoveryFailed extends Schema.TaggedError<DiscoveryFailed>()(
       case "unreachable":
         return `${this.url} could not be reached (${this.mcp ?? "no answer"})`
       case "not-recognized":
-        return `${this.url} is not an MCP endpoint (${this.mcp ?? "not probed"}) and not an OpenAPI document (${this.openapi ?? "not probed"})`
+        return `${this.url} is neither an MCP endpoint nor an OpenAPI document`
     }
   }
   override get hint(): string | undefined {
@@ -552,6 +552,9 @@ const upstreamHint = (reason: UpstreamFailure): string | undefined => {
   }
 }
 
+/** The host an endpoint names, so a message stays short; the endpoint itself stays a field. */
+export const serverHost = (endpoint: string): string => URL.parse(endpoint)?.host ?? endpoint
+
 /** An MCP server the gateway talked to on the caller's behalf, outside of a tool call. */
 export class McpServerFailed extends Schema.TaggedError<McpServerFailed>()(
   "McpServerFailed",
@@ -565,7 +568,7 @@ export class McpServerFailed extends Schema.TaggedError<McpServerFailed>()(
   { httpApiStatus: 502 }
 ) {
   override get message(): string {
-    return `MCP server ${this.endpoint} failed: ${this.detail}`
+    return `MCP server ${serverHost(this.endpoint)}: ${this.detail}`
   }
   override get hint(): string | undefined {
     return upstreamHint(this.reason)

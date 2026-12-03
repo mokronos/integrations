@@ -267,6 +267,7 @@ describe("MCP upstream failures", () => {
 
       expect(failed.reason).toBe("network")
       expect(failed.detail).toBe(`could not reach 127.0.0.1:${port}`)
+      expect(failed.message).toBe(`MCP server 127.0.0.1:${port}: could not reach 127.0.0.1:${port}`)
     }).pipe(Effect.provide(services))
   )
 })
