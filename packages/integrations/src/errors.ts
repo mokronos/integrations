@@ -1,5 +1,5 @@
 import { Predicate, Schema } from "effect"
-import { OAuthFailureReason, serverHost, UpstreamFailure } from "@integragents/contracts"
+import { OAuthFailed, OAuthFailureReason, serverHost, UpstreamFailure } from "@integragents/contracts"
 
 export class StorageError extends Schema.TaggedError<StorageError>()("StorageError", {
   message: Schema.String,
@@ -112,6 +112,15 @@ export class OAuthError extends Schema.TaggedError<OAuthError>()("OAuthError", {
     return `OAuth ${this.stage} failed: ${this.detail}`
   }
 }
+
+/** What a caller is told of an OAuth failure; `integration` names what it was for, which the failure does not know. */
+export const fromOAuthError = (failure: OAuthError, integration: string): OAuthFailed =>
+  new OAuthFailed({
+    integration,
+    stage: failure.stage === "complete" ? "exchange" : failure.stage,
+    reason: failure.reason,
+    detail: failure.detail
+  })
 
 const detailLimit = 400
 

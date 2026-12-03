@@ -247,6 +247,14 @@ describe("the catalog", () => {
 
       expect(connection?.status).toBe("reauthorization_required")
       expect(connection?.error).toContain("no refresh token")
+      expect(connection?.failure).toMatchObject({
+        _tag: "OAuthFailed",
+        integration: notes,
+        stage: "refresh",
+        reason: "reconnect_required",
+        message: connection?.error,
+        hint: "Connect the integration again"
+      })
     }).pipe(Effect.provide(testIntegrations()))
   )
 
