@@ -49,14 +49,17 @@ export const classify = Effect.fn("Discovery.classify")(function* (url: string) 
 
   const mcp = yield* Effect.result(asMcp(url))
   if (Result.isSuccess(mcp)) return mcp.success
+  // A host that could not be reached for MCP cannot serve an OpenAPI document either; asking it would wait again.
+  if (mcp.failure.reason === "network" || mcp.failure.reason === "timeout") {
+    return yield* new DiscoveryFailed({ url, reason: "unreachable", mcp: mcp.failure.detail })
+  }
 
   const openapi = yield* Effect.result(asOpenApi(url))
   if (Result.isSuccess(openapi)) return openapi.success
 
-  const unreachable = mcp.failure.reason === "network" || mcp.failure.reason === "timeout"
   return yield* new DiscoveryFailed({
     url,
-    reason: unreachable ? "unreachable" : "not-recognized",
+    reason: "not-recognized",
     mcp: mcp.failure.detail,
     openapi: openapi.failure
   })

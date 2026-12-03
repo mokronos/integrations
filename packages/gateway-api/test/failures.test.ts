@@ -161,7 +161,8 @@ describe("failures out at the far end", () => {
         url: "https://127.0.0.1:9/openapi.json",
         reason: "unreachable"
       })
-      expect(String(body["openapi"])).toContain("fetch failed")
+      // Unreachable for MCP means unreachable: the gateway does not wait on the same host again for OpenAPI.
+      expect([body["mcp"], body["openapi"]]).toEqual(["fetch failed", undefined])
     }).pipe(Effect.provide(testServices))
   )
 })

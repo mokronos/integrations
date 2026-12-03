@@ -1,4 +1,4 @@
-import { Cache, Context, Effect, Layer, Option } from "effect"
+import { Cache, Context, Duration, Effect, Layer, Option } from "effect"
 import { HttpClient, HttpClientResponse } from "effect/http"
 import { CatalogStore } from "../catalog/store.ts"
 import type { IntegrationRecord } from "../catalog/store.ts"
@@ -10,6 +10,9 @@ import type { CompiledSpec } from "./compile.ts"
 
 /** How many compiled specifications to hold in memory at once. */
 const capacity = 128
+
+/** How long a server may take to send a specification; one that never answers would hold its caller forever. */
+const fetchTimeout = Duration.seconds(30)
 
 export class SpecCache extends Context.Service<
   SpecCache,
@@ -42,7 +45,11 @@ export class SpecCache extends Context.Service<
                   }),
                   cause
                 })
-            )
+            ),
+            Effect.timeoutOrElse({
+              duration: fetchTimeout,
+              orElse: () => Effect.fail(new SpecError({ source: url, detail: "the server did not answer in time" }))
+            })
           )
       )
 
