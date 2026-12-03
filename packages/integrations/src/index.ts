@@ -87,6 +87,7 @@ export type { StartedOAuthFlow } from "./oauth/connect.ts"
 export {
   EventsRefusal,
   EventsRefused,
+  failureDetails,
   InvocationError,
   InvocationFailure,
   McpError,
