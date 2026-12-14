@@ -66,6 +66,8 @@ const catalogStore: CatalogStore["Service"] = {
   listOAuthClients: dies("CatalogStore.listOAuthClients"),
   findOAuthClient: dies("CatalogStore.findOAuthClient"),
   putOAuthClient: dies("CatalogStore.putOAuthClient"),
+  removeOAuthClient: dies("CatalogStore.removeOAuthClient"),
+  requireReconnectThrough: dies("CatalogStore.requireReconnectThrough"),
   putOAuthFlow: dies("CatalogStore.putOAuthFlow"),
   takeOAuthFlow: dies("CatalogStore.takeOAuthFlow"),
   listTools: dies("CatalogStore.listTools"),
@@ -122,6 +124,7 @@ export const stubIntegrationsContext = (
       discoverResource: dies("OAuthFlows.discoverResource"),
       registerClient: dies("OAuthFlows.registerClient"),
       saveClient: dies("OAuthFlows.saveClient"),
+      removeClient: dies("OAuthFlows.removeClient"),
       start: dies("OAuthFlows.start"),
       complete: dies("OAuthFlows.complete"),
       accessToken: dies("OAuthFlows.accessToken")

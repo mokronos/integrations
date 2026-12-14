@@ -82,6 +82,7 @@ const fakeAuth = (
         record.createdClientId = options.clientId
         return Effect.succeed(options.slug)
       },
+      removeClient: dies("removeClient"),
       start: () => {
         if (started) return Effect.die(new Error("start called twice"))
         started = true
@@ -152,7 +153,7 @@ describe("remote oauth flows", () => {
 
   const storedClient = {
     owner: "org" as const,
-    slug: OAuthClientSlug.make("google-gateway"),
+    slug: OAuthClientSlug.make("google-google-gateway"),
     integration: IntegrationSlug.make("google"),
     clientId: "already-registered",
     authorizationUrl: manualMethod.oauth.authorizationUrl,

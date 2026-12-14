@@ -262,10 +262,13 @@ export const connectionMethods = (access: ConnectionAccess) =>
 
     return {
       createConnection,
-      savedOAuthClientId: Effect.fn("Integrations.savedOAuthClientId")(function* (integration: IntegrationSlug) {
+      savedOAuthClientId: Effect.fn("Integrations.savedOAuthClientId")(function* (
+        integration: IntegrationSlug,
+        template: AuthTemplateSlug
+      ) {
         const client = yield* store.findOAuthClient({
           owner: "org",
-          slug: gatewayOAuthClientSlug(integration)
+          slug: gatewayOAuthClientSlug(integration, template)
         })
         return Option.map(client, (found) => found.clientId)
       }),

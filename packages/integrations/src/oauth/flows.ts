@@ -119,6 +119,14 @@ export class OAuthFlows extends Context.Service<
       readonly clientSecret?: string | undefined
       readonly tokenAuthMethod?: ClientAuthMethod
     }) => Effect.Effect<OAuthClientSlug, StorageError>
+    /**
+     * Forgets a client and its secret. Connections authorized through it, like those of a client replaced under a new
+     * client id, need authorizing again: the provider issued their grants to a client the gateway no longer holds.
+     */
+    readonly removeClient: (reference: {
+      readonly owner: ConnectionOwner
+      readonly slug: OAuthClientSlug
+    }) => Effect.Effect<void, StorageError>
     readonly start: (
       options: StartOptions
     ) => Effect.Effect<{ readonly authorizationUrl: string; readonly state: OAuthState }, OAuthError | StorageError>
@@ -236,6 +244,23 @@ export class OAuthFlows extends Context.Service<
         })
       }
 
+      const putClient = Effect.fn("OAuthFlows.putClient")(function* (record: OAuthClientRecord) {
+        const previous = yield* store.findOAuthClient(record)
+        yield* store.putOAuthClient(record)
+        if (Option.isSome(previous) && previous.value.clientId !== record.clientId) {
+          yield* store.requireReconnectThrough(record, "The OAuth app it was authorized through was replaced")
+        }
+      })
+
+      const removeClient = Effect.fn("OAuthFlows.removeClient")(function* (reference: {
+        readonly owner: ConnectionOwner
+        readonly slug: OAuthClientSlug
+      }) {
+        yield* store.removeOAuthClient(reference)
+        yield* credentials.remove(oauthClientCredentialKey(reference.owner, reference.slug))
+        yield* store.requireReconnectThrough(reference, "The OAuth app it was authorized through was removed")
+      })
+
       const registerClient = Effect.fn("OAuthFlows.registerClient")(function* (options: {
         readonly owner: ConnectionOwner
         readonly slug: OAuthClientSlug
@@ -252,7 +277,7 @@ export class OAuthFlows extends Context.Service<
           scopes: options.setup.scopes,
           tokenAuthMethod: preferredAuthMethod(options.setup.server)
         })
-        yield* store.putOAuthClient(
+        yield* putClient(
           yield* clientRecord({
             ...options,
             clientId: registered.clientId,
@@ -281,7 +306,7 @@ export class OAuthFlows extends Context.Service<
           ...options,
           tokenAuthMethod: options.tokenAuthMethod ?? suppliedAuthMethod(options.setup.server, secret !== undefined)
         }).pipe(Effect.mapError((cause) => new StorageError({ message: cause.detail })))
-        yield* store.putOAuthClient(record)
+        yield* putClient(record)
         const key = oauthClientCredentialKey(options.owner, options.slug)
         yield* secret === undefined ? credentials.remove(key) : credentials.set(key, secret)
         return options.slug
@@ -471,6 +496,7 @@ export class OAuthFlows extends Context.Service<
         discoverResource: protocol.discoverResource,
         registerClient,
         saveClient,
+        removeClient,
         start,
         complete,
         accessToken

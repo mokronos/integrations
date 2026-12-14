@@ -8,7 +8,7 @@ import { nativeConnect } from "../src/egress/native.ts"
 import { defaultUrlPolicy } from "../src/egress/url-policy.ts"
 import type { OAuthError, StorageError } from "../src/errors.ts"
 import { OAuthFlows } from "../src/oauth/flows.ts"
-import type { OAuthMethodSettings } from "../src/oauth/flows.ts"
+import type { OAuthMethodSettings, OAuthSetup } from "../src/oauth/flows.ts"
 import { temporarySqlLayer } from "../src/runtime.ts"
 import { CredentialStore } from "../src/storage/credentials.ts"
 import { Database } from "../src/storage/database.ts"
@@ -258,6 +258,38 @@ describe("refresh", () => {
           after: "reconnect_required",
           refreshes: 1
         })
+      })
+    )
+  )
+})
+
+describe("clients", () => {
+  const change = {
+    "a new secret": (oauth: OAuthFlows["Service"], setup: OAuthSetup, clientId: string) =>
+      oauth.saveClient({ owner: "org", slug, integration, setup, clientId, clientSecret: "rotated" }),
+    "a new client id": (oauth: OAuthFlows["Service"], setup: OAuthSetup) =>
+      oauth.saveClient({ owner: "org", slug, integration, setup, clientId: "replacement", clientSecret: "secret" }),
+    removal: (oauth: OAuthFlows["Service"]) => oauth.removeClient({ owner: "org", slug })
+  }
+
+  it.effect.each([
+    { change: "a new secret", outcome: "connected" },
+    { change: "a new client id", outcome: "reconnect_required" },
+    { change: "removal", outcome: "reconnect_required" }
+  ] as const)("keeps the grants of its connections through $change: $outcome", ({ change: kind, outcome }) =>
+    withServer({}, (fake) =>
+      Effect.gen(function* () {
+        const oauth = yield* OAuthFlows
+        const store = yield* CatalogStore
+        yield* connect(fake)
+        const client = Option.getOrThrow(yield* store.findOAuthClient({ owner: "org", slug }))
+        const setup = yield* oauth.discover({ discoveryUrl: fake.endpoint })
+        yield* change[kind](oauth, setup, client.clientId)
+        const access = yield* Effect.result(oauth.accessToken(grant))
+        expect({
+          outcome: access._tag === "Success" ? "connected" : reasonOf(access.failure),
+          refreshes: refreshes(fake)
+        }).toEqual({ outcome, refreshes: 0 })
       })
     )
   )

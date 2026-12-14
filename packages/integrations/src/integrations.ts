@@ -21,6 +21,7 @@ import type {
   ToolAddress,
   ToolSummary
 } from "@integragents/contracts"
+import type { AuthTemplateSlug } from "./catalog/ids.ts"
 import { CatalogStore } from "./catalog/store.ts"
 import type { StorageError } from "./errors.ts"
 import type { NotFound } from "@integragents/contracts"
@@ -75,7 +76,11 @@ export class Integrations extends Context.Service<
       readonly integration: IntegrationSlug
       readonly name: ConnectionName
     }) => Effect.Effect<ReadonlyArray<Tool>, IntegrationFailure>
-    readonly savedOAuthClientId: (integration: IntegrationSlug) => Effect.Effect<Option.Option<string>, StorageError>
+    /** The client id of the OAuth app a person registered for one auth method of the integration. */
+    readonly savedOAuthClientId: (
+      integration: IntegrationSlug,
+      template: AuthTemplateSlug
+    ) => Effect.Effect<Option.Option<string>, StorageError>
     /** Rebuilds every OpenAPI connection's stored tools from its specification with the current compiler. */
     readonly recompileOpenApiTools: () => Effect.Effect<void, StorageError>
 

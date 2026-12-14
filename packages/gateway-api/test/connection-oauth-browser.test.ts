@@ -76,6 +76,8 @@ const catalogStore: CatalogStore["Service"] = {
   listOAuthClients: notUsed("CatalogStore.listOAuthClients"),
   findOAuthClient: notUsed("CatalogStore.findOAuthClient"),
   putOAuthClient: notUsed("CatalogStore.putOAuthClient"),
+  removeOAuthClient: notUsed("CatalogStore.removeOAuthClient"),
+  requireReconnectThrough: notUsed("CatalogStore.requireReconnectThrough"),
   putOAuthFlow: notUsed("CatalogStore.putOAuthFlow"),
   takeOAuthFlow: notUsed("CatalogStore.takeOAuthFlow"),
   listTools: notUsed("CatalogStore.listTools"),
@@ -152,6 +154,7 @@ const operations = (
       discoverResource: notUsed("discoverResource"),
       registerClient: notUsed("registerClient"),
       saveClient: () => Effect.succeed(OAuthClientSlug.make("provider-gateway")),
+      removeClient: notUsed("removeClient"),
       start: (options) => {
         redirectUri = options.redirectUri
         return Effect.succeed({

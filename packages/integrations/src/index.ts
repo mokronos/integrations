@@ -78,6 +78,7 @@ export {
   discoverOAuth,
   findOAuthClient,
   registerOAuthClient,
+  removeOAuthClient,
   saveOAuthClient,
   startOAuthFlow
 } from "./oauth/connect.ts"

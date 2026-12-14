@@ -14,7 +14,8 @@ export const IntegrationOverview = Schema.Struct({
   displayUrl: Schema.optional(Schema.String),
   requiresAuthentication: Schema.Boolean,
   authMethods: Schema.Array(AuthMethod),
-  savedOAuthClientId: Schema.optional(Schema.String),
+  /** The OAuth apps a person registered, one per auth method at most, keyed by the method's template. */
+  savedOAuthClients: Schema.Array(Schema.Struct({ template: Schema.String, clientId: Schema.String })),
   connections: Schema.Array(Connection),
   tools: Schema.Array(Tool),
   /** The event types (MCP Events) its connections' servers listed when their tools were captured. */

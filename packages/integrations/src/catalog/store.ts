@@ -337,6 +337,15 @@ export class CatalogStore extends Context.Service<
       readonly slug: OAuthClientSlug
     }) => Effect.Effect<Option.Option<OAuthClientRecord>, StorageError>
     readonly putOAuthClient: (record: OAuthClientRecord) => Effect.Effect<void, StorageError>
+    readonly removeOAuthClient: (reference: {
+      readonly owner: ConnectionOwner
+      readonly slug: OAuthClientSlug
+    }) => Effect.Effect<void, StorageError>
+    /** Every connection authorized through the client stays unusable until authorized again. */
+    readonly requireReconnectThrough: (
+      client: { readonly owner: ConnectionOwner; readonly slug: OAuthClientSlug },
+      reason: string
+    ) => Effect.Effect<void, StorageError>
 
     readonly putOAuthFlow: (record: OAuthFlowRecord) => Effect.Effect<void, StorageError>
     readonly takeOAuthFlow: (state: OAuthState) => Effect.Effect<Option.Option<OAuthFlowRecord>, StorageError>
@@ -574,6 +583,23 @@ export class CatalogStore extends Context.Service<
         return Option.some(yield* decodeOAuthClientRow(row))
       })
 
+      const removeOAuthClient = Effect.fn("CatalogStore.removeOAuthClient")(
+        (reference: { readonly owner: ConnectionOwner; readonly slug: OAuthClientSlug }) =>
+          write({
+            sql: "DELETE FROM oauth_client WHERE owner = ? AND slug = ?",
+            params: [reference.owner, reference.slug]
+          })
+      )
+
+      const requireReconnectThrough = Effect.fn("CatalogStore.requireReconnectThrough")(
+        (client: { readonly owner: ConnectionOwner; readonly slug: OAuthClientSlug }, reason: string) =>
+          write({
+            sql: `UPDATE connection SET reconnect_reason = ?
+                   WHERE oauth_client_owner = ? AND oauth_client = ? AND reconnect_reason IS NULL`,
+            params: [reason, client.owner, client.slug]
+          })
+      )
+
       const putOAuthClient = Effect.fn("CatalogStore.putOAuthClient")((record: OAuthClientRecord) =>
         write({
           sql: `INSERT INTO oauth_client
@@ -808,6 +834,8 @@ export class CatalogStore extends Context.Service<
         listOAuthClients,
         findOAuthClient,
         putOAuthClient,
+        removeOAuthClient,
+        requireReconnectThrough,
         putOAuthFlow,
         takeOAuthFlow,
         listTools,

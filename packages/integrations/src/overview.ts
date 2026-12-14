@@ -1,6 +1,7 @@
-import { Effect, Option } from "effect"
+import { Array as Arr, Effect, Option } from "effect"
 import { whenPresent } from "@integragents/contracts"
 import { requiresAuthentication } from "./catalog/auth-methods.ts"
+import { AuthTemplateSlug } from "./catalog/ids.ts"
 import { Integrations } from "./integrations.ts"
 import type { StorageError } from "./errors.ts"
 import type { IntegrationOverview, Tool } from "@integragents/contracts"
@@ -38,7 +39,13 @@ export const listIntegrationOverviews = Effect.fn("Integrations.listOverviews")(
             )
           )
       )
-      const savedOAuthClientId = yield* host.savedOAuthClientId(integration.slug)
+      const savedOAuthClients = yield* Effect.forEach(
+        integration.authMethods.filter((method) => method.kind === "oauth"),
+        (method) =>
+          host
+            .savedOAuthClientId(integration.slug, AuthTemplateSlug.make(method.template))
+            .pipe(Effect.map(Option.map((clientId) => ({ template: method.template, clientId }))))
+      ).pipe(Effect.map(Arr.getSomes))
       const eventTypes = yield* host.listEventTypes({ integration: integration.slug })
       const errors = listings.flatMap((listing) => (listing.error === undefined ? [] : [listing.error]))
       const tools = listings
@@ -52,7 +59,7 @@ export const listIntegrationOverviews = Effect.fn("Integrations.listOverviews")(
         ...whenPresent("displayUrl", integration.displayUrl),
         requiresAuthentication: requiresAuthentication(integration.authMethods),
         authMethods: integration.authMethods,
-        ...whenPresent("savedOAuthClientId", Option.getOrUndefined(savedOAuthClientId)),
+        savedOAuthClients,
         connections: owned,
         tools,
         eventTypes,

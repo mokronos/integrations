@@ -347,7 +347,7 @@ function useOAuthConnect(integration: IntegrationOverview, connection: string, m
   const [clientSecret, setClientSecret] = useState("")
   const [replaceSavedClient, setReplaceSavedClient] = useState(false)
   const [popupBlocked, setPopupBlocked] = useState(false)
-  const savedClientId = integration.savedOAuthClientId
+  const savedClientId = integration.savedOAuthClients.find((saved) => saved.template === method?.template)?.clientId
   const enteringClient = savedClientId === undefined || replaceSavedClient
 
   const start = useMutation({

@@ -180,7 +180,7 @@ export const prepareFlow = Effect.fn("OAuth.prepareFlow")(function* (
       ...whenPresent("registrationEndpoint", oauth.registrationEndpoint)
     })
   )
-  const suppliedSlug = gatewayOAuthClientSlug(input.integration)
+  const suppliedSlug = gatewayOAuthClientSlug(input.integration, input.authMethod.template)
   const client = yield* Effect.gen(function* () {
     if (input.clientId !== undefined) {
       return yield* oauthStep(
