@@ -567,8 +567,15 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
           reason: "metadata_missing",
           detail: "no authorization server found"
         })
-        for (const issuer of issuers) {
-          const found = yield* Effect.result(destination("discover", issuer).pipe(Effect.flatMap(authorizationServer)))
+        // Asked at once, answered in order: a server that names no resource is mostly found under its origin.
+        const asked = yield* Effect.forEach(issuers, (issuer) =>
+          Effect.forkScoped(
+            Effect.result(destination("discover", issuer).pipe(Effect.flatMap(authorizationServer), Effect.scoped)),
+            { startImmediately: true }
+          )
+        )
+        for (const answer of asked) {
+          const found = yield* Fiber.join(answer)
           if (found._tag === "Success") {
             yield* checkServerEndpoints(found.success)
             return { server: found.success, resource, challenge: Option.some(advertised) }
@@ -577,7 +584,7 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
           if (Option.isSome(resource)) break
         }
         return yield* last
-      }),
+      }).pipe(Effect.scoped),
 
     register: (input: {
       readonly server: oauth.AuthorizationServer

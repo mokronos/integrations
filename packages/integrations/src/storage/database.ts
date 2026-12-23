@@ -28,9 +28,10 @@ export class Database extends Context.Service<
   )
 }
 
-const Cell = Schema.Union([Schema.String, Schema.Number, Schema.Null, Schema.BigInt, Schema.Boolean, Schema.Uint8Array])
+/** What a driver may answer a column with. */
+type Cell = SqlValue | bigint | boolean | Uint8Array
 
-const cell = (value: typeof Cell.Type): SqlValue => {
+const cell = (value: Cell): SqlValue => {
   if (Predicate.isString(value) || Predicate.isNumber(value)) return value
   if (Predicate.isBigInt(value)) return Number(value)
   if (Predicate.isBoolean(value)) return value ? 1 : 0
@@ -38,7 +39,11 @@ const cell = (value: typeof Cell.Type): SqlValue => {
   return new TextDecoder().decode(value)
 }
 
-const decodeCells = Schema.decodeUnknownEffect(Schema.Array(Schema.Record(Schema.String, Cell)))
+const rowOf = (row: Readonly<Record<string, Cell>>): SqlRow => {
+  const read: Record<string, SqlValue> = {}
+  for (const column in row) read[column] = cell(row[column] ?? null)
+  return read
+}
 
 /** A statement with fewer values than the 999 parameters older SQLite builds take. */
 const valuesPerStatement = 900
@@ -60,16 +65,13 @@ const firstLine = (sql: string): string => sql.trim().split("\n")[0] ?? sql
 
 const storageFailure =
   (sql: string) =>
-  (cause: SqlError.SqlError | Schema.SchemaError): StorageError =>
+  (cause: SqlError.SqlError): StorageError =>
     new StorageError({ message: `Statement failed: ${firstLine(sql)} (${cause.message})`, cause })
 
 function sqlDatabase(sql: SqlClient.SqlClient): Database["Service"] {
   const query = Effect.fn("Database.query")((statement: SqlStatement) =>
-    sql.unsafe(statement.sql, [...(statement.params ?? [])]).pipe(
-      Effect.flatMap(decodeCells),
-      Effect.map((rows) =>
-        rows.map((row) => Object.fromEntries(Object.entries(row).map(([column, value]) => [column, cell(value)])))
-      ),
+    sql.unsafe<Readonly<Record<string, Cell>>>(statement.sql, [...(statement.params ?? [])]).pipe(
+      Effect.map((rows) => rows.map(rowOf)),
       Effect.mapError(storageFailure(statement.sql))
     )
   )

@@ -311,6 +311,8 @@ describe("remote oauth flows", () => {
 
 describe("the remote callback route", () => {
   const notUsed = {
+    authorizeByState: () => Effect.die(new Error("not used")),
+    captureTools: () => Effect.die(new Error("not used")),
     start: () => Effect.die(new Error("not used")),
     provideClient: () => Effect.sync((): undefined => undefined),
     get: () => Effect.sync((): undefined => undefined),

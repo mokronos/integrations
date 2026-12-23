@@ -15,7 +15,8 @@ import {
   ToolAddress,
   whenPresent
 } from "@integragents/contracts"
-import { Tool, ToolCall } from "../tool.ts"
+import type { Json } from "@integragents/contracts"
+import { Tool } from "../tool.ts"
 import type { Tool as IntegrationTool } from "../tool.ts"
 
 export const IntegrationRecord = Schema.Struct({
@@ -190,30 +191,31 @@ const decodeOAuthClientRow = (row: SqlRow) =>
   })
 
 const decodeJsonColumn = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json))
-const decodeCall = Schema.decodeUnknownEffect(Schema.fromJsonString(ToolCall))
 
-const decodeToolRow = (row: SqlRow) =>
+/** Parsing makes plain JSON, so the documents a tool carries, by far most of its row, need no check of their own. */
+const parsedColumn = (row: SqlRow, column: string, of: string): Effect.Effect<Json | undefined, StorageError> => {
+  const raw = optionalText(row, column)
+  if (raw === undefined) return Effect.succeed(undefined)
+  return Effect.try({
+    try: (): Json => JSON.parse(raw),
+    catch: (cause) => new StorageError({ message: `Malformed ${column} for ${of}`, cause })
+  })
+}
+
+const { inputSchema: _input, outputSchema: _output, ...toolColumns } = Tool.fields
+const decodeToolColumns = Schema.decodeUnknownEffect(Schema.Struct(toolColumns))
+
+const decodeToolRow = (row: SqlRow): Effect.Effect<IntegrationTool, StorageError> =>
   Effect.gen(function* () {
-    const call = yield* decodeCall(text(row, "call")).pipe(
-      Effect.mapError((cause) => new StorageError({ message: `Malformed call for ${text(row, "address")}`, cause }))
-    )
-    const optionalJson = (column: string) =>
-      Effect.gen(function* () {
-        const raw = optionalText(row, column)
-        if (raw === undefined) return undefined
-        return yield* decodeJsonColumn(raw).pipe(
-          Effect.mapError(
-            (cause) => new StorageError({ message: `Malformed ${column} for ${text(row, "address")}`, cause })
-          )
-        )
-      })
-    const inputSchema = yield* optionalJson("input_schema")
-    const outputSchema = yield* optionalJson("output_schema")
-    const icons = yield* optionalJson("icons")
-    const meta = yield* optionalJson("meta")
+    const address = text(row, "address")
+    const call = yield* parsedColumn(row, "call", address)
+    const inputSchema = yield* parsedColumn(row, "input_schema", address)
+    const outputSchema = yield* parsedColumn(row, "output_schema", address)
+    const icons = yield* parsedColumn(row, "icons", address)
+    const meta = yield* parsedColumn(row, "meta", address)
     const readOnly = number(row, "read_only") === 1
-    return yield* Schema.decodeUnknownEffect(Tool)({
-      address: text(row, "address"),
+    const tool = yield* decodeToolColumns({
+      address,
       owner: text(row, "owner"),
       integration: text(row, "integration"),
       connection: text(row, "connection"),
@@ -226,13 +228,10 @@ const decodeToolRow = (row: SqlRow) =>
       openWorld: optionalFlag(row, "open_world") ?? true,
       ...whenPresent("icons", icons),
       ...whenPresent("meta", meta),
-      ...whenPresent("inputSchema", inputSchema),
-      ...whenPresent("outputSchema", outputSchema),
       call,
       capturedAt: number(row, "captured_at")
-    }).pipe(
-      Effect.mapError((cause) => new StorageError({ message: `Malformed tool row ${text(row, "address")}`, cause }))
-    )
+    }).pipe(Effect.mapError((cause) => new StorageError({ message: `Malformed tool row ${address}`, cause })))
+    return { ...tool, ...whenPresent("inputSchema", inputSchema), ...whenPresent("outputSchema", outputSchema) }
   })
 
 const decodeDelivery = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.NonEmptyArray(EventDeliveryMode)))
