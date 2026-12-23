@@ -1,5 +1,3 @@
-import { FetchHttpClient } from "effect/http"
-import { OtlpExporter, OtlpLogger, OtlpMetrics, OtlpSerialization, OtlpTracer } from "effect/observability"
 import { Config, Context, Effect, FileSystem, Layer, Logger, Option, References, Tracer } from "effect"
 import type { Scope } from "effect"
 import { allowlistedTracer } from "./span-attributes.ts"
@@ -14,7 +12,12 @@ const settings = Config.all({
   logLevel: Config.LogLevel(logLevelEnvVar).pipe(Config.withDefault("Info" as const)),
   protocol: Config.Literals(["http/protobuf", "http/json"], "OTEL_EXPORTER_OTLP_PROTOCOL").pipe(
     Config.withDefault("http/protobuf" as const)
-  )
+  ),
+  exporters: Config.all([
+    Config.option(Config.String("OTEL_TRACES_EXPORTER")),
+    Config.option(Config.String("OTEL_LOGS_EXPORTER")),
+    Config.option(Config.String("OTEL_METRICS_EXPORTER"))
+  ])
 })
 
 export interface TelemetryOptions {
@@ -42,25 +45,26 @@ export interface Telemetry {
 export const makeTelemetry = Effect.fnUntraced(function* (
   options: TelemetryOptions
 ): Effect.fn.Return<Telemetry, never, FileSystem.FileSystem | Scope.Scope> {
-  const { logLevel, protocol } = yield* Effect.orDie(settings)
+  const { exporters, logLevel, protocol } = yield* Effect.orDie(settings)
   const resource = { serviceName: options.serviceName, serviceVersion: options.serviceVersion }
   const console =
     options.console === "stderr"
       ? Logger.withConsoleError(Logger.formatLogFmt)
       : Logger.withLeveledConsole(Logger.formatLogFmt)
 
-  const built = yield* Layer.build(
-    Layer.mergeAll(
-      OtlpTracer.layerFromConfig({ resource }),
-      OtlpLogger.layerFromConfig({ resource, mergeWithExisting: true }),
-      OtlpMetrics.layerFromConfig({ resource }),
-      options.traceFile === undefined ? Layer.empty : TraceFile.layer(options.traceFile)
-    ).pipe(
-      Layer.provide(protocol === "http/json" ? OtlpSerialization.layerJson : OtlpSerialization.layerProtobuf),
-      Layer.provide(FetchHttpClient.layer),
+  const local = yield* Layer.build(
+    (options.traceFile === undefined ? Layer.empty : TraceFile.layer(options.traceFile)).pipe(
       Layer.provideMerge(Logger.layer([console, Logger.tracerLogger]))
     )
   )
+  // The exporters are a large part of a short process's startup, so only one that exports loads them.
+  const otlp = exporters.some(Option.isSome)
+    ? yield* Effect.promise(() => import("./otlp.ts")).pipe(
+        Effect.flatMap(({ buildOtlp }) => buildOtlp({ protocol, resource })),
+        Effect.provideContext(local)
+      )
+    : { built: Context.empty(), flush: Effect.void }
+  const built = Context.merge(local, otlp.built)
 
   const traceFile = Context.getOption(built, TraceFile)
   const exporting = Context.get(built, Tracer.Tracer)
@@ -76,7 +80,7 @@ export const makeTelemetry = Effect.fnUntraced(function* (
       built.pipe(Context.add(Tracer.Tracer, tracer), Context.add(References.MinimumLogLevel, logLevel))
     ),
     flush: Effect.andThen(
-      Context.get(built, OtlpExporter.Flusher).flush,
+      otlp.flush,
       Option.match(traceFile, { onNone: () => Effect.void, onSome: (file) => file.flush })
     )
   }

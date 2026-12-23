@@ -2,6 +2,7 @@ import { HttpApiMiddleware } from "effect/http-api"
 import {
   Forbidden,
   GatewayFailure,
+  GatewayIncompatible,
   InvalidInput,
   PayloadTooLarge,
   RateLimited,
@@ -21,5 +22,5 @@ export class Authority extends HttpApiMiddleware.Service<
   }
 >()("@integragents/gateway-api/Authority", {
   // Every request passes through here, so this is where a client learns what any call can end in.
-  error: [Unauthorized, Forbidden, RateLimited, GatewayFailure, InvalidInput, PayloadTooLarge]
+  error: [Unauthorized, Forbidden, RateLimited, GatewayFailure, InvalidInput, PayloadTooLarge, GatewayIncompatible]
 }) {}

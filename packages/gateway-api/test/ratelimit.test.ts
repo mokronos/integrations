@@ -87,6 +87,18 @@ describe("gateway traffic shaping", () => {
     }).pipe(Effect.provide(testServices))
   )
 
+  it.effect("a caller with a valid key has only its own limit, whatever others at its address do", () =>
+    Effect.gen(function* () {
+      const { get, key } = yield* setup({ addressLimit: 1, principalLimit: 3 })
+
+      expect((yield* get("/v1/tools", "igk_wrong")).status).toBe(401)
+      expect((yield* get("/v1/tools", "igk_wrong")).status).toBe(429)
+
+      for (const _ of [1, 2, 3]) expect((yield* get("/v1/tools", key.secret)).status).toBe(200)
+      expect((yield* get("/v1/tools", key.secret)).status).toBe(429)
+    }).pipe(Effect.provide(testServices))
+  )
+
   it.effect("health stays reachable under load — it is what the monitor polls", () =>
     Effect.gen(function* () {
       const { get } = yield* setup({ addressLimit: 1 })

@@ -1,4 +1,4 @@
-import { Context, Duration, Effect, Layer, Option } from "effect"
+import { Context, Duration, Effect, Layer, Option, Result } from "effect"
 import { RateLimiter } from "effect/persistence"
 import { HttpEffect, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { Authority } from "./middleware.ts"
@@ -11,7 +11,13 @@ import {
 } from "@integragents/gateway-core"
 import { SessionTokenHash } from "@integragents/gateway-core"
 import { hashSessionToken } from "@integragents/gateway-core"
-import { webCryptoLayer, type CryptoServices } from "@integragents/contracts"
+import {
+  GatewayIncompatible,
+  gatewayProtocolVersion,
+  protocolVersionHeader,
+  webCryptoLayer,
+  type CryptoServices
+} from "@integragents/contracts"
 import type { GatewayStore } from "@integragents/gateway-core"
 import {
   Identity,
@@ -312,23 +318,32 @@ export const authorityLayer = (
           const headers = request.headers
           const unmetered = Context.get(endpoint.annotations, Unmetered)
 
-          if (!unmetered && limits !== undefined) {
-            const refused = yield* meter(`addr:${context.remoteAddress ?? "unknown"}`, limits.addressPerMinute)
-            if (Option.isSome(refused)) return refused.value
+          const spoken = Option.fromNullishOr(headers[protocolVersionHeader]).pipe(Option.map(Number))
+          if (Option.isSome(spoken) && spoken.value !== gatewayProtocolVersion) {
+            return yield* new GatewayIncompatible({ expected: spoken.value, received: gatewayProtocolVersion })
           }
 
-          const caller = unmetered
-            ? ({ kind: "anonymous" } satisfies Principal)
-            : yield* resolvePrincipal(resolved, headers, context)
+          const strangerRefused =
+            unmetered || limits === undefined
+              ? Effect.succeedNone
+              : meter(`addr:${context.remoteAddress ?? "unknown"}`, limits.addressPerMinute)
+
+          const resolution = yield* Effect.result(
+            unmetered ? Effect.succeed<Principal>({ kind: "anonymous" }) : resolvePrincipal(resolved, headers, context)
+          )
+          if (Result.isFailure(resolution)) {
+            const refused = yield* strangerRefused
+            return Option.isSome(refused) ? refused.value : yield* resolution.failure
+          }
+          const caller = resolution.success
           yield* Effect.annotateCurrentSpan(callerAttributes(caller))
 
-          if (!unmetered && limits !== undefined) {
-            const key = principalKey(caller)
-            if (Option.isSome(key)) {
-              const refused = yield* meter(key.value, limits.principalPerMinute)
-              if (Option.isSome(refused)) return refused.value
-            }
-          }
+          const refused = yield* Option.match(principalKey(caller), {
+            onNone: () => strangerRefused,
+            onSome: (key) =>
+              unmetered || limits === undefined ? Effect.succeedNone : meter(key, limits.principalPerMinute)
+          })
+          if (Option.isSome(refused)) return refused.value
 
           if (!unmetered) {
             const access = Context.getOrElse(endpoint.annotations, RequiredAccess, () => RequiredAccess.defaultValue())
