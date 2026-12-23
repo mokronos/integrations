@@ -1,16 +1,15 @@
 import type { CallToolResult, ContentBlock } from "@modelcontextprotocol/server"
-import { Effect, Option, Schema } from "effect"
+import { Effect, Schema } from "effect"
 import { Base64 } from "effect/encoding"
 import {
-  BlobHandle,
   blobHandleKey,
   blobResourceUri,
   connectionResourceUri,
+  handlesIn,
   InvocationOutcome,
-  isJsonObject,
   whenPresent
 } from "@integragents/contracts"
-import type { Alias, Attachment, BlobId, Json, JsonEncodable } from "@integragents/contracts"
+import type { Alias, Attachment, BlobHandle, BlobId, JsonEncodable } from "@integragents/contracts"
 import { BlobStore } from "@integragents/integrations"
 
 import { sessionLink } from "./mcp-tools.ts"
@@ -22,8 +21,6 @@ const inlineMediaBytes = 2 * 1024 * 1024
 /** Printed as it travelled: the decoded outcome carries a Date, JSON does not. */
 const encodeOutcome = Schema.encodeSync(InvocationOutcome)
 
-const decodeHandle = Schema.decodeUnknownOption(BlobHandle)
-
 const textOf = (value: JsonEncodable): ContentBlock => ({ type: "text", text: JSON.stringify(value) })
 
 const blobLink = (handle: BlobHandle): ContentBlock => ({
@@ -33,18 +30,6 @@ const blobLink = (handle: BlobHandle): ContentBlock => ({
   mimeType: handle.contentType,
   size: handle.bytes
 })
-
-/** Every blob handle a JSON value carries, wherever it sits. */
-const handlesIn = (value: Json): ReadonlyArray<BlobHandle> =>
-  Option.match(decodeHandle(value), {
-    onSome: (handle) => [handle],
-    onNone: () =>
-      Array.isArray(value)
-        ? value.flatMap(handlesIn)
-        : isJsonObject(value)
-          ? Object.values(value).flatMap(handlesIn)
-          : []
-  })
 
 const mediaContent = (type: "image" | "audio", handle: BlobHandle) =>
   handle.bytes > inlineMediaBytes

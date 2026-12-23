@@ -43,11 +43,6 @@ export type JsonEncodable =
 export const jsonOutput = (value: JsonEncodable, verbose: boolean): string =>
   JSON.stringify(value, null, verbose ? 2 : undefined)
 
-export const inline = (value: string, limit: number): string => {
-  const collapsed = value.replace(/\s+/g, " ").trim()
-  return collapsed.length <= limit ? collapsed : `${collapsed.slice(0, limit)}…`
-}
-
 export const writeStdoutLine = (text: string): Effect.Effect<void> =>
   Effect.callback<void>((resume) => {
     process.stdout.write(`${text}\n`, (error) => {
@@ -56,6 +51,6 @@ export const writeStdoutLine = (text: string): Effect.Effect<void> =>
   })
 
 export const withNext = (
-  body: Record<string, typeof Schema.Json.Type>,
+  body: { readonly [key: string]: JsonEncodable },
   next: string | undefined
-): Record<string, typeof Schema.Json.Type> => (next === undefined ? body : { ...body, next })
+): { readonly [key: string]: JsonEncodable } => (next === undefined ? body : { ...body, next })

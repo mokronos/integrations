@@ -1,9 +1,9 @@
-import { ConnectionName, IntegrationSlug, whenPresent } from "@integragents/contracts"
-import { Effect, Option, Schema } from "effect"
+import { briefTool, briefTools, ConnectionName, IntegrationSlug, whenPresent } from "@integragents/contracts"
+import { Effect, Option, Schema, Struct } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { PositiveInt } from "@integragents/contracts"
 import type { Page, Window } from "../output.ts"
-import { inline, jsonOutput, page, pageFields, withNext, writeStdoutLine } from "../output.ts"
+import { jsonOutput, largeListing, page, pageFields, withNext, writeStdoutLine } from "../output.ts"
 import type { GatewayTask } from "../tasks.ts"
 import { NotFound } from "@integragents/contracts"
 
@@ -229,43 +229,41 @@ export const toolsCommand = (runGateway: GatewayTask) =>
       ).pipe(
         Effect.flatMap((result) => {
           const term = Option.getOrUndefined(filter)?.toLowerCase()
-          const all = array(record(result)["tools"])
-          const matching =
-            term === undefined
-              ? all
-              : all.filter(
-                  (tool) =>
-                    text(tool["tool"]).toLowerCase().includes(term) ||
-                    text(tool["description"]).toLowerCase().includes(term)
-                )
+          const matching = result.tools.filter(
+            ({ tool, description = "" }) =>
+              term === undefined || tool.toLowerCase().includes(term) || description.toLowerCase().includes(term)
+          )
           const visible = page(
-            sortedBy(matching, (tool) => text(tool["name"])),
+            sortedBy(matching, ({ alias, tool }) => `${alias} ${tool}`),
             window(limit, offset)
           )
-          const only = visible.items.length === 1 ? record(visible.items[0]) : undefined
-          const alias = text(only?.["alias"])
-          const tool = text(only?.["tool"])
-          return listing(visible, {
-            key: "tools",
-            narrowing: "narrow with --filter <text>, or window with --limit/--offset",
-            verbose,
-            empty: term === undefined ? "No tools available." : `No tools match "${term}".`,
-            next: alias.length > 0 && tool.length > 0 ? `i schema ${alias} ${tool}` : "i schema <alias> <tool>",
-            extra: {
-              integration,
-              ...whenPresent("connection", Option.getOrUndefined(connection))
-            },
-            row: (tool) =>
+          const [first, ...others] = visible.items
+          const next =
+            result.tools.length === 0
+              ? "i integrations"
+              : first === undefined
+                ? `i tools ${integration}`
+                : others.length === 0
+                  ? `i schema ${first.alias} ${first.tool}`
+                  : "i schema <alias> <tool>"
+          const summaries = visible.items.length <= largeListing
+          return writeStdoutLine(
+            jsonOutput(
+              withNext(
+                {
+                  ...(verbose
+                    ? { tools: visible.items.map((tool) => Struct.omit(tool, ["icons"])) }
+                    : { connections: briefTools(visible.items, summaries) }),
+                  ...pageFields(
+                    visible,
+                    "names only; --filter <text> searches names and descriptions and shows what each tool does"
+                  )
+                },
+                next
+              ),
               verbose
-                ? tool
-                : {
-                    alias: tool["alias"] ?? null,
-                    connection: record(tool["connection"])["name"] ?? null,
-                    tool: tool["tool"] ?? null,
-                    decision: tool["decision"] ?? null,
-                    description: inline(text(tool["description"]), 200)
-                  }
-          })
+            )
+          )
         })
       )
   ).pipe(Command.withDescription("List tool names and descriptions for an integration"))
@@ -276,7 +274,11 @@ export const schemaCommand = (runGateway: GatewayTask) =>
     {
       alias: Argument.String("alias").pipe(Argument.withDescription("Connection alias, as listed by `i tools`")),
       tool: Argument.String("tool").pipe(Argument.withDescription("Tool name")),
-      verbose: verboseFlag()
+      verbose: Flag.Boolean("verbose").pipe(
+        Flag.withDefault(false),
+        Flag.withAlias("v"),
+        Flag.withDescription("Also show the full result schema, side-effect hints and metadata")
+      )
     },
     ({ alias, tool, verbose }) =>
       runGateway((client) => client.delegated.listTools({ query: { schemas: true } })).pipe(
@@ -293,13 +295,15 @@ export const schemaCommand = (runGateway: GatewayTask) =>
               })
             )
           }
-          const detail = record(found)
-          const core = Object.fromEntries(
-            Object.entries(detail).filter(([key]) => key !== "inputTypeScript" && key !== "outputTypeScript")
-          )
+          const complete = Struct.omit(found, ["icons"])
           return writeStdoutLine(
-            jsonOutput(withNext(verbose ? detail : core, `i execute ${found.alias} ${tool} '<json>'`), verbose)
+            jsonOutput(
+              withNext(verbose ? complete : briefTool(found), `i execute ${found.alias} ${tool} '<json>'`),
+              verbose
+            )
           )
         })
       )
-  ).pipe(Command.withDescription("Show one tool's description and input/output schemas"))
+  ).pipe(
+    Command.withDescription("Show how to call one tool: its description, its arguments and the fields its result has")
+  )

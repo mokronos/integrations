@@ -23,6 +23,10 @@ const orgAlias = (integration: string, name: string): string =>
   })
 
 const ApiKeyConfig = Schema.Struct({ apiKey: Schema.String })
+const HeldOutput = Schema.Struct({ approvalId: Schema.String })
+const AttachedOutput = Schema.Struct({
+  attachments: Schema.Array(Schema.Struct({ blob: Schema.Struct({ path: Schema.optional(Schema.String) }) }))
+})
 const IdOutput = Schema.Struct({ id: Schema.String })
 const SecretOutput = Schema.Struct({ secret: Schema.String })
 const KeyOutput = Schema.Struct({ id: Schema.String, secret: Schema.String })
@@ -36,20 +40,25 @@ const ConnectionsOutput = Schema.Struct({
 const ToolsOutput = Schema.Struct({
   count: Schema.Number,
   next: Schema.String,
-  tools: Schema.Array(
+  connections: Schema.Array(
     Schema.Struct({
       alias: Schema.String,
-      tool: Schema.String,
-      connection: Schema.String
+      connection: Schema.String,
+      tools: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+      needsApproval: Schema.optional(Schema.Record(Schema.String, Schema.String))
     })
   ),
   showing: Schema.optional(Schema.Number)
 })
+const toolNames = (output: typeof ToolsOutput.Type): ReadonlyArray<string> =>
+  output.connections.flatMap(({ tools = {}, needsApproval = {} }) => [
+    ...Object.keys(tools),
+    ...Object.keys(needsApproval)
+  ])
 const WindowedToolsOutput = Schema.Struct({
-  count: Schema.Number,
-  showing: Schema.Number,
   offset: Schema.Number,
-  tools: Schema.Array(Schema.Json)
+  ...ToolsOutput.fields,
+  showing: Schema.Number
 })
 const KeysOutput = Schema.Struct({
   keys: Schema.Array(
@@ -225,14 +234,19 @@ const serveProcess = (
   )
 
 /** A gateway serving on a loopback port, stopped with the test's scope. */
-const startGateway = Effect.fnUntraced(function* (registryUrl?: string, port?: number) {
+const startGateway = Effect.fnUntraced(function* (
+  registryUrl?: string,
+  port?: number,
+  settings: Readonly<Record<string, string>> = {}
+) {
   const home = yield* temporaryDirectory("integrations-acceptance-")
   const gateway = yield* serveProcess(
     [],
     {
       ...process.env,
       INTEGRATIONS_HOME: home,
-      INTEGRATIONS_REGISTRY_URL: registryUrl
+      INTEGRATIONS_REGISTRY_URL: registryUrl,
+      ...settings
     },
     port
   )
@@ -254,6 +268,69 @@ const startGateway = Effect.fnUntraced(function* (registryUrl?: string, port?: n
       NO_COLOR: "1"
     }
   }
+})
+
+/** An MCP server behind OAuth whose authorization nobody ever completes. */
+const startOAuthVendor = Effect.acquireRelease(
+  Effect.sync(() =>
+    Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: (request) => {
+        const { origin, pathname } = new URL(request.url)
+        switch (pathname) {
+          case "/mcp":
+            return new Response(null, {
+              status: 401,
+              headers: { "www-authenticate": `Bearer resource_metadata="${origin}/resource"` }
+            })
+          case "/resource":
+            return Response.json({ resource: `${origin}/mcp`, authorization_servers: [origin] })
+          case "/.well-known/oauth-authorization-server":
+            return Response.json({
+              issuer: origin,
+              authorization_endpoint: `${origin}/authorize`,
+              token_endpoint: `${origin}/token`,
+              registration_endpoint: `${origin}/register`,
+              response_types_supported: ["code"],
+              code_challenge_methods_supported: ["S256"],
+              token_endpoint_auth_methods_supported: ["none"]
+            })
+          case "/register":
+            return Response.json(
+              { client_id: "client", redirect_uris: [], token_endpoint_auth_method: "none" },
+              { status: 201 }
+            )
+          default:
+            return new Response("Not found", { status: 404 })
+        }
+      }
+    })
+  ),
+  (server) => Effect.promise(() => server.stop(true))
+)
+
+/** The fixture MCP server, whose `weather` returns an image beside its result. */
+const startFixtureServer = Effect.fnUntraced(function* () {
+  const port = yield* freePort
+  yield* Effect.acquireRelease(
+    Effect.promise(async () => {
+      const subprocess = Bun.spawn({
+        cmd: [process.execPath, "run", path.join(repoRoot, "scripts", "fixture-mcp.ts"), String(port)],
+        cwd: repoRoot,
+        stdout: "pipe",
+        stderr: "inherit"
+      })
+      await subprocess.stdout.getReader().read()
+      return subprocess
+    }),
+    (subprocess) =>
+      Effect.promise(async () => {
+        subprocess.kill()
+        await subprocess.exited
+      })
+  )
+  return `http://127.0.0.1:${port}/mcp`
 })
 
 /** A port nothing listens on, so a gateway can know its own URL before it starts, as a deployed one does. */
@@ -495,13 +572,8 @@ describe("integrations CLI acceptance", () => {
         const connectionName = listed.connections[0]?.name ?? ""
         const alias = orgAlias(slug, connectionName)
 
-        expect(toolsOutput.tools).toEqual([
-          {
-            alias,
-            connection: connectionName,
-            tool: "tickets.create"
-          }
-        ])
+        expect(toolsOutput.connections).toMatchObject([{ alias, connection: connectionName }])
+        expect(toolNames(toolsOutput)).toEqual(["tickets.create"])
         expect(toolsOutput.next).toBe(`i schema ${alias} tickets.create`)
 
         const schema = yield* integrations(["schema", alias, "tickets.create"])
@@ -591,9 +663,9 @@ describe("integrations CLI acceptance", () => {
           ToolsOutput,
           (yield* clientCli(["tools", slug, "--connection", connectionName], sandbox)).stdout
         )
-        expect(visible.tools.map((tool) => tool.tool)).toEqual(["tickets.create"])
-        expect(visible.tools[0]?.connection).toBe(connectionName)
-        expect(visible.tools[0]?.alias).toBe(orgAlias(slug, connectionName))
+        expect(toolNames(visible)).toEqual(["tickets.create"])
+        expect(visible.connections[0]?.connection).toBe(connectionName)
+        expect(visible.connections[0]?.alias).toBe(orgAlias(slug, connectionName))
         expect(visible.next).toBe(`i schema ${orgAlias(slug, connectionName)} tickets.create`)
         const visibleSchema = yield* clientCli(["schema", orgAlias(slug, connectionName), "tickets.create"], sandbox)
         expect(visibleSchema.exitCode, visibleSchema.stderr).toBe(0)
@@ -630,6 +702,30 @@ describe("integrations CLI acceptance", () => {
   )
 
   it.live(
+    "connect outlasts a person who takes their time, without spending the gateway's rate limit",
+    () =>
+      Effect.gen(function* () {
+        const vendor = yield* startOAuthVendor
+        const gateway = yield* startGateway(undefined, yield* freePort, { INTEGRATIONS_RATE_LIMIT: "100" })
+        const discovered = yield* run(
+          agentCli,
+          ["discover", `http://127.0.0.1:${vendor.port}/mcp`, "--slug", "planner"],
+          gateway.environment
+        )
+        expect(discovered.exitCode, discovered.stderr).toBe(0)
+
+        const connected = yield* run(
+          agentCli,
+          ["connect", "planner", "--no-open", "--timeout", "14"],
+          gateway.environment
+        )
+        expect(connected.stderr).toContain("Authorize in your browser")
+        expect(connected.stderr).toContain("timed out after 14 seconds")
+      }).pipe(Effect.provide(services)),
+    40_000
+  )
+
+  it.live(
     "listings return every row, and window only when asked",
     () =>
       Effect.gen(function* () {
@@ -642,14 +738,14 @@ describe("integrations CLI acceptance", () => {
         yield* integrations(["connect", slug, "--credential-env", "ACCEPTANCE_TOKEN"])
 
         const whole = parseOutput(ToolsOutput, (yield* integrations(["tools", slug])).stdout)
-        expect(whole.tools).toHaveLength(whole.count)
+        expect(toolNames(whole)).toHaveLength(whole.count)
         expect(whole.showing).toBeUndefined()
 
         const windowed = parseOutput(
           WindowedToolsOutput,
           (yield* integrations(["tools", slug, "--limit", "1", "--offset", "0"])).stdout
         )
-        expect(windowed.tools).toHaveLength(1)
+        expect(toolNames(windowed)).toHaveLength(1)
         expect(windowed.showing).toBe(1)
         expect(windowed.count).toBe(whole.count)
 
@@ -723,6 +819,52 @@ describe("integrations CLI acceptance", () => {
         const withRevokedKey = yield* execute(key.secret, "Revoked key")
         expect(withRevokedKey.exitCode).toBe(3)
         expect(vendor.invocations()).toBe(0)
+      }).pipe(Effect.provide(services)),
+    60_000
+  )
+
+  it.live(
+    "a file a call returns lands where --out says, straight away or once a person approved",
+    () =>
+      Effect.gen(function* () {
+        const url = yield* startFixtureServer()
+        const gateway = yield* startGateway()
+        yield* loginOperator(gateway)
+        const integrations = (args: ReadonlyArray<string>, environment = gateway.environment) =>
+          run(agentCli, args, environment)
+        const operator = (args: ReadonlyArray<string>) =>
+          run(operatorCli, args, { ...gateway.environment, INTEGRATIONS_API_KEY: undefined })
+        yield* integrations(["discover", url, "--slug", "fixture"])
+        yield* integrations(["connect", "fixture"])
+        const { connections } = parseOutput(ConnectionsOutput, (yield* integrations(["connections"])).stdout)
+        const name = connections[0]?.name ?? ""
+        const alias = orgAlias("fixture", name)
+        const downloads = yield* temporaryDirectory("integrations-out-")
+        const isImage = (file: string) =>
+          Effect.promise(async () => (await Bun.file(file).bytes()).slice(1, 4)).pipe(
+            Effect.map((bytes) => new TextDecoder().decode(bytes) === "PNG")
+          )
+
+        const direct = path.join(downloads, "direct.png")
+        const executed = yield* integrations(["execute", alias, "weather", '{"city":"Bergen"}', "--out", direct])
+        expect(executed.exitCode, executed.stderr).toBe(0)
+        expect(parseOutput(AttachedOutput, executed.stdout).attachments[0]?.blob.path).toBe(direct)
+        expect(yield* isImage(direct)).toBe(true)
+
+        const profile = parseOutput(IdOutput, (yield* operator(["profile", "careful"])).stdout)
+        yield* operator(["profile-tool", profile.id, "fixture", "weather", "ask", "--connection", name])
+        const key = parseOutput(SecretOutput, (yield* operator(["key", profile.id, "careful"])).stdout)
+        const careful = { ...gateway.environment, INTEGRATIONS_API_KEY: key.secret }
+        const held = yield* integrations(["execute", alias, "weather", '{"city":"Oslo"}'], careful)
+        const { approvalId } = parseOutput(HeldOutput, held.stdout)
+        const approved = yield* operator(["approve", approvalId])
+        expect(approved.exitCode, approved.stderr).toBe(0)
+
+        const later = path.join(downloads, "later.png")
+        const collected = yield* integrations(["approval", approvalId, "--out", later], careful)
+        expect(collected.exitCode, collected.stderr).toBe(0)
+        expect(parseOutput(AttachedOutput, collected.stdout).attachments[0]?.blob.path).toBe(later)
+        expect(yield* isImage(later)).toBe(true)
       }).pipe(Effect.provide(services)),
     60_000
   )
