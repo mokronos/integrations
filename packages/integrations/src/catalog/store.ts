@@ -251,11 +251,15 @@ const makeToolDecoder = () => {
       if (known !== undefined && sameRow(known.row, row)) return Effect.succeed(known.tool)
       return Effect.tap(decodeToolRow(row), (tool) => Effect.sync(() => decoded.set(address, { row, tool })))
     },
-    /** Forgets the tools that are gone, given every row there is. */
-    keepOnly: (rows: ReadonlyArray<SqlRow>) => {
-      if (decoded.size <= rows.length) return
+    /** Forgets the tools that are gone, given every row the filter finds. */
+    keepOnly: (rows: ReadonlyArray<SqlRow>, filter: ToolFilter) => {
       const present = new Set(rows.map((row) => text(row, "address")))
-      for (const address of decoded.keys()) if (!present.has(address)) decoded.delete(address)
+      for (const [address, { tool }] of decoded) {
+        const covered = (filter.integration === undefined || filter.integration === tool.integration) &&
+          (filter.owner === undefined || filter.owner === tool.owner) &&
+          (filter.connection === undefined || filter.connection === tool.connection)
+        if (covered && !present.has(address)) decoded.delete(address)
+      }
     }
   }
 }
@@ -736,7 +740,7 @@ export class CatalogStore extends Context.Service<
           sql: `SELECT * FROM tool${where} ORDER BY integration, owner, connection, name`,
           params
         })
-        if (clauses.length === 0) toolRows.keepOnly(rows)
+        toolRows.keepOnly(rows, filter)
         return yield* Effect.forEach(rows, toolRows.decode)
       })
 
