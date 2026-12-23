@@ -81,9 +81,9 @@ const prepare = (job: Job) => {
   )
   if (job.mode === "cli" && tool === "fjel") symlinkSync(path.join(example, "dist/fjel"), path.join(bin, "fjel"))
   if (job.mode === "gateway") {
-    const agent = path.join(checkout, "apps/cli/src/agent.ts")
-    writeFileSync(path.join(bin, "i"), `#!/bin/sh\nexec bun '${agent}' "$@"\n`, { mode: 0o755 })
-    symlinkSync(installed("bun"), path.join(bin, "bun"))
+    const agent = path.join(checkout, "apps/cli/dist/i")
+    if (!existsSync(agent)) throw new Error(`${agent} is missing: run \`bun run install:local\` in ${checkout}`)
+    symlinkSync(agent, path.join(bin, "i"))
     cpSync(skill, path.join(directory, ".claude/skills/integrations"), { recursive: true })
   }
   const env = new Map([
