@@ -220,6 +220,17 @@ const tools: ReadonlyArray<Tool> = [
   })
 ]
 
+const registrations = tools.map((tool) => ({
+  name: tool.name,
+  run: tool.run,
+  definition: {
+    description: tool.description,
+    inputSchema: jsonSchemaOf(tool.input),
+    outputSchema: jsonSchemaOf(tool.output),
+    annotations: { readOnlyHint: tool.readOnly, destructiveHint: false, openWorldHint: false }
+  }
+}))
+
 const runtime = ManagedRuntime.make(Ropeway.layer)
 
 const handler = createMcpHandler(() => {
@@ -231,27 +242,19 @@ const handler = createMcpHandler(() => {
         "discuss them in remarks, and clear them once fixed."
     }
   )
-  for (const tool of tools) {
-    server.registerTool(
-      tool.name,
-      {
-        description: tool.description,
-        inputSchema: jsonSchemaOf(tool.input),
-        outputSchema: jsonSchemaOf(tool.output),
-        annotations: { readOnlyHint: tool.readOnly, destructiveHint: false, openWorldHint: false }
-      },
-      (input) =>
-        runtime.runPromise(
-          tool.run(input).pipe(
-            Effect.map((result) => ({
-              content: [{ type: "text" as const, text: JSON.stringify(result) }],
-              structuredContent: result
-            })),
-            Effect.catch((failure) =>
-              Effect.succeed({ content: [{ type: "text" as const, text: failure.message }], isError: true })
-            )
+  for (const { name, definition, run } of registrations) {
+    server.registerTool(name, definition, (input) =>
+      runtime.runPromise(
+        run(input).pipe(
+          Effect.map((result) => ({
+            content: [{ type: "text" as const, text: JSON.stringify(result) }],
+            structuredContent: result
+          })),
+          Effect.catch((failure) =>
+            Effect.succeed({ content: [{ type: "text" as const, text: failure.message }], isError: true })
           )
         )
+      )
     )
   }
   return server
