@@ -234,6 +234,32 @@ const decodeToolRow = (row: SqlRow): Effect.Effect<IntegrationTool, StorageError
     return { ...tool, ...whenPresent("inputSchema", inputSchema), ...whenPresent("outputSchema", outputSchema) }
   })
 
+const sameRow = (left: SqlRow, right: SqlRow): boolean =>
+  Object.keys(left).length === Object.keys(right).length &&
+  Object.entries(left).every(([column, value]) => right[column] === value)
+
+/**
+ * Decodes tool rows, keeping what a row became for as long as the row reads the same: after one integration changed, a
+ * catalog of hundreds of tools is read again without decoding the others.
+ */
+const makeToolDecoder = () => {
+  const decoded = new Map<string, { readonly row: SqlRow; readonly tool: IntegrationTool }>()
+  return {
+    decode: (row: SqlRow): Effect.Effect<IntegrationTool, StorageError> => {
+      const address = text(row, "address")
+      const known = decoded.get(address)
+      if (known !== undefined && sameRow(known.row, row)) return Effect.succeed(known.tool)
+      return Effect.tap(decodeToolRow(row), (tool) => Effect.sync(() => decoded.set(address, { row, tool })))
+    },
+    /** Forgets the tools that are gone, given every row there is. */
+    keepOnly: (rows: ReadonlyArray<SqlRow>) => {
+      if (decoded.size <= rows.length) return
+      const present = new Set(rows.map((row) => text(row, "address")))
+      for (const address of decoded.keys()) if (!present.has(address)) decoded.delete(address)
+    }
+  }
+}
+
 const decodeDelivery = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.NonEmptyArray(EventDeliveryMode)))
 
 const decodeEventTypeRow = (row: SqlRow) =>
@@ -688,6 +714,8 @@ export class CatalogStore extends Context.Service<
         return Option.some(yield* decodeOAuthFlowRow(row))
       })
 
+      const toolRows = makeToolDecoder()
+
       const listTools = Effect.fn("CatalogStore.listTools")(function* (filter: ToolFilter = {}) {
         const clauses: Array<string> = []
         const params: Array<SqlValue> = []
@@ -708,7 +736,8 @@ export class CatalogStore extends Context.Service<
           sql: `SELECT * FROM tool${where} ORDER BY integration, owner, connection, name`,
           params
         })
-        return yield* Effect.forEach(rows, decodeToolRow)
+        if (clauses.length === 0) toolRows.keepOnly(rows)
+        return yield* Effect.forEach(rows, toolRows.decode)
       })
 
       const listEventTypes = Effect.fn("CatalogStore.listEventTypes")(function* (filter: ToolFilter = {}) {
