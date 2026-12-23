@@ -15,7 +15,7 @@ import {
   OAuthState
 } from "@integragents/integrations"
 import type { OAuthClientRecord } from "@integragents/integrations"
-import type { OAuthOperations } from "@integragents/gateway-core"
+import type { OAuthOperations, OAuthSession } from "@integragents/gateway-core"
 import type { Connection } from "@integragents/contracts"
 import { createGatewayHandler, createOAuthSessions } from "./gateway.ts"
 import { authorizeInBrowser } from "../src/connection-oauth-browser.ts"
@@ -132,7 +132,7 @@ describe("remote oauth flows", () => {
   const remote = (
     fake: ReturnType<typeof fakeAuth>,
     options: {
-      readonly onConnected?: (session: { readonly id: string }) => Effect.Effect<void>
+      readonly onConnected?: (session: OAuthSession) => Effect.Effect<void>
     } = {}
   ) =>
     createOAuthSessions(fake.host, {
@@ -276,6 +276,26 @@ describe("remote oauth flows", () => {
       expect(
         yield* sessions.completeByState("never-seen", new URLSearchParams({ state: "never-seen", code: "abc" }))
       ).toBeUndefined()
+    })
+  )
+
+  it.effect("tells the host that a completed connection is new, so its tools can join the profiles", () =>
+    Effect.gen(function* () {
+      const announced: Array<boolean | undefined> = []
+      const sessions = remote(fakeAuth(), {
+        onConnected: (session) => Effect.sync(() => void announced.push(session.request.newConnection))
+      })
+      yield* sessions.start({
+        integration: IntegrationSlug.make("google"),
+        connection: ConnectionName.make("default"),
+        authMethod: oauthMethod,
+        newConnection: true
+      })
+      yield* sessions.completeByState(
+        "provider-state-1",
+        new URLSearchParams({ state: "provider-state-1", code: "abc" })
+      )
+      expect(announced).toEqual([true])
     })
   )
 
