@@ -1,4 +1,4 @@
-import * as Cloudflare from "alchemy/Cloudflare"
+import * as Cloudflare from "@alchemy.run/cloudflare"
 import { SqliteClient } from "@effect/sql-sqlite-do"
 import { decodeBase64UrlField } from "@integragents/contracts"
 import { createGatewayService } from "@integragents/gateway-api"

@@ -23,7 +23,9 @@ const allowedPackages = [
   "@modelcontextprotocol/client",
   "@integragents/client",
   "@integragents/contracts",
-  "alchemy"
+  "alchemy",
+  "@alchemy.run/cloudflare",
+  "@alchemy.run/test"
 ]
 
 /** Deployments a test stands up and then talks to over the network. */

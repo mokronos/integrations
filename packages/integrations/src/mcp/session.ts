@@ -11,8 +11,7 @@ import {
   UnauthorizedError
 } from "@modelcontextprotocol/client"
 import type { FetchLike, VersionNegotiationMode } from "@modelcontextprotocol/client"
-import { Data, Duration, Effect, Option, Predicate, Schema } from "effect"
-import type { Scope } from "effect"
+import { Clock, Context, Data, Duration, Effect, Exit, Option, Predicate, Schema, Scope } from "effect"
 import { McpError } from "../errors.ts"
 import type { McpFailureReason } from "../errors.ts"
 import { DestinationRefused, gatewayUserAgent } from "../egress/egress.ts"
@@ -349,6 +348,14 @@ export interface Session {
   readonly declined: ReadonlyArray<string>
 }
 
+/** A session with what the pool needs to lend it out again. */
+interface PooledSession extends Session {
+  /** Forgets the previous use: its declined questions, its failures and the span its requests belonged to. */
+  readonly renew: (context: Context.Context<never>) => void
+  /** Whether the server has said it no longer knows this session, before doing what was asked. */
+  readonly forgotten: () => boolean
+}
+
 type TransportKind = "streamable-http" | "sse"
 
 const release = (client: Client, transport: StreamableHTTPClientTransport | SSEClientTransport) =>
@@ -364,15 +371,15 @@ const openSession = (
   server: McpServer,
   credential: Option.Option<McpCredential>,
   kind: TransportKind
-): Effect.Effect<Session, ConnectFailure, Scope.Scope> =>
+): Effect.Effect<PooledSession, ConnectFailure, Scope.Scope> =>
   Effect.gen(function* () {
     const endpoint = URL.parse(server.endpoint)
     if (endpoint === null) {
       return yield* new ConnectFailure({ failure: failure("protocol", "the endpoint is not a URL") })
     }
-    const context = yield* Effect.context<never>()
+    let context = yield* Effect.context<never>()
     const log: ExchangeLog = { last: Option.none() }
-    const fetch = sessionFetch(endpoint, tracedFetch(context, send), log)
+    const fetch = sessionFetch(endpoint, (url, init) => tracedFetch(context, send)(url, init), log)
     const requestInit = { headers: credentialHeaders(credential) }
     const declined: Array<string> = []
     const { client, transport } = yield* Effect.acquireRelease(
@@ -408,28 +415,136 @@ const openSession = (
       Effect.mapError((failed) => new ConnectFailure({ failure: failed })),
       Effect.withSpan("McpClient.connect", { attributes: { "mcp.transport": kind } })
     )
-    return { client, run, declined }
+    return {
+      client,
+      run,
+      declined,
+      renew: (next) => {
+        context = next
+        declined.length = 0
+        log.last = Option.none()
+      },
+      forgotten: () =>
+        transport instanceof StreamableHTTPClientTransport &&
+        transport.sessionId !== undefined &&
+        Option.exists(log.last, (last) => last.kind === "rejected" && last.status === 404)
+    }
   })
 
 const fallsBackToSse = (failed: ConnectFailure): boolean =>
   Option.exists(failed.failure.status, (status) => status === 404 || status === 405)
 
-/**
- * One session for one operation. A server that answers the Streamable HTTP
- * handshake with 404 or 405 only speaks the older HTTP+SSE transport. Only the
- * handshake falls back; whatever `use` sends is never sent twice.
- */
-export const withClient = <A, E>(
-  send: FetchLike,
-  server: McpServer,
-  credential: Option.Option<McpCredential>,
-  use: (session: Session) => Effect.Effect<A, E>
-): Effect.Effect<A, E | McpError> => {
-  const session = openSession(send, server, credential, "streamable-http").pipe(
-    Effect.catchTag("ConnectFailure", (failed) =>
-      fallsBackToSse(failed) ? openSession(send, server, credential, "sse") : Effect.fail(failed)
-    ),
-    Effect.catchTag("ConnectFailure", (failed) => asMcpError(server.endpoint, Option.none())(failed.failure))
-  )
-  return Effect.scoped(Effect.flatMap(session, use))
+/** How long an unused session is kept for the next operation on the same server with the same credential. */
+const idleSession = Duration.seconds(60)
+const idleSessionsPerServer = 4
+
+interface Idle {
+  readonly session: PooledSession
+  readonly scope: Scope.Closeable
+  readonly since: number
 }
+
+/**
+ * Lends sessions to operations, one operation at a time per session. Connecting takes several round trips and ending a
+ * session one more, so a session that worked is kept for the next operation, and closing never holds up an answer.
+ */
+export interface SessionPool {
+  readonly withClient: <A, E>(
+    server: McpServer,
+    credential: Option.Option<McpCredential>,
+    use: (session: Session) => Effect.Effect<A, E>
+  ) => Effect.Effect<A, E | McpError>
+}
+
+export const sessionPool = (send: FetchLike): Effect.Effect<SessionPool, never, Scope.Scope> =>
+  Effect.gen(function* () {
+    const owner = yield* Effect.scope
+    const idle = new Map<string, Array<Idle>>()
+
+    const closeInBackground = (scope: Scope.Closeable) =>
+      Effect.forkIn(Scope.close(scope, Exit.void), owner, { startImmediately: true }).pipe(Effect.asVoid)
+
+    yield* Effect.addFinalizer(() =>
+      Effect.suspend(() => {
+        const kept = [...idle.values()].flat()
+        idle.clear()
+        return Effect.forEach(kept, (entry) => Scope.close(entry.scope, Exit.void), {
+          concurrency: "unbounded",
+          discard: true
+        })
+      })
+    )
+
+    const keep = (key: string, session: PooledSession, scope: Scope.Closeable) =>
+      Effect.gen(function* () {
+        const entries = idle.get(key) ?? []
+        if (entries.length >= idleSessionsPerServer) return yield* closeInBackground(scope)
+        const entry: Idle = { session, scope, since: yield* Clock.currentTimeMillis }
+        entries.push(entry)
+        idle.set(key, entries)
+        yield* Effect.sleep(idleSession).pipe(
+          Effect.andThen(
+            Effect.suspend(() => {
+              const current = idle.get(key)
+              const position = current?.indexOf(entry) ?? -1
+              if (current === undefined || position < 0) return Effect.void
+              current.splice(position, 1)
+              if (current.length === 0) idle.delete(key)
+              return Scope.close(scope, Exit.void)
+            })
+          ),
+          Effect.forkIn(owner)
+        )
+      })
+
+    /**
+     * A server that answers the Streamable HTTP handshake with 404 or 405 only speaks the older HTTP+SSE transport.
+     * Only the handshake falls back; whatever an operation sends is never sent twice.
+     */
+    const open = (server: McpServer, credential: Option.Option<McpCredential>, scope: Scope.Closeable) =>
+      openSession(send, server, credential, "streamable-http").pipe(
+        Effect.catchTag("ConnectFailure", (failed) =>
+          fallsBackToSse(failed) ? openSession(send, server, credential, "sse") : Effect.fail(failed)
+        ),
+        Effect.catchTag("ConnectFailure", (failed) => asMcpError(server.endpoint, Option.none())(failed.failure)),
+        Scope.provide(scope)
+      )
+
+    const withClient: SessionPool["withClient"] = (server, credential, use) => {
+      const key = JSON.stringify([
+        server.endpoint,
+        Option.getOrNull(server.era),
+        Option.match(credential, { onNone: () => [], onSome: (held) => [held.headerName, held.headerValue] })
+      ])
+      const lend = <A, E>(
+        session: PooledSession,
+        scope: Scope.Closeable,
+        used: (session: Session) => Effect.Effect<A, E>
+      ) =>
+        used(session).pipe(
+          Effect.onExit((exit) => (Exit.isSuccess(exit) ? keep(key, session, scope) : closeInBackground(scope)))
+        )
+      const fresh = Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          const scope = yield* Scope.make()
+          const session = yield* restore(open(server, credential, scope)).pipe(
+            Effect.onError(() => closeInBackground(scope))
+          )
+          return yield* lend(session, scope, (opened) => restore(use(opened)))
+        })
+      )
+      return Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          const held = idle.get(key)?.pop()
+          if (held === undefined) return yield* restore(fresh)
+          held.session.renew(yield* Effect.context<never>())
+          return yield* lend(held.session, held.scope, (session) => restore(use(session))).pipe(
+            // The server ended the session while it was idle and refused the request unread, so a new one may carry it.
+            Effect.catch((failed) => (held.session.forgotten() ? restore(fresh) : Effect.fail(failed)))
+          )
+        })
+      )
+    }
+
+    return { withClient }
+  })

@@ -127,6 +127,7 @@ export const stubIntegrationsContext = (
       removeClient: dies("OAuthFlows.removeClient"),
       start: dies("OAuthFlows.start"),
       complete: dies("OAuthFlows.complete"),
+      standing: dies("OAuthFlows.standing"),
       accessToken: dies("OAuthFlows.accessToken")
     }),
     Context.add(CatalogStore, catalogStore)

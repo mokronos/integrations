@@ -1,4 +1,4 @@
-import { whenPresent, webCryptoLayer } from "@integragents/contracts"
+import { whenPresent, webCryptoLayer, type CryptoServices } from "@integragents/contracts"
 import type { OAuthGrantId, Profile } from "@integragents/contracts"
 import {
   newOAuthAccessToken,
@@ -14,7 +14,7 @@ import {
 } from "@integragents/gateway-core"
 import type { GatewayStore, OAuthActor, OAuthApplication } from "@integragents/gateway-core"
 import { httpsOnlyUrlPolicy, isLoopbackHostname, parseDestination } from "@integragents/integrations"
-import { Crypto, DateTime, Duration, Effect, Exit, Layer, ManagedRuntime, Option, Schema, Stream } from "effect"
+import { DateTime, Duration, Effect, Exit, Layer, ManagedRuntime, Option, Schema, Stream } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http"
 import type { GatewaySettings } from "./services.ts"
 
@@ -45,7 +45,7 @@ class OAuthClientMetadataError extends Schema.TaggedError<OAuthClientMetadataErr
   message: Schema.String
 }) {}
 
-type OAuthRuntime = ManagedRuntime.ManagedRuntime<HttpClient.HttpClient | Crypto.Crypto, never>
+type OAuthRuntime = ManagedRuntime.ManagedRuntime<HttpClient.HttpClient | CryptoServices, never>
 
 const json = <A>(body: A, status = 200, headers: HeadersInit = {}): Response =>
   Response.json(body, {
@@ -585,7 +585,7 @@ export const createMcpOAuthHandler = (options: {
 
   const run = <E>(
     endpoint: string,
-    effect: Effect.Effect<Response, E, HttpClient.HttpClient | Crypto.Crypto>
+    effect: Effect.Effect<Response, E, HttpClient.HttpClient | CryptoServices>
   ): Promise<Response> =>
     runtime.runPromise(
       effect.pipe(

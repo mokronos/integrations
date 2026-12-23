@@ -1,4 +1,4 @@
-import { Context, Crypto, Duration, Effect, Layer, Option } from "effect"
+import { Context, Duration, Effect, Layer, Option } from "effect"
 import { RateLimiter } from "effect/persistence"
 import { HttpEffect, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { Authority } from "./middleware.ts"
@@ -11,7 +11,7 @@ import {
 } from "@integragents/gateway-core"
 import { SessionTokenHash } from "@integragents/gateway-core"
 import { hashSessionToken } from "@integragents/gateway-core"
-import { webCryptoLayer } from "@integragents/contracts"
+import { webCryptoLayer, type CryptoServices } from "@integragents/contracts"
 import type { GatewayStore } from "@integragents/gateway-core"
 import {
   Identity,
@@ -298,7 +298,7 @@ export const authorityLayer = (
       const store = yield* GatewayStoreService
       const resolved: ResolvedAuthority = { store, apiResource: gatewayApiResource(yield* GatewayConfig) }
       const limits = options.rateLimits
-      const crypto = yield* Crypto.Crypto
+      const crypto = yield* Effect.context<CryptoServices>()
       const limiter = yield* RateLimiter.RateLimiter
       const meter = (key: string, limit: number) =>
         limiter
@@ -336,7 +336,7 @@ export const authorityLayer = (
           }
 
           return yield* Effect.provideService(httpEffect, Identity, caller)
-        }).pipe(Effect.provideService(Crypto.Crypto, crypto))
+        }).pipe(Effect.provideContext(crypto))
     })
   ).pipe(
     Layer.provide(RateLimiter.layer.pipe(Layer.provide(RateLimiter.layerStoreMemory))),

@@ -17,12 +17,12 @@ import {
 } from "@integragents/gateway-core"
 import type { Encryption, GatewayCoreServices, GatewayStore } from "@integragents/gateway-core"
 import type { GoogleIdentityOAuth } from "@integragents/gateway-core"
-import { whenPresent } from "@integragents/contracts"
+import { whenPresent, type CryptoServices } from "@integragents/contracts"
 import { webCryptoLayer } from "@integragents/contracts"
 import { BlobStore, Egress, Integrations } from "@integragents/integrations"
 import type { Connect, StorageError, UrlPolicy } from "@integragents/integrations"
 import * as BunFileSystem from "@effect/platform-bun/BunFileSystem"
-import { Context, Crypto, Effect, Exit, Layer, ManagedRuntime, Option, Scope } from "effect"
+import { Context, Effect, Exit, Layer, ManagedRuntime, Option, Scope } from "effect"
 import type { HttpClient } from "effect/http"
 import { SqlClient } from "effect/sql"
 import { isLoopbackAddress, mayBorrowLocalCredential } from "./http/loopback.ts"
@@ -348,7 +348,7 @@ export const ensureLocalCredential = Effect.fn("Gateway.ensureLocalCredential")(
   integrations: Integrations["Service"],
   home: string,
   port: number
-): Effect.fn.Return<string, GatewayStoreError | StorageError, Crypto.Crypto> {
+): Effect.fn.Return<string, GatewayStoreError | StorageError, CryptoServices> {
   const credentialFor = (name: string, capabilities: ReadonlyArray<"provision_connections" | "administer_gateway">) =>
     Effect.gen(function* () {
       const existing = yield* store.findProfileByName(defaultTenantId, name)

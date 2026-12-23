@@ -1,13 +1,13 @@
 import * as BunServices from "@effect/platform-bun/BunServices"
-import { Crypto, Effect, FileSystem, Layer, Scope } from "effect"
-import { webCryptoLayer } from "../src/index.ts"
+import { Effect, FileSystem, Layer, Scope } from "effect"
+import { type CryptoServices, webCryptoLayer } from "../src/index.ts"
 
 /**
  * Identifiers and secrets are minted through the Crypto service, so tests carry
  * the same platform implementation the components run on. A test that wants to
  * pin what gets minted provides its own layer over this one.
  */
-export const testServices: Layer.Layer<Crypto.Crypto | FileSystem.FileSystem> = Layer.merge(
+export const testServices: Layer.Layer<CryptoServices | FileSystem.FileSystem> = Layer.merge(
   webCryptoLayer,
   BunServices.layer
 )

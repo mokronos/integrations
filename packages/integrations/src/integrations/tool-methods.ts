@@ -150,12 +150,12 @@ export const toolMethods = (access: ConnectionAccess) =>
 
     const listTools = Effect.fn("Integrations.listTools")(function* (filter: ToolFilter = {}) {
       const records = yield* store.listTools(filter)
-      return yield* Effect.forEach(records, toTool)
+      return records.map(toTool)
     })
 
     const toolSummaries = Effect.fn("Integrations.toolSummaries")(function* (filter: ToolFilter = {}) {
       const records = yield* store.listTools(filter)
-      return yield* Effect.forEach(records, toToolSummary)
+      return records.map(toToolSummary)
     })
 
     const describeTool = Effect.fn("Integrations.describeTool")(function* (target: ToolAddress | ToolTarget) {
@@ -164,7 +164,7 @@ export const toolMethods = (access: ConnectionAccess) =>
         if (Option.isNone(found)) {
           return yield* new NotFound({ resource: "tool", id: target })
         }
-        return yield* toTool(found.value)
+        return toTool(found.value)
       }
       const candidates = yield* store.listTools({
         integration: target.integration,
@@ -177,7 +177,7 @@ export const toolMethods = (access: ConnectionAccess) =>
           id: `${target.integration}/${target.name}`
         })
       }
-      return yield* toTool(match)
+      return toTool(match)
     })
 
     const execute = Effect.fn("Integrations.execute")(function* (

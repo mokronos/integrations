@@ -2,7 +2,7 @@ import { AuthMethod, OAuthSessionState, SubjectId, TenantId, userOwner, whenPres
 
 import { Clock, Context, Deferred, Effect, Exit, Schema, Scope } from "effect"
 import type { SqlClient } from "effect/sql"
-import { webCrypto } from "@integragents/contracts"
+import { randomUuid } from "@integragents/contracts"
 import { completeOAuthFlow } from "@integragents/integrations"
 import type { StorageError } from "@integragents/integrations"
 import { toGatewayError } from "../errors.ts"
@@ -391,7 +391,7 @@ export const createOAuthSessions = (
           cause: new Error("The gateway is shutting down")
         })
       }
-      const id = yield* Effect.orDie(webCrypto.randomUUIDv4)
+      const id = yield* randomUuid
       return yield* authorize(
         id,
         {

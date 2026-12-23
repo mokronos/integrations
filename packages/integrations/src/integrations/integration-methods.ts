@@ -131,7 +131,7 @@ export const integrationMethods = (
         now
       )
       yield* store.replaceTools({ owner: "org", integration: definition.slug, name }, captured)
-      return yield* Effect.forEach(captured, toTool)
+      return captured.map(toTool)
     })
 
     const removeIntegration = Effect.fn("Integrations.removeIntegration")(function* (slug: IntegrationSlug) {

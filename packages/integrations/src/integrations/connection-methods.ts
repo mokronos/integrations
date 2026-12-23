@@ -9,7 +9,7 @@ import type {
 } from "@integragents/contracts"
 import { findAuthMethod } from "../catalog/auth-methods.ts"
 import { captureMcpTools, captureOpenApiTools } from "../catalog/capture.ts"
-import { AuthTemplateSlug, gatewayOAuthClientSlug, OAuthClientSlug } from "../catalog/ids.ts"
+import { AuthTemplateSlug, gatewayOAuthClientSlug } from "../catalog/ids.ts"
 import { CatalogStore } from "../catalog/store.ts"
 import type { ConnectionRecord, IntegrationRecord } from "../catalog/store.ts"
 import type { Tool as IntegrationTool } from "../tool.ts"
@@ -214,7 +214,7 @@ export const connectionMethods = (access: ConnectionAccess) =>
       const integration = yield* requireIntegration(reference.integration)
       const connection = yield* requireConnection(reference)
       const captured = yield* captureConnection(integration, connection)
-      return yield* Effect.forEach(captured, toTool)
+      return captured.map(toTool)
     })
 
     /**
@@ -293,30 +293,22 @@ export const connectionMethods = (access: ConnectionAccess) =>
           (record) => {
             if (record.provider !== "oauth") return toConnection(record)
             const lapsed = new OAuthReconnectRequired({ integration: record.integration, connection: record.name })
-            const client = record.oauthClient
-            const clientOwner = record.oauthClientOwner
-            if (client === undefined || clientOwner === undefined) return reauthorize(record, lapsed)
-            return oauth
-              .accessToken({
-                owner: record.owner,
-                integration: record.integration,
-                connection: record.name,
-                clientOwner,
-                client: OAuthClientSlug.make(client)
-              })
-              .pipe(
-                Effect.flatMap(
-                  Option.match({
-                    onNone: () => reauthorize(record, lapsed),
-                    onSome: (access) =>
-                      toConnection(record, {
-                        status: "connected",
-                        ...whenPresent("expiresAt", access.expiresAt)
-                      })
-                  })
-                ),
-                Effect.catch((cause) => reauthorize(record, cause))
-              )
+            if (record.oauthClient === undefined || record.oauthClientOwner === undefined) {
+              return reauthorize(record, lapsed)
+            }
+            return oauth.standing(record).pipe(
+              Effect.flatMap(
+                Option.match({
+                  onNone: () => reauthorize(record, lapsed),
+                  onSome: (access) =>
+                    toConnection(record, {
+                      status: "connected",
+                      ...whenPresent("expiresAt", access.expiresAt)
+                    })
+                })
+              ),
+              Effect.catch((cause) => reauthorize(record, cause))
+            )
           },
           { concurrency: "unbounded" }
         )

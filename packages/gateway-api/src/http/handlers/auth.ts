@@ -1,8 +1,8 @@
-import { Crypto, DateTime, Duration, Effect } from "effect"
+import { DateTime, Duration, Effect } from "effect"
 import { HttpServerResponse } from "effect/http"
 import type { HttpClient } from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
-import { SubjectId, TenantId } from "@integragents/contracts"
+import { SubjectId, TenantId, type CryptoServices } from "@integragents/contracts"
 import { LoginHandoffHash } from "@integragents/gateway-core"
 import type { GoogleIdentityOAuth } from "@integragents/gateway-core"
 import {
@@ -447,8 +447,8 @@ const completeGoogleSignIn = (
   issueSession: (
     subjectId: SubjectId,
     tenantId: TenantId
-  ) => Effect.Effect<{ readonly token: string }, never, Crypto.Crypto>
-): Effect.Effect<GoogleCallbackOutcome, never, Crypto.Crypto | HttpClient.HttpClient> =>
+  ) => Effect.Effect<{ readonly token: string }, never, CryptoServices>
+): Effect.Effect<GoogleCallbackOutcome, never, CryptoServices | HttpClient.HttpClient> =>
   Effect.gen(function* () {
     const store = dependencies.store
     const identity = yield* Effect.result(resolveGoogleIdentity(google, code))

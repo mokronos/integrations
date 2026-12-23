@@ -1,7 +1,7 @@
 import { Effect, Schema } from "effect"
 import { connectionAddress, whenPresent } from "@integragents/contracts"
-import { Connection, Integration, Tool, ToolSummary } from "@integragents/contracts"
-import type { GatewayError } from "@integragents/contracts"
+import { Connection, Integration, ToolName } from "@integragents/contracts"
+import type { GatewayError, Tool, ToolSummary } from "@integragents/contracts"
 import type { ConnectionRecord, IntegrationRecord } from "../catalog/store.ts"
 import { StorageError } from "../errors.ts"
 import type { Tool as IntegrationTool } from "../tool.ts"
@@ -57,29 +57,26 @@ export const toConnection = (
     Effect.mapError((cause) => new StorageError({ message: `Could not describe connection ${record.name}`, cause }))
   )
 
-export const toToolSummary = (record: IntegrationTool): Effect.Effect<ToolSummary, StorageError> =>
-  Schema.decodeUnknownEffect(ToolSummary)({
-    address: record.address,
-    name: record.name,
-    ...whenPresent("title", record.title),
-    description: record.description,
-    integration: record.integration,
-    owner: record.owner,
-    connection: record.connection,
-    defaultDecision: defaultDecision(record.readOnly),
-    readOnly: record.readOnly,
-    destructive: record.destructive,
-    idempotent: record.idempotent,
-    openWorld: record.openWorld
-  }).pipe(Effect.mapError((cause) => new StorageError({ message: `Could not describe tool ${record.name}`, cause })))
+/** The store has already checked the record, so describing it only picks its fields. */
+export const toToolSummary = (record: IntegrationTool): ToolSummary => ({
+  address: record.address,
+  name: ToolName.make(record.name),
+  ...whenPresent("title", record.title),
+  description: record.description,
+  integration: record.integration,
+  owner: record.owner,
+  connection: record.connection,
+  defaultDecision: defaultDecision(record.readOnly),
+  readOnly: record.readOnly,
+  destructive: record.destructive,
+  idempotent: record.idempotent,
+  openWorld: record.openWorld
+})
 
-export const toTool = (record: IntegrationTool): Effect.Effect<Tool, StorageError> =>
-  Effect.flatMap(toToolSummary(record), (summary) =>
-    Schema.decodeUnknownEffect(Tool)({
-      ...summary,
-      ...whenPresent("inputSchema", record.inputSchema),
-      ...whenPresent("outputSchema", record.outputSchema),
-      ...whenPresent("icons", record.icons),
-      ...whenPresent("meta", record.meta)
-    }).pipe(Effect.mapError((cause) => new StorageError({ message: `Could not describe tool ${record.name}`, cause })))
-  )
+export const toTool = (record: IntegrationTool): Tool => ({
+  ...toToolSummary(record),
+  ...whenPresent("inputSchema", record.inputSchema),
+  ...whenPresent("outputSchema", record.outputSchema),
+  ...whenPresent("icons", record.icons),
+  ...whenPresent("meta", record.meta)
+})

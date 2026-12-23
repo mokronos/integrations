@@ -1,9 +1,9 @@
 import { Clock, Context, Effect, Layer, Option, Schema } from "effect"
 import type * as oauth from "oauth4webapi"
-import { connectionAddress, ConnectionName, IntegrationSlug, webCrypto, whenPresent } from "@integragents/contracts"
+import { connectionAddress, ConnectionName, IntegrationSlug, randomUuid, whenPresent } from "@integragents/contracts"
 import type { ConnectionOwner } from "@integragents/contracts"
 import { CatalogStore } from "../catalog/store.ts"
-import type { ClientAuthMethod, OAuthClientRecord } from "../catalog/store.ts"
+import type { ClientAuthMethod, ConnectionRecord, OAuthClientRecord } from "../catalog/store.ts"
 import { AuthTemplateSlug, OAuthClientSlug, OAuthState } from "../catalog/ids.ts"
 import type { Egress } from "../egress/egress.ts"
 import { OAuthError, StorageError } from "../errors.ts"
@@ -76,6 +76,7 @@ const refreshSkewMillis = 60_000
 const abandonedClaimMillis = 60_000
 const claimPollInterval = "100 millis"
 const minimumStateLength = 32
+const expiredWithoutRefresh = "The access token expired and no refresh token is available"
 
 const serverOf = (client: OAuthClientRecord): oauth.AuthorizationServer => ({
   issuer: client.issuer ?? new URL(client.tokenUrl).origin,
@@ -132,6 +133,13 @@ export class OAuthFlows extends Context.Service<
     ) => Effect.Effect<{ readonly authorizationUrl: string; readonly state: OAuthState }, OAuthError | StorageError>
     /** Finishes the authorization the callback's parameters belong to. */
     readonly complete: (callback: URLSearchParams) => Effect.Effect<CompletedAuthorization, OAuthError | StorageError>
+    /**
+     * Whether the connection still holds a usable grant, from what is stored: nothing is asked of the provider, so a
+     * list of connections costs no more than reading them. A grant the provider has ended is found when it is used.
+     */
+    readonly standing: (
+      connection: Pick<ConnectionRecord, "owner" | "integration" | "name" | "reconnectReason">
+    ) => Effect.Effect<Option.Option<{ readonly expiresAt?: number }>, OAuthError | StorageError>
     /**
      * The connection's current access token, refreshed when it is about to
      * expire or when `renew` says the provider just rejected it.
@@ -423,6 +431,30 @@ export class OAuthFlows extends Context.Service<
         ...whenPresent("expiresAt", tokens.refreshToken === undefined ? tokens.expiresAt : undefined)
       })
 
+      const standing = Effect.fn("OAuthFlows.standing")(function* (
+        connection: Pick<ConnectionRecord, "owner" | "integration" | "name" | "reconnectReason">
+      ) {
+        if (connection.reconnectReason !== undefined) {
+          return yield* failure("refresh", "reconnect_required", connection.reconnectReason)
+        }
+        const key = connectionCredentialKey(
+          connectionAddress({
+            owner: connection.owner,
+            integration: connection.integration,
+            connection: connection.name
+          })
+        )
+        const held = yield* readTokens(credentials, key)
+        if (Option.isNone(held)) return Option.none<{ readonly expiresAt?: number }>()
+        const tokens = held.value
+        if (tokens.refreshToken !== undefined) return Option.some({})
+        const now = yield* Clock.currentTimeMillis
+        if (tokens.expiresAt !== undefined && tokens.expiresAt - refreshSkewMillis <= now) {
+          return yield* failure("refresh", "reconnect_required", expiredWithoutRefresh)
+        }
+        return Option.some(whenPresent("expiresAt", tokens.expiresAt))
+      })
+
       const accessToken = Effect.fn("OAuthFlows.accessToken")(function* (
         grant: ConnectionGrant,
         options: { readonly renew?: boolean } = {}
@@ -451,13 +483,11 @@ export class OAuthFlows extends Context.Service<
           if (refreshToken === undefined) {
             return yield* reconnect(
               grant,
-              expired
-                ? "The access token expired and no refresh token is available"
-                : "The provider rejected the access token and issued no refresh token"
+              expired ? expiredWithoutRefresh : "The provider rejected the access token and issued no refresh token"
             )
           }
 
-          const claim = yield* Effect.orDie(webCrypto.randomUUIDv4)
+          const claim = yield* randomUuid
           const claimed = yield* credentials.claim(key, claim, now)
           if (claimed._tag === "Missing") return Option.none<OAuthAccess>()
           if (claimed._tag === "Held") {
@@ -499,6 +529,7 @@ export class OAuthFlows extends Context.Service<
         removeClient,
         start,
         complete,
+        standing,
         accessToken
       }
     })
