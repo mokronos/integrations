@@ -255,7 +255,8 @@ const makeToolDecoder = () => {
     keepOnly: (rows: ReadonlyArray<SqlRow>, filter: ToolFilter) => {
       const present = new Set(rows.map((row) => text(row, "address")))
       for (const [address, { tool }] of decoded) {
-        const covered = (filter.integration === undefined || filter.integration === tool.integration) &&
+        const covered =
+          (filter.integration === undefined || filter.integration === tool.integration) &&
           (filter.owner === undefined || filter.owner === tool.owner) &&
           (filter.connection === undefined || filter.connection === tool.connection)
         if (covered && !present.has(address)) decoded.delete(address)
