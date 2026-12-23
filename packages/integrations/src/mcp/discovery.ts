@@ -1,21 +1,13 @@
-import type { FetchLike } from "@modelcontextprotocol/client"
 import { Effect, Option, Schema } from "effect"
 import { HttpBody, HttpClient, HttpClientResponse } from "effect/http"
 import { McpError } from "../errors.ts"
 import type { Protocol } from "../oauth/protocol.ts"
+import type { SessionPool } from "./session.ts"
 import { hostOf, refusedDestination, transportCode } from "../unreachable.ts"
 import { serviceName, slugify } from "@integragents/contracts"
 import { parseJsonString, type Json } from "@integragents/contracts"
 import { McpProbe } from "@integragents/contracts"
-import {
-  asMcpError,
-  connectTimeout,
-  failure,
-  httpFailure,
-  PROTOCOL_VERSION,
-  requestMeta,
-  withClient
-} from "./session.ts"
+import { asMcpError, connectTimeout, failure, httpFailure, PROTOCOL_VERSION, requestMeta } from "./session.ts"
 
 interface McpAuthority {
   readonly supportsDynamicRegistration: boolean
@@ -175,8 +167,8 @@ const authorityFields = (authority: Option.Option<McpAuthority>) => ({
  * Older servers do not answer `server/discover`, so a legacy session is
  * the only way they describe themselves.
  */
-const describeLegacySession = (send: FetchLike, endpoint: string) =>
-  withClient(send, { endpoint, era: Option.some("legacy") }, Option.none(), (session) =>
+const describeLegacySession = (sessions: SessionPool, endpoint: string) =>
+  sessions.withClient({ endpoint, era: Option.some("legacy") }, Option.none(), (session) =>
     Effect.sync(() => ({
       serverName: session.client.getServerVersion()?.name ?? null,
       instructions: session.client.getInstructions() ?? null
@@ -184,7 +176,7 @@ const describeLegacySession = (send: FetchLike, endpoint: string) =>
   )
 
 /** What an endpoint says about itself before any credential is attached. */
-export const probeServer = (client: HttpClient.HttpClient, protocol: Protocol, send: FetchLike) =>
+export const probeServer = (client: HttpClient.HttpClient, protocol: Protocol, sessions: SessionPool) =>
   Effect.fnUntraced(function* (endpoint: string) {
     const [discovery, ambientAuthority] = yield* Effect.all(
       [probeDiscovery(client, endpoint), inspectAuthority(protocol, endpoint)],
@@ -227,7 +219,7 @@ export const probeServer = (client: HttpClient.HttpClient, protocol: Protocol, s
           serverName: answered.result?._meta?.["io.modelcontextprotocol/serverInfo"]?.name ?? null,
           instructions: answered.result?.instructions ?? null
         }
-      : yield* describeLegacySession(send, endpoint)
+      : yield* describeLegacySession(sessions, endpoint)
 
     return yield* describeProbe(endpoint, {
       connected: true,

@@ -21,7 +21,7 @@ import type {
 } from "@integragents/contracts"
 import { listEventTypes, pollEvents, subscribeEvents, unsubscribeEvents } from "./events.ts"
 import { probeServer } from "./discovery.ts"
-import { asMcpError, withClient } from "./session.ts"
+import { asMcpError, sessionPool } from "./session.ts"
 import type { McpCredential, McpServer } from "./session.ts"
 
 export type { McpCredential, McpServer } from "./session.ts"
@@ -222,17 +222,18 @@ export class McpClient extends Context.Service<
     Effect.gen(function* () {
       const egress = yield* Egress
       const protocol = yield* OAuthProtocol
+      const sessions = yield* sessionPool(egress.fetch)
       const client = (yield* HttpClient.HttpClient).pipe(
         HttpClient.mapRequest(HttpClientRequest.setHeader("user-agent", gatewayUserAgent))
       )
 
       const listTools = Effect.fn("McpClient.listTools")(
         (server: McpServer, credential: Option.Option<McpCredential>) =>
-          withClient(egress.fetch, server, credential, (session) =>
+          sessions.withClient(server, credential, (session) =>
             Effect.gen(function* () {
               const era = yield* decodeEra(server.endpoint, session.client)
               const listed = yield* session
-                .run((open, signal) => open.listTools(undefined, { signal }))
+                .run((open, signal) => open.listTools(undefined, { signal, cacheMode: "refresh" }))
                 .pipe(Effect.catchTag("SessionFailure", asMcpError(server.endpoint, Option.some("tools/list"))))
               const ttlMs = Option.flatMap(decodeFreshness(listed), (freshness) =>
                 Option.fromNullishOr(freshness.ttlMs)
@@ -262,16 +263,16 @@ export class McpClient extends Context.Service<
           )
       )
 
-      const probe = Effect.fn("McpClient.probe")(probeServer(client, protocol, egress.fetch))
+      const probe = Effect.fn("McpClient.probe")(probeServer(client, protocol, sessions))
 
       const listResources = Effect.fn("McpClient.listResources")(
         (server: McpServer, credential: Option.Option<McpCredential>) =>
-          withClient(egress.fetch, server, credential, (session) =>
+          sessions.withClient(server, credential, (session) =>
             session
               .run(async (open, signal) =>
                 open.getServerCapabilities()?.resources === undefined
                   ? []
-                  : (await open.listResources(undefined, { signal })).resources
+                  : (await open.listResources(undefined, { signal, cacheMode: "refresh" })).resources
               )
               .pipe(
                 Effect.catchTag("SessionFailure", asMcpError(server.endpoint, Option.some("resources/list"))),
@@ -287,7 +288,7 @@ export class McpClient extends Context.Service<
 
       const readResource = Effect.fn("McpClient.readResource")(
         (server: McpServer, credential: Option.Option<McpCredential>, uri: string) =>
-          withClient(egress.fetch, server, credential, (session) =>
+          sessions.withClient(server, credential, (session) =>
             session
               .run(async (open, signal) => (await open.readResource({ uri }, { signal, cacheMode: "bypass" })).contents)
               .pipe(
@@ -310,7 +311,7 @@ export class McpClient extends Context.Service<
           input: Json,
           answer?: InputAnswer
         ) =>
-          withClient(egress.fetch, server, credential, (session) =>
+          sessions.withClient(server, credential, (session) =>
             session
               .run((open, signal) =>
                 open.callTool(
@@ -350,7 +351,7 @@ export class McpClient extends Context.Service<
 
       const listSkills = Effect.fn("McpClient.listSkills")(
         (server: McpServer, credential: Option.Option<McpCredential>) =>
-          withClient(egress.fetch, server, credential, (session) =>
+          sessions.withClient(server, credential, (session) =>
             session
               .run(async (open, signal) => {
                 const skills = new SkillsClient(open, { skipInvalid: true })
@@ -370,7 +371,7 @@ export class McpClient extends Context.Service<
 
       const getSkill = Effect.fn("McpClient.getSkill")(
         (server: McpServer, credential: Option.Option<McpCredential>, uri: string) =>
-          withClient(egress.fetch, server, credential, (session) =>
+          sessions.withClient(server, credential, (session) =>
             session
               .run(async (open, signal) => {
                 const skills = new SkillsClient(open)
@@ -394,26 +395,22 @@ export class McpClient extends Context.Service<
 
       const listEvents = Effect.fn("McpClient.listEvents")(
         (server: McpServer, credential: Option.Option<McpCredential>) =>
-          withClient(egress.fetch, server, credential, (session) => listEventTypes(session, server.endpoint))
+          sessions.withClient(server, credential, (session) => listEventTypes(session, server.endpoint))
       )
 
       const pollEventsFn = Effect.fn("McpClient.pollEvents")(
         (server: McpServer, credential: Option.Option<McpCredential>, poll: EventPoll) =>
-          withClient(egress.fetch, server, credential, (session) => pollEvents(session, server.endpoint, poll))
+          sessions.withClient(server, credential, (session) => pollEvents(session, server.endpoint, poll))
       )
 
       const subscribeEventsFn = Effect.fn("McpClient.subscribeEvents")(
         (server: McpServer, credential: Option.Option<McpCredential>, subscribe: EventSubscribe) =>
-          withClient(egress.fetch, server, credential, (session) =>
-            subscribeEvents(session, server.endpoint, subscribe)
-          )
+          sessions.withClient(server, credential, (session) => subscribeEvents(session, server.endpoint, subscribe))
       )
 
       const unsubscribeEventsFn = Effect.fn("McpClient.unsubscribeEvents")(
         (server: McpServer, credential: Option.Option<McpCredential>, unsubscribe: EventUnsubscribe) =>
-          withClient(egress.fetch, server, credential, (session) =>
-            unsubscribeEvents(session, server.endpoint, unsubscribe)
-          )
+          sessions.withClient(server, credential, (session) => unsubscribeEvents(session, server.endpoint, unsubscribe))
       )
 
       return {

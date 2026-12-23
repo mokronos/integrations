@@ -3,10 +3,11 @@ import {
   InvalidInput,
   isDelegationTemplate,
   matchesPattern,
-  whenPresent
+  whenPresent,
+  type CryptoServices
 } from "@integragents/contracts"
 import type { IdempotencyKey, InputResponses, InvocationOutcome, Json } from "@integragents/contracts"
-import { Crypto, DateTime, Duration, Effect, Option } from "effect"
+import { DateTime, Duration, Effect, Option } from "effect"
 import type { HttpClient } from "effect/http"
 import type { Integrations, StorageError } from "@integragents/integrations"
 import type { OAuthSessions } from "../connection-oauth/sessions.ts"
@@ -134,7 +135,7 @@ const freezeOrCollect = Effect.fn("Invocation.freezeOrCollect")(function* (
   relay: boolean,
   /** A keyed call is never merged with an identical one; its key, not its arguments, finds its approval. */
   idempotencyKey: IdempotencyKey | undefined
-): Effect.fn.Return<InvocationOutcome, GatewayStoreError | StorageError, Crypto.Crypto | HttpClient.HttpClient> {
+): Effect.fn.Return<InvocationOutcome, GatewayStoreError | StorageError, CryptoServices | HttpClient.HttpClient> {
   const { store, retentionDays } = dependencies
   const pending = (approvalId: ApprovalId, expiresAt: Date | null): InvocationOutcome =>
     pendingOutcome(dependencies, authorization.profile, approvalId, expiresAt)
@@ -290,7 +291,7 @@ const settle = Effect.fn("Invocation.settle")(
       readonly interaction?: Interaction
       readonly idempotencyKey?: IdempotencyKey
     }
-  ): Effect.fn.Return<InvocationOutcome, GatewayStoreError | StorageError, Crypto.Crypto | HttpClient.HttpClient> {
+  ): Effect.fn.Return<InvocationOutcome, GatewayStoreError | StorageError, CryptoServices | HttpClient.HttpClient> {
     const { store, integrations } = dependencies
     const interaction = input.interaction ?? noInteraction
     yield* Effect.annotateCurrentSpan({ "tool.alias": input.alias, "tool.name": input.tool })
@@ -429,7 +430,7 @@ const replayKeyed = Effect.fn("Invocation.replayKeyed")(function* (
   authorization: Authorized,
   earlier: InvocationKeyRecord,
   input: { readonly arguments: Json; readonly origin: CallOrigin }
-): Effect.fn.Return<InvocationOutcome, GatewayStoreError | StorageError, Crypto.Crypto> {
+): Effect.fn.Return<InvocationOutcome, GatewayStoreError | StorageError, CryptoServices> {
   const { store } = dependencies
   if (!earlier.sameCall) {
     return refused(
@@ -499,7 +500,7 @@ const continueRound = Effect.fn("Invocation.continueRound")(function* (
     readonly relay: boolean
     readonly answer: NonNullable<Interaction["answer"]>
   }
-): Effect.fn.Return<InvocationOutcome, GatewayStoreError | StorageError, Crypto.Crypto> {
+): Effect.fn.Return<InvocationOutcome, GatewayStoreError | StorageError, CryptoServices> {
   const state = yield* openRound(dependencies.store, input.answer.requestState, {
     profileId: authorization.profile.id,
     tool: boundToolAddress(authorization.connection, authorization.profileTool.tool),
@@ -675,7 +676,7 @@ export const invokeAsProfile = Effect.fn("Invocation.invokeAsProfile")(function*
      */
     readonly idempotencyKey?: IdempotencyKey
   }
-): Effect.fn.Return<InvocationOutcome, GatewayStoreError | StorageError, Crypto.Crypto | HttpClient.HttpClient> {
+): Effect.fn.Return<InvocationOutcome, GatewayStoreError | StorageError, CryptoServices | HttpClient.HttpClient> {
   const authorization = yield* authorizeProfileInvocation(dependencies.store, input.profile, input)
   return yield* settle(dependencies, input.profile.tenantId, authorization, {
     ...input,

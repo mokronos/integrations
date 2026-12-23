@@ -132,6 +132,36 @@ const legacySse = serve(
   })()
 )
 
+/** A 2025-era server with sessions; `forget` drops them the way a restart does. */
+const sessionful = Effect.gen(function* () {
+  const sessions = new Set<string>()
+  const opened: Array<string> = []
+  const served = yield* serve((request, body) => {
+    if (request.method !== "POST" || Option.isNone(body)) return new Response(null, { status: 405 })
+    const message = body.value
+    if (message.method === "initialize") {
+      const session = `session-${opened.length + 1}`
+      opened.push(session)
+      sessions.add(session)
+      const result = {
+        protocolVersion: "2025-06-18",
+        capabilities: { tools: {} },
+        serverInfo: { name: "Sessions", version: "1" }
+      }
+      return Response.json({ jsonrpc: "2.0", id: message.id, result }, { headers: { "mcp-session-id": session } })
+    }
+    if (!sessions.has(request.headers.get("mcp-session-id") ?? "")) return new Response(null, { status: 404 })
+    return message.method === "tools/call"
+      ? Response.json({
+          jsonrpc: "2.0",
+          id: message.id,
+          result: { content: [{ type: "text", text: request.headers.get("authorization") ?? "anonymous" }] }
+        })
+      : new Response(null, { status: 202 })
+  })
+  return { ...served, opened, forget: () => sessions.clear() }
+})
+
 const services = McpClient.layer.pipe(Layer.provide(Egress.layer(defaultUrlPolicy)))
 
 const server = (endpoint: string) => ({ endpoint, era: Option.none() })
@@ -239,6 +269,33 @@ describe("MCP upstream failures", () => {
       })
       expect(fixture.toolCalls()).toBe(1)
     }).pipe(Effect.provide(services))
+  )
+
+  it.live("keeps a session for the next call with the same credential, and replaces one the server forgot", () =>
+    Effect.gen(function* () {
+      const running = yield* sessionful
+      const mcp = yield* McpClient
+      const call = (token: string) =>
+        mcp
+          .callTool(
+            { endpoint: running.endpoint, era: Option.some("legacy") },
+            Option.some({ headerName: "authorization", headerValue: token }),
+            "create_payment",
+            {}
+          )
+          .pipe(Effect.map((result) => JSON.stringify(result)))
+
+      expect(yield* call("alice")).toContain("alice")
+      expect(yield* call("alice")).toContain("alice")
+      expect(running.opened).toHaveLength(1)
+
+      expect(yield* call("bob")).toContain("bob")
+      expect(running.opened).toHaveLength(2)
+
+      running.forget()
+      expect(yield* call("alice")).toContain("alice")
+      expect(running.opened).toHaveLength(3)
+    }).pipe(Effect.provide(services), Effect.scoped)
   )
 
   it.live("sends a User-Agent on the probe and every session request", () =>

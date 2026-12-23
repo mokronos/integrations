@@ -19,8 +19,8 @@ import type {
   ToolName
 } from "../domain.ts"
 import { hashApiKey } from "../keys.ts"
-import { Crypto, Effect, Schema } from "effect"
-import { whenPresent } from "@integragents/contracts"
+import { Effect, Schema } from "effect"
+import { whenPresent, type CryptoServices } from "@integragents/contracts"
 import type { ProfileStore } from "../store/index.ts"
 import type { GatewayStoreError } from "../store/index.ts"
 
@@ -42,7 +42,7 @@ export type KeyAuthentication = typeof KeyAuthentication.Type
 export const authenticateKey = Effect.fn("Authorization.authenticateKey")(function* (
   store: ProfileStore,
   secret: string
-): Effect.fn.Return<KeyAuthentication, GatewayStoreError, Crypto.Crypto> {
+): Effect.fn.Return<KeyAuthentication, GatewayStoreError, CryptoServices> {
   const resolved = yield* store.findApiKeyByHash(yield* hashApiKey(secret))
   if (resolved === undefined) {
     return { status: "unknown-key", message: "This API key is not known to the server" }
@@ -67,7 +67,7 @@ export const authorizeInvocation = Effect.fn("Authorization.authorizeInvocation"
     readonly alias: Alias
     readonly tool: ToolName
   }
-): Effect.fn.Return<Authorization, GatewayStoreError, Crypto.Crypto> {
+): Effect.fn.Return<Authorization, GatewayStoreError, CryptoServices> {
   const authentication = yield* authenticateKey(store, input.secret)
   if (authentication.status !== "authenticated") return authentication
   return yield* authorizeProfileInvocation(store, authentication.profile, {
@@ -166,7 +166,7 @@ export const authorizeProfileCapability = Effect.fn("Authorization.authorizeProf
   store: ProfileStore,
   secret: string,
   capability: ProfileCapability
-): Effect.fn.Return<CapabilityAuthorization, GatewayStoreError, Crypto.Crypto> {
+): Effect.fn.Return<CapabilityAuthorization, GatewayStoreError, CryptoServices> {
   const authentication = yield* authenticateKey(store, secret)
   if (authentication.status !== "authenticated") return authentication
   if (!profileHasCapability(authentication.profile, capability)) {

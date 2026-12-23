@@ -186,6 +186,7 @@ const operations = (
                   new OAuthError({ stage: "complete", reason: "invalid_grant", detail: behaviour.completeFails })
                 )
         ),
+      standing: notUsed("standing"),
       accessToken: notUsed("accessToken")
     }),
     Context.add(CatalogStore, catalogStore),

@@ -1,5 +1,5 @@
+import type { CryptoServices } from "@integragents/contracts"
 import { Clock, Duration, Effect, Schedule } from "effect"
-import type { Crypto } from "effect"
 import type { BlobStore, StorageError } from "@integragents/integrations"
 import { Alias } from "./domain.ts"
 import { newAuditId } from "./keys.ts"
@@ -44,7 +44,7 @@ export type MaintenanceResult = {
 const settleInterrupted = Effect.fn("Maintenance.settleInterrupted")(function* (
   store: GatewayStore,
   claimedBefore: Date
-): Effect.fn.Return<number, GatewayStoreError, Crypto.Crypto> {
+): Effect.fn.Return<number, GatewayStoreError, CryptoServices> {
   const settled = yield* store.settleInterruptedApprovals(claimedBefore, interruptedExecutionMessage)
   yield* Effect.forEach(
     settled,
@@ -75,7 +75,7 @@ export const runMaintenance = Effect.fn("Maintenance.run")(function* (
   blobs: BlobStore["Service"],
   cutoff?: Date,
   options: MaintenanceOptions = {}
-): Effect.fn.Return<MaintenanceResult, GatewayStoreError | StorageError, Crypto.Crypto> {
+): Effect.fn.Return<MaintenanceResult, GatewayStoreError | StorageError, CryptoServices> {
   const at = cutoff ?? new Date(yield* Clock.currentTimeMillis)
   const lease = Duration.toMillis(Duration.fromInputUnsafe(options.executionLease ?? defaultExecutionLease))
   return {
@@ -105,7 +105,7 @@ export const maintenanceLoop = <E, R>(
     readonly interval?: Schedule.Schedule<unknown>
     readonly afterSweep: Effect.Effect<void, E, R>
   }
-): Effect.Effect<never, never, R | Crypto.Crypto> =>
+): Effect.Effect<never, never, R | CryptoServices> =>
   runMaintenance(store, blobs, undefined, options).pipe(
     Effect.andThen(options.afterSweep),
     Effect.catchCause((cause) =>

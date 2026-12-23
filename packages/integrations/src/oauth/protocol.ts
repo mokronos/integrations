@@ -9,7 +9,7 @@ import {
 } from "@integragents/contracts"
 import type { Json, JsonObject } from "@integragents/contracts"
 import { tracedFetch } from "@integragents/observability"
-import { Context, Effect, Layer, Option, Schema } from "effect"
+import { Cache, Context, Duration, Effect, Exit, Fiber, Layer, Option, Schema } from "effect"
 import * as oauth from "oauth4webapi"
 import type { ClientAuthMethod } from "../catalog/store.ts"
 import { DestinationRefused, Egress, gatewayUserAgent } from "../egress/egress.ts"
@@ -350,17 +350,14 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
   }
 
   /**
-   * Reads the protected endpoint's Bearer challenge from headers alone: a GET
-   * first, since a successful MCP GET may open an endless stream, then an MCP
-   * `initialize` for servers that only challenge POSTs. A session that probe
-   * opens is deleted again.
+   * Reads the protected endpoint's Bearer challenge from headers alone. An MCP `initialize` and a GET are sent
+   * together, since servers differ in which of the two they challenge and each costs a round trip. The POST is what a
+   * client would send, so its answer is used as soon as it names the metadata. A successful GET may open an endless
+   * stream, so an endpoint that accepts the POST is not waited on for long. A session the probe opens is deleted again.
    */
   const challenge = (endpoint: URL) =>
     Effect.gen(function* () {
-      const get = yield* headersOnly(endpoint, { method: "GET" })
-      if (Option.isNone(get)) return { resourceMetadata: undefined, scopes: undefined }
-      const fromGet = challengeOf(get.value)
-      if (fromGet.resourceMetadata !== undefined || ![401, 403, 405].includes(get.value.status)) return fromGet
+      const getting = yield* Effect.forkScoped(headersOnly(endpoint, { method: "GET" }), { startImmediately: true })
       const post = yield* headersOnly(endpoint, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -375,17 +372,30 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
           }
         })
       })
-      if (Option.isNone(post)) return fromGet
-      const session = post.value.headers.get("mcp-session-id")
-      if (post.value.ok && session !== null) {
-        yield* headersOnly(endpoint, {
-          method: "DELETE",
-          headers: { "mcp-session-id": session, "mcp-protocol-version": "2025-11-25" }
-        }).pipe(Effect.timeout("1 second"), Effect.ignore)
+      const session = Option.flatMapNullishOr(post, (answer) => answer.headers.get("mcp-session-id"))
+      const accepted = Option.exists(post, (answer) => answer.ok)
+      if (accepted && Option.isSome(session)) {
+        yield* Effect.forkDetach(
+          headersOnly(endpoint, {
+            method: "DELETE",
+            headers: { "mcp-session-id": session.value, "mcp-protocol-version": "2025-11-25" }
+          }).pipe(Effect.timeout("1 second"), Effect.ignore)
+        )
       }
-      const fromPost = challengeOf(post.value)
-      return fromPost.resourceMetadata === undefined && fromPost.scopes === undefined ? fromGet : fromPost
-    })
+      const none: Challenge = { resourceMetadata: undefined, scopes: undefined }
+      const fromPost = Option.match(post, { onNone: () => none, onSome: challengeOf })
+      if (fromPost.resourceMetadata !== undefined) return fromPost
+      const get = accepted
+        ? yield* Fiber.join(getting).pipe(
+            Effect.timeoutOrElse({
+              duration: "2 seconds",
+              orElse: () => Effect.succeed(Option.none<Response>())
+            })
+          )
+        : yield* Fiber.join(getting)
+      const fromGet = Option.match(get, { onNone: () => none, onSome: challengeOf })
+      return fromGet.resourceMetadata === undefined && fromPost.scopes !== undefined ? fromPost : fromGet
+    }).pipe(Effect.scoped)
 
   const metadataDocument = (stage: Stage, url: URL) =>
     request(stage, (settings) =>
@@ -410,20 +420,24 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
    * resource may cover the endpoint from a parent path on the same origin,
    * never a sibling service or another host.
    */
-  const protectedResource = (endpoint: URL, advertised: URL | undefined) =>
+  const protectedResource = (
+    endpoint: URL,
+    advertised: URL | undefined,
+    guessed: ReadonlyArray<{ readonly url: URL; readonly response: Effect.Effect<Response, OAuthError> }>
+  ) =>
     Effect.gen(function* () {
       const candidates =
-        advertised !== undefined
-          ? [yield* destination("discover", advertised.href)]
-          : [
-              new URL(
-                `/.well-known/oauth-protected-resource${endpoint.pathname === "/" ? "" : endpoint.pathname}`,
-                endpoint
-              ),
-              ...(endpoint.pathname === "/" ? [] : [new URL("/.well-known/oauth-protected-resource", endpoint)])
-            ]
+        advertised === undefined
+          ? guessed
+          : [yield* destination("discover", advertised.href)].map(
+              (url) =>
+                guessed.find((candidate) => candidate.url.href === url.href) ?? {
+                  url,
+                  response: metadataDocument("discover", url)
+                }
+            )
       for (const candidate of candidates) {
-        const response = yield* metadataDocument("discover", candidate)
+        const response = yield* candidate.response
         if (response.status === 404 && advertised === undefined) continue
         if (!response.ok) {
           return yield* new OAuthError({
@@ -460,19 +474,42 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
       return Option.none<typeof ProtectedResource.Type>()
     })
 
+  /** The well-known locations are asked while the challenge is still being read; most servers use one of them. */
+  const describeResource = (endpoint: URL) =>
+    Effect.gen(function* () {
+      const guessed = yield* Effect.forEach(
+        [
+          new URL(
+            `/.well-known/oauth-protected-resource${endpoint.pathname === "/" ? "" : endpoint.pathname}`,
+            endpoint
+          ),
+          ...(endpoint.pathname === "/" ? [] : [new URL("/.well-known/oauth-protected-resource", endpoint)])
+        ],
+        (url) =>
+          Effect.forkScoped(metadataDocument("discover", url), { startImmediately: true }).pipe(
+            Effect.map((fiber) => ({ url, response: Fiber.join(fiber) }))
+          )
+      )
+      const advertised = yield* challenge(endpoint)
+      const resource = yield* protectedResource(endpoint, advertised.resourceMetadata, guessed)
+      return { challenge: advertised, resource }
+    }).pipe(Effect.scoped)
+
   const processedServer = (issuer: URL, response: Response) =>
     request("discover", () => oauth.processDiscoveryResponse(issuer, response))
 
   /** Authorization server metadata for `issuer`, RFC 8414 first and OIDC discovery second. */
   const authorizationServer = (issuer: URL) =>
     Effect.gen(function* () {
+      const asking = yield* Effect.forkScoped(
+        request("discover", (settings) => oauth.discoveryRequest(issuer, { ...settings, algorithm: "oidc" })),
+        { startImmediately: true }
+      )
       const oauth2 = yield* request("discover", (settings) =>
         oauth.discoveryRequest(issuer, { ...settings, algorithm: "oauth2" })
       )
       if (oauth2.status !== 404) return yield* processedServer(issuer, oauth2)
-      const oidc = yield* request("discover", (settings) =>
-        oauth.discoveryRequest(issuer, { ...settings, algorithm: "oidc" })
-      )
+      const oidc = yield* Fiber.join(asking)
       if (oidc.status === 404) {
         return yield* new OAuthError({
           stage: "discover",
@@ -481,7 +518,7 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
         })
       }
       return yield* processedServer(issuer, oidc)
-    })
+    }).pipe(Effect.scoped)
 
   const checkServerEndpoints = (server: oauth.AuthorizationServer) =>
     Effect.forEach(
@@ -496,12 +533,7 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
     destination,
 
     /** The endpoint's protected resource metadata and challenge, when it publishes them. */
-    discoverResource: (endpoint: URL) =>
-      Effect.gen(function* () {
-        const advertised = yield* challenge(endpoint)
-        const resource = yield* protectedResource(endpoint, advertised.resourceMetadata)
-        return { challenge: advertised, resource }
-      }),
+    discoverResource: describeResource,
 
     /**
      * The authorization server behind `discoveryUrl`: a well-known metadata
@@ -518,8 +550,7 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
           yield* checkServerEndpoints(server)
           return { server, resource: Option.none<typeof ProtectedResource.Type>(), challenge: Option.none<Challenge>() }
         }
-        const advertised = yield* challenge(endpoint)
-        const resource = yield* protectedResource(endpoint, advertised.resourceMetadata)
+        const { challenge: advertised, resource } = yield* describeResource(endpoint)
         const issuers = Option.match(resource, {
           onSome: (found) => found.authorization_servers?.slice(0, 1) ?? [],
           onNone: () => (endpoint.pathname === "/" ? [endpoint.href] : [endpoint.href, endpoint.origin])
@@ -705,6 +736,9 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
 
 export type Protocol = ReturnType<typeof makeProtocol>
 
+/** Discovery is read when a server is added and again when someone connects to it, usually moments later. */
+const discoveryFreshness = Duration.minutes(5)
+
 /** The OAuth wire protocol over this process's egress. */
 export class OAuthProtocol extends Context.Service<OAuthProtocol, Protocol>()(
   "@integragents/integrations/OAuthProtocol"
@@ -712,7 +746,12 @@ export class OAuthProtocol extends Context.Service<OAuthProtocol, Protocol>()(
   static readonly layer: Layer.Layer<OAuthProtocol, never, Egress> = Layer.effect(
     OAuthProtocol,
     Effect.gen(function* () {
-      return makeProtocol(yield* Egress)
+      const protocol = makeProtocol(yield* Egress)
+      const servers = yield* Cache.makeWith(protocol.discoverServer, {
+        capacity: 256,
+        timeToLive: (exit) => (Exit.isSuccess(exit) ? discoveryFreshness : Duration.zero)
+      })
+      return { ...protocol, discoverServer: (discoveryUrl: string) => Cache.get(servers, discoveryUrl) }
     })
   )
 }

@@ -114,6 +114,7 @@ const fakeAuth = (
           expiresAt: Option.none()
         })
       },
+      standing: dies("standing"),
       accessToken: dies("accessToken")
     }),
     Context.add(

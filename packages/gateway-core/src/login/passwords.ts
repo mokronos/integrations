@@ -1,7 +1,7 @@
 import { randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:crypto"
-import { Crypto, Effect, Schema } from "effect"
+import { Effect, Schema } from "effect"
 import { Base64 } from "effect/encoding"
-import { decodeBase64Field } from "@integragents/contracts"
+import { decodeBase64Field, type CryptoServices } from "@integragents/contracts"
 import { sessionSecret, sha256Hex } from "../keys.ts"
 import { SessionTokenHash } from "../domain.ts"
 
@@ -60,10 +60,10 @@ export interface IssuedSessionToken {
   readonly hash: SessionTokenHash
 }
 
-export const generateSessionToken: Effect.Effect<IssuedSessionToken, never, Crypto.Crypto> = Effect.gen(function* () {
+export const generateSessionToken: Effect.Effect<IssuedSessionToken, never, CryptoServices> = Effect.gen(function* () {
   const secret = yield* sessionSecret
   return { secret, hash: yield* hashSessionToken(secret) }
 })
 
-export const hashSessionToken = (secret: string): Effect.Effect<SessionTokenHash, never, Crypto.Crypto> =>
+export const hashSessionToken = (secret: string): Effect.Effect<SessionTokenHash, never, CryptoServices> =>
   Effect.map(sha256Hex(secret), SessionTokenHash.make)

@@ -1,5 +1,12 @@
-import { AuditApproval, canonicalJson, ProfileId, ToolAddress, whenPresent } from "@integragents/contracts"
-import { Clock, Crypto, Duration, Effect, Option, Schema } from "effect"
+import {
+  AuditApproval,
+  canonicalJson,
+  ProfileId,
+  ToolAddress,
+  whenPresent,
+  type CryptoServices
+} from "@integragents/contracts"
+import { Clock, Duration, Effect, Option, Schema } from "effect"
 import { sha256Hex } from "../keys.ts"
 import type { SealedStateStore } from "../store/index.ts"
 import type { Json } from "@integragents/contracts"
@@ -40,7 +47,7 @@ export interface RoundCall {
   readonly arguments: Json
 }
 
-const argumentsHash = (value: Json): Effect.Effect<string, never, Crypto.Crypto> => sha256Hex(canonicalJson(value))
+const argumentsHash = (value: Json): Effect.Effect<string, never, CryptoServices> => sha256Hex(canonicalJson(value))
 
 export const sealRound = Effect.fn("InputRounds.seal")(function* (
   store: SealedStateStore,
@@ -63,7 +70,7 @@ export const openRound = Effect.fn("InputRounds.open")(function* (
   store: SealedStateStore,
   token: string,
   call: RoundCall
-): Effect.fn.Return<Option.Option<RoundState>, never, Crypto.Crypto> {
+): Effect.fn.Return<Option.Option<RoundState>, never, CryptoServices> {
   const state = Option.flatMap(yield* store.openState(token), decodeRoundState)
   if (Option.isNone(state)) return Option.none()
   const now = yield* Clock.currentTimeMillis

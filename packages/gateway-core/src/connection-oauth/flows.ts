@@ -1,4 +1,4 @@
-import { Clock, Crypto, Effect, Option, Schema } from "effect"
+import { Clock, Effect, Option, Schema } from "effect"
 import type { Scope } from "effect"
 import {
   completeOAuthFlow,
@@ -18,7 +18,7 @@ import {
   Connection,
   ConnectionOwner,
   OAuthFailureReason,
-  webCrypto,
+  webCryptoLayer,
   whenPresent
 } from "@integragents/contracts"
 import { sha256Hex } from "../keys.ts"
@@ -146,7 +146,7 @@ const registeredClientSlug = (input: {
       [...input.setup.scopes].sort()
     ])
   ).pipe(
-    Effect.provideService(Crypto.Crypto, webCrypto),
+    Effect.provide(webCryptoLayer),
     Effect.map((hash) => `${input.integration}-${hash.slice(0, 24)}`)
   )
 

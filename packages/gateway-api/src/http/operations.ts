@@ -1,5 +1,4 @@
 import { Effect, Option, Schema } from "effect"
-import type { Crypto } from "effect"
 import type { HttpClient } from "effect/http"
 import {
   Alias,
@@ -11,7 +10,8 @@ import {
   NotFound,
   ToolName,
   whenPresent,
-  whenPresentMap
+  whenPresentMap,
+  type CryptoServices
 } from "@integragents/contracts"
 import type { ApprovalId, IntegrationError, Json, Profile, ProfileId, TenantId } from "@integragents/contracts"
 import {
@@ -48,7 +48,7 @@ export type GatewayOperationServices =
   | OAuthFlowSessions
   | GatewayConfig
   | ErrorCapture
-  | Crypto.Crypto
+  | CryptoServices
   | HttpClient.HttpClient
 
 export const requireSlug = (value: string): Effect.Effect<IntegrationSlug, NotFound> =>

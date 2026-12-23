@@ -1,5 +1,5 @@
 import { Context, Effect, Layer, Schema } from "effect"
-import { webCrypto } from "@integragents/contracts"
+import { randomUuid } from "@integragents/contracts"
 import { IdentityProvider, LoginHandoffHash, SessionTokenHash, SubjectId, TenantId } from "../domain.ts"
 import type { AuthSession, ExternalIdentity, Login, LoginHandoff, Subject, Tenant } from "../domain.ts"
 import { PasswordHash } from "../login/passwords.ts"
@@ -205,7 +205,7 @@ export class IdentityStoreService extends Context.Service<IdentityStoreService, 
         operation(
           "createTenant",
           Effect.gen(function* () {
-            const id = input?.id ?? TenantId.make(yield* Effect.orDie(webCrypto.randomUUIDv4))
+            const id = input?.id ?? TenantId.make(yield* randomUuid)
             yield* db.run("INSERT INTO gateway_tenant (id, name, created_at) VALUES (?, ?, ?)", [
               id,
               input?.name ?? "Untitled",

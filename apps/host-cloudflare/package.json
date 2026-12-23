@@ -19,6 +19,8 @@
     "@integragents/gateway-api": "workspace:^",
     "@integragents/gateway-core": "workspace:^",
     "@integragents/integrations": "workspace:^",
+    "@alchemy.run/cloudflare": "catalog:",
+    "@alchemy.run/test": "catalog:",
     "alchemy": "catalog:",
     "effect": "catalog:"
   },

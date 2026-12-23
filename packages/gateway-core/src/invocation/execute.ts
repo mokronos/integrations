@@ -1,9 +1,9 @@
 import { relayableInput, unrelayableInputMessage } from "@integragents/integrations"
 import type { Integrations, StorageError, ToolCallContext } from "@integragents/integrations"
 import { toGatewayError } from "../errors.ts"
-import { connectionOwner, ToolAddress, whenPresent, whenTrue } from "@integragents/contracts"
+import { connectionOwner, ToolAddress, whenPresent, whenTrue, type CryptoServices } from "@integragents/contracts"
 import type { IdempotencyKey, InputAnswer, InvocationOutcome, Json } from "@integragents/contracts"
-import { Crypto, DateTime, Duration, Effect } from "effect"
+import { DateTime, Duration, Effect } from "effect"
 import type { ApprovalId, AuditApproval, Authorization, CallOrigin, ConnectionRef, ToolName } from "../domain.ts"
 import { sealRound } from "./input-rounds.ts"
 import type { RoundApproval } from "./input-rounds.ts"
@@ -21,7 +21,7 @@ export const auditFor = (
   retentionDays: number,
   origin: CallOrigin,
   approval?: AuditApproval
-): Effect.Effect<RecordAuditInput, never, Crypto.Crypto> =>
+): Effect.Effect<RecordAuditInput, never, CryptoServices> =>
   Effect.all([newAuditId, DateTime.now]).pipe(
     Effect.map(([id, at]): RecordAuditInput => ({
       tenantId: authorization.profile.tenantId,
@@ -72,7 +72,7 @@ export const executeAuthorized = Effect.fn("Invocation.executeAuthorized")(funct
 ): Effect.fn.Return<
   Extract<InvocationOutcome, { status: "succeeded" | "failed" | "input-required" }>,
   GatewayStoreError | StorageError,
-  Crypto.Crypto
+  CryptoServices
 > {
   const address = boundToolAddress(authorization.connection, authorization.profileTool.tool)
   const approved = round.approved

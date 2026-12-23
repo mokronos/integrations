@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import * as Cloudflare from "alchemy/Cloudflare"
+import * as Cloudflare from "@alchemy.run/cloudflare"
 import { RuntimeContext } from "alchemy"
 import { Effect, Layer, Stream } from "effect"
 import { Hex } from "effect/encoding"

@@ -167,7 +167,7 @@ describe("span attributes", () => {
         )
       )
 
-      const recorded = recordNamed(yield* readRecords(path), "http.client GET")
+      const recorded = recordNamed(yield* readRecords(path), "GET")
       expect(recorded.attributes).toMatchObject({ "url.path": "/search", "http.response.status_code": 200 })
       const exported = received.join("")
       expect(exported).toContain("/search")

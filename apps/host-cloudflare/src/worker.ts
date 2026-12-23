@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url"
-import * as Cloudflare from "alchemy/Cloudflare"
+import * as Cloudflare from "@alchemy.run/cloudflare"
 import * as Command from "alchemy/Command"
 import * as Output from "alchemy/Output"
 import { Random } from "alchemy"
