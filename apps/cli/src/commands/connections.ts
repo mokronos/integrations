@@ -3,8 +3,8 @@ import { HttpApiClient } from "effect/http-api"
 import { Duration, Effect, Option, Schedule, Schema } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { cliError, openBrowser } from "../connection.ts"
-import { InvalidInput, NotFound, whenPresent, whenPresentMap, whenTrue } from "@integragents/contracts"
-import type { Page, Window } from "../output.ts"
+import { Connection, InvalidInput, NotFound, whenPresent, whenPresentMap, whenTrue } from "@integragents/contracts"
+import type { JsonEncodable, Page, Window } from "../output.ts"
 import { jsonOutput, page, pageFields, withNext, writeStdoutLine } from "../output.ts"
 import type { GatewayTask } from "../tasks.ts"
 
@@ -35,16 +35,7 @@ const window = (limit: Option.Option<number>, offset: Option.Option<number>): Wi
   offset: Option.getOrUndefined(offset)
 })
 
-const JsonObject = Schema.Record(Schema.String, Schema.Json)
-const JsonArray = Schema.Array(Schema.Json)
-
-const record = <A>(value: A | undefined): Record<string, typeof Schema.Json.Type> =>
-  Option.getOrElse(Schema.decodeUnknownOption(JsonObject)(value), () => ({}))
-
-const array = <A>(value: A | undefined): ReadonlyArray<Record<string, typeof Schema.Json.Type>> =>
-  Option.getOrElse(Schema.decodeUnknownOption(JsonArray)(value), () => []).map(record)
-
-const text = (value: Schema.Json | undefined): string => (value === undefined || value === null ? "" : String(value))
+const encodeConnection = Schema.encodeSync(Connection)
 
 const sortedBy = <A>(items: ReadonlyArray<A>, key: (item: A) => string): ReadonlyArray<A> =>
   [...items].sort((left, right) => key(left).localeCompare(key(right)))
@@ -55,7 +46,7 @@ const listing = <A>(
     readonly key: string
     readonly narrowing: string
     readonly verbose: boolean
-    readonly row: (item: A) => typeof Schema.Json.Type
+    readonly row: (item: A) => JsonEncodable
     readonly empty: string
     readonly next?: string
     readonly extra?: Record<string, typeof Schema.Json.Type>
@@ -132,29 +123,26 @@ export const connectCommand = (runGateway: GatewayTask) =>
             group: "provisioning",
             endpoint: "listIntegrations"
           }))()
-          const integration = array(catalog["integrations"]).find(
-            (candidate) => text(candidate["slug"]) === options.integration
-          )
+          const integration = catalog.integrations.find(({ slug }) => slug === options.integration)
           if (integration === undefined) {
             return yield* new NotFound({ resource: "integration", id: options.integration })
           }
-          const methods = array(integration["authMethods"])
+          const methods = integration.authMethods
           const template = Option.getOrUndefined(options.template)
           const credentialsOffered = Option.isSome(options.credentialEnv) || Option.isSome(options.credentialValues)
           const oauthMethod = methods.find(
-            (method) =>
-              text(method["kind"]) === "oauth" && (template === undefined || text(method["template"]) === template)
+            (method) => method.kind === "oauth" && (template === undefined || method.template === template)
           )
 
           if (oauthMethod !== undefined && credentialsOffered && template === undefined) {
-            const alternatives = methods.filter((method) => text(method["kind"]) !== "oauth")
+            const alternatives = methods.filter((method) => method.kind !== "oauth")
             return yield* new InvalidInput({
               field: alternatives.length === 0 ? "--credential-env" : "--template",
               problem:
                 alternatives.length === 0
                   ? `${options.integration} only supports OAuth, so credentials cannot be used; drop them and authorize in a browser`
                   : `${options.integration} supports OAuth and ${alternatives
-                      .map((method) => text(method["template"]))
+                      .map((method) => method.template)
                       .join(", ")}; name the one you mean with --template`
             })
           }
@@ -178,49 +166,44 @@ export const connectCommand = (runGateway: GatewayTask) =>
                 timeoutSeconds: options.timeout
               }
             })
-            const sessionId = text(started["id"])
-            const state = record(started["state"])
-            const authorizationUrl = text(state["authorizationUrl"])
-            const setupUrl = text(state["setupUrl"])
-            const needsClient = text(state["status"]) === "needs-client"
-            if (text(state["status"]) === "pending" && authorizationUrl.length > 0) {
-              console.error(`Authorize in your browser:\n${authorizationUrl}`)
-              if (!options.noOpen) yield* openBrowser(authorizationUrl)
+            const { id, state } = started
+            let announced: string | undefined
+            if (state.status === "pending") {
+              announced = state.authorizationUrl
+              console.error(`Authorize in your browser:\n${announced}`)
+              if (!options.noOpen) yield* openBrowser(announced)
             }
-            if (needsClient) {
+            if (state.status === "needs-client") {
               console.error(
-                `${text(state["guidance"])}\n\n` +
-                  `A human has to enter the client id and secret here, so they are never handed to an agent:\n  ${setupUrl}\n\n` +
+                `${state.guidance}\n\n` +
+                  `A human has to enter the client id and secret here, so they are never handed to an agent:\n  ${state.setupUrl}\n\n` +
                   `Waiting up to ${options.setupTimeout} seconds for that to happen.`
               )
-              if (!options.noOpen) yield* openBrowser(setupUrl)
+              if (!options.noOpen) yield* openBrowser(state.setupUrl)
             }
-            let announced = authorizationUrl
             const poll = Effect.gen(function* () {
               const session = yield* (yield* HttpApiClient.endpoint(AgentApi, {
                 ...client,
                 group: "provisioning",
                 endpoint: "oauthSession"
               }))({
-                params: { id: sessionId }
+                params: { id }
               })
               if (session.state.status === "failed") {
                 return yield* session.state.error ?? cliError(`Connection failed: ${session.state.message}`)
               }
-              const current = record(session["state"])
-              if (text(current["status"]) === "connected") return record(current["connection"])
-              const url = text(current["authorizationUrl"])
-              if (url.length > 0 && url !== announced) {
-                announced = url
-                console.error(`Authorize in your browser:\n${url}`)
+              if (session.state.status === "connected") return { connection: session.state.connection, tools: [] }
+              if (session.state.status === "pending" && session.state.authorizationUrl !== announced) {
+                announced = session.state.authorizationUrl
+                console.error(`Authorize in your browser:\n${announced}`)
               }
               return undefined
             })
-            const budget = needsClient ? options.setupTimeout : options.timeout
+            const budget = state.status === "needs-client" ? options.setupTimeout : options.timeout
             const settled = yield* poll.pipe(
               Effect.repeat({
                 schedule: Schedule.spaced(Duration.seconds(2)),
-                while: (connection) => connection === undefined
+                while: (connected) => connected === undefined
               }),
               Effect.timeoutOrElse({
                 duration: Duration.seconds(Math.max(1, budget)),
@@ -229,8 +212,8 @@ export const connectCommand = (runGateway: GatewayTask) =>
             )
             if (settled !== undefined) return settled
             return yield* cliError(
-              needsClient
-                ? `No OAuth client was registered at ${setupUrl} within ${budget} seconds`
+              state.status === "needs-client"
+                ? `No OAuth client was registered at ${state.setupUrl} within ${budget} seconds`
                 : `OAuth authorization timed out after ${budget} seconds`
             )
           }
@@ -253,13 +236,11 @@ export const connectCommand = (runGateway: GatewayTask) =>
           })
         })
       ).pipe(
-        Effect.flatMap((result) => {
-          const connection = record(result["connection"] ?? result)
-          const tools = array(result["tools"])
-          const storedName = text(connection["name"])
-          if (storedName.length > 0 && storedName !== options.connection) {
+        Effect.flatMap(({ connection: stored, tools }) => {
+          const connection = encodeConnection(stored)
+          if (stored.name !== options.connection) {
             console.error(
-              `Note: connection stored as "${storedName}", not "${options.connection}". Use that name from here on.`
+              `Note: connection stored as "${stored.name}", not "${options.connection}". Use that name from here on.`
             )
           }
           return writeStdoutLine(
@@ -268,7 +249,7 @@ export const connectCommand = (runGateway: GatewayTask) =>
                 options.verbose
                   ? { connection, tools }
                   : { connection, ...whenTrue(tools.length > 0, () => ({ toolCount: tools.length })) },
-                `i tools ${text(connection["integration"])}`
+                `i tools ${stored.integration}`
               ),
               options.verbose
             )
@@ -289,16 +270,13 @@ export const connectionsCommand = (runGateway: GatewayTask) =>
         )
       ).pipe(
         Effect.flatMap((result) => {
-          const all = sortedBy(
-            array(record(result)["connections"]),
-            (connection) => `${text(connection["integration"])} ${text(connection["name"])}`
-          )
+          const all = sortedBy(result.connections, (connection) => `${connection.integration} ${connection.name}`)
           return listing(page(all, window(limit, offset)), {
             key: "connections",
             narrowing: "window with --limit/--offset",
             verbose,
             empty: "No connected integrations.",
-            row: (connection) => connection
+            row: encodeConnection
           })
         })
       )
@@ -315,9 +293,8 @@ export const disconnectCommand = (runGateway: GatewayTask) =>
           (removeConnection) => removeConnection({ params: { integration, name: connection } })
         )
       ).pipe(
-        Effect.flatMap((result) => {
-          const removed = text(record(result)["connection"] ?? connection)
-          return writeStdoutLine(jsonOutput({ disconnected: true, integration, connection: removed }, false))
-        })
+        Effect.flatMap((removed) =>
+          writeStdoutLine(jsonOutput({ disconnected: true, integration, connection: removed.connection }, false))
+        )
       )
   ).pipe(Command.withDescription("Delete a connection"))

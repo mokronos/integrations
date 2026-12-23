@@ -4,6 +4,8 @@ import {
   briefTool,
   briefTools,
   ConnectionName,
+  IntegrationDiscovery,
+  IntegrationOverview,
   IntegrationSlug,
   locateTool,
   NotFound,
@@ -12,7 +14,7 @@ import {
 } from "@integragents/contracts"
 import { Effect, Option, Schema, Struct } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
-import type { Page, Window } from "../output.ts"
+import type { JsonEncodable, Page, Window } from "../output.ts"
 import { jsonOutput, largeListing, page, pageFields, withNext, writeStdoutLine } from "../output.ts"
 import type { GatewayTask } from "../tasks.ts"
 
@@ -43,16 +45,8 @@ const window = (limit: Option.Option<number>, offset: Option.Option<number>): Wi
   offset: Option.getOrUndefined(offset)
 })
 
-const JsonObject = Schema.Record(Schema.String, Schema.Json)
-const JsonArray = Schema.Array(Schema.Json)
-
-const record = <A>(value: A | undefined): Record<string, typeof Schema.Json.Type> =>
-  Option.getOrElse(Schema.decodeUnknownOption(JsonObject)(value), () => ({}))
-
-const array = <A>(value: A | undefined): ReadonlyArray<Record<string, typeof Schema.Json.Type>> =>
-  Option.getOrElse(Schema.decodeUnknownOption(JsonArray)(value), () => []).map(record)
-
-const text = (value: Schema.Json | undefined): string => (value === undefined || value === null ? "" : String(value))
+const encodeDiscovery = Schema.encodeSync(IntegrationDiscovery)
+const encodeOverview = Schema.encodeSync(IntegrationOverview)
 
 const sortedBy = <A>(items: ReadonlyArray<A>, key: (item: A) => string): ReadonlyArray<A> =>
   [...items].sort((left, right) => key(left).localeCompare(key(right)))
@@ -63,7 +57,7 @@ const listing = <A>(
     readonly key: string
     readonly narrowing: string
     readonly verbose: boolean
-    readonly row: (item: A) => typeof Schema.Json.Type
+    readonly row: (item: A) => JsonEncodable
     readonly empty: string
     readonly next?: string
     readonly extra?: Record<string, typeof Schema.Json.Type>
@@ -115,13 +109,11 @@ export const discoverCommand = (runGateway: GatewayTask) =>
         )
       ).pipe(
         Effect.flatMap((result) => {
-          const body = record(result)
-          const integration = record(body["integration"])
-          const tools = array(body["tools"])
-          const slug = text(integration["slug"])
+          const discovery = encodeDiscovery(result)
+          const { integration, tools } = discovery
           return writeStdoutLine(
             jsonOutput(
-              withNext(verbose ? body : { integration, toolCount: tools.length }, `i connect ${slug}`),
+              withNext(verbose ? discovery : { integration, toolCount: tools.length }, `i connect ${integration.slug}`),
               verbose
             )
           )
@@ -159,11 +151,9 @@ export const searchCommand = (runGateway: GatewayTask) =>
             })
         )
       ).pipe(
-        Effect.flatMap((result) => {
-          const body = record(result)
-          const results = array(body["results"])
-          return writeStdoutLine(jsonOutput(withNext({ ...body, count: results.length }, "i discover <url>"), verbose))
-        })
+        Effect.flatMap((found) =>
+          writeStdoutLine(jsonOutput(withNext({ ...found, count: found.results.length }, "i discover <url>"), verbose))
+        )
       )
   ).pipe(Command.withDescription("Search integrations.sh for exact integration URLs"))
 
@@ -181,7 +171,7 @@ export const renameCommand = (runGateway: GatewayTask) =>
           HttpApiClient.endpoint(AgentApi, { ...client, group: "provisioning", endpoint: "renameIntegration" }),
           (renameIntegration) => renameIntegration({ params: { slug: integration }, payload: { name } })
         )
-      ).pipe(Effect.flatMap((result) => writeStdoutLine(jsonOutput(record(result), verbose))))
+      ).pipe(Effect.flatMap((result) => writeStdoutLine(jsonOutput(result, verbose))))
   ).pipe(Command.withDescription("Change an integration's display name. Its slug does not change"))
 
 export const integrationsCommand = (runGateway: GatewayTask) =>
@@ -200,7 +190,7 @@ export const integrationsCommand = (runGateway: GatewayTask) =>
         )
       ).pipe(
         Effect.flatMap((result) => {
-          const all = sortedBy(array(record(result)["integrations"]), (entry) => text(entry["slug"]))
+          const all = sortedBy(result.integrations, ({ slug }) => slug)
           return listing(page(all, window(limit, offset)), {
             key: "integrations",
             narrowing: "window with --limit/--offset",
@@ -209,16 +199,14 @@ export const integrationsCommand = (runGateway: GatewayTask) =>
             next: "i tools <integration>",
             row: (integration) =>
               verbose
-                ? integration
+                ? encodeOverview(integration)
                 : {
-                    slug: integration["slug"] ?? null,
-                    kind: integration["kind"] ?? null,
-                    name: integration["name"] ?? null,
-                    connections: array(integration["connections"]).filter(
-                      (connection) => text(connection["status"]) === "connected"
-                    ).length,
-                    reauthorizationRequired: array(integration["connections"]).filter(
-                      (connection) => text(connection["status"]) === "reauthorization_required"
+                    slug: integration.slug,
+                    kind: integration.kind,
+                    name: integration.name,
+                    connections: integration.connections.filter(({ status }) => status === "connected").length,
+                    reauthorizationRequired: integration.connections.filter(
+                      ({ status }) => status === "reauthorization_required"
                     ).length
                   }
           })
