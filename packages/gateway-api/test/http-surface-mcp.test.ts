@@ -219,13 +219,8 @@ describe("gateway http surface", () => {
       )
 
       const tools = yield* mcpJson(client, "tools", { integration: "gmail" })
-      expect(tools["tools"]).toEqual([
-        {
-          alias: "user___sebastian___gmail___work",
-          tool: "sendEmail",
-          decision: "allow",
-          description: "Send an email"
-        }
+      expect(tools["connections"]).toEqual([
+        { alias: "user___sebastian___gmail___work", connection: "work", tools: { sendEmail: "Send an email" } }
       ])
 
       const schema = yield* mcpJson(client, "schema", { alias: "user___sebastian___gmail___work", tool: "sendEmail" })

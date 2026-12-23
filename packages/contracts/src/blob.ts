@@ -1,4 +1,5 @@
-import { Schema } from "effect"
+import { Option, Schema } from "effect"
+import { isJsonObject, type Json } from "./json.ts"
 
 export const BlobId = Schema.String.pipe(Schema.brand("BlobId"))
 export type BlobId = typeof BlobId.Type
@@ -21,6 +22,20 @@ export const BlobHandle = Schema.Struct({
   path: Schema.optional(Schema.String)
 })
 export type BlobHandle = typeof BlobHandle.Type
+
+const decodeHandle = Schema.decodeUnknownOption(BlobHandle)
+
+/** Every blob handle a JSON value carries, wherever it sits. */
+export const handlesIn = (value: Json): ReadonlyArray<BlobHandle> =>
+  Option.match(decodeHandle(value), {
+    onSome: (handle) => [handle],
+    onNone: () =>
+      Array.isArray(value)
+        ? value.flatMap(handlesIn)
+        : isJsonObject(value)
+          ? Object.values(value).flatMap(handlesIn)
+          : []
+  })
 
 /**
  * The minimal form: a returned handle also satisfies it, so bytes that came out
