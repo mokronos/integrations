@@ -2,7 +2,8 @@ import { createWriteStream, mkdirSync, readFileSync } from "node:fs"
 import path from "node:path"
 import type { GatewayClient } from "@integragents/client"
 import { Effect, Schema, Stream } from "effect"
-import { BlobHandle, blobHandleKey, localFileKey, LocalFileRef, type Json } from "@integragents/contracts"
+import { BlobHandle, blobHandleKey, handlesIn, localFileKey, LocalFileRef } from "@integragents/contracts"
+import type { Attachment, Json } from "@integragents/contracts"
 import { integrationsHome } from "@integragents/contracts/gateway-config"
 import { cliError, thrownMessage, type IntegrationsCliError } from "./connection.ts"
 
@@ -75,12 +76,8 @@ export const resolveFileArguments = (
 
 const downloadDirectory = () => path.join(integrationsHome(), "downloads")
 
-const destinationFor = (handle: BlobHandle, out: string | undefined): string => {
-  if (out !== undefined) return path.resolve(out)
-  const id = handle[blobHandleKey]
-  const name = handle.filename === undefined ? id : `${id}-${handle.filename}`
-  return path.join(downloadDirectory(), name)
-}
+const fileName = (handle: BlobHandle): string =>
+  handle.filename === undefined ? handle[blobHandleKey] : `${handle[blobHandleKey]}-${handle.filename}`
 
 const fetchBlob = Effect.fn("Cli.fetchBlob")(function* (
   client: GatewayClient,
@@ -110,41 +107,36 @@ const fetchBlob = Effect.fn("Cli.fetchBlob")(function* (
   return destination
 })
 
-/** One handle's bytes written to local disk, the handle returned with the path they went to. */
-export const materializeHandle = (
-  client: GatewayClient,
-  handle: BlobHandle,
-  out: string | undefined
-): Effect.Effect<BlobHandle, IntegrationsCliError> =>
-  fetchBlob(client, handle, destinationFor(handle, out)).pipe(
-    Effect.map((written): BlobHandle => ({ ...handle, path: written })),
-    Effect.mapError((cause) => cliError(thrownMessage(cause)))
-  )
+type Files = { readonly result: Json; readonly attachments: ReadonlyArray<Attachment> }
 
 /**
- * Blob handles can arrive nested — an MCP content array carries one per item —
- * so the whole result is walked rather than only its root.
+ * Downloads every file a call returned, in its result or beside it, and names
+ * the path each went to. `out` is the file to write, or, for several files, the
+ * directory to write them in.
  */
-export const materializeBlobs = (
+export const saveFiles = (
   client: GatewayClient,
-  result: Json,
+  { result, attachments }: Files,
   out: string | undefined
-): Effect.Effect<Json, IntegrationsCliError> => {
+): Effect.Effect<Files, IntegrationsCliError> => {
+  const count = handlesIn(result).length + attachments.filter((attachment) => "blob" in attachment).length
+  const destinationFor = (handle: BlobHandle): string => {
+    if (out === undefined) return path.join(downloadDirectory(), fileName(handle))
+    return count === 1 ? path.resolve(out) : path.join(path.resolve(out), fileName(handle))
+  }
+
+  const save = (handle: BlobHandle): Effect.Effect<string, IntegrationsCliError> =>
+    fetchBlob(client, handle, destinationFor(handle)).pipe(Effect.mapError((cause) => cliError(thrownMessage(cause))))
+
   const visit = (value: Json): Effect.Effect<Json, IntegrationsCliError> => {
-    if (Array.isArray(value)) {
-      return Effect.map(Effect.forEach(value, visit), (items) => items)
-    }
+    if (Array.isArray(value)) return Effect.forEach(value, visit)
 
     const record = decodeRecord(value)
     if (record._tag === "None") return Effect.succeed(value)
 
     const handle = decodeHandle(record.value)
     if (handle._tag === "Some") {
-      const destination = destinationFor(handle.value, out)
-      return fetchBlob(client, handle.value, destination).pipe(
-        Effect.map((written): Json => ({ ...record.value, path: written })),
-        Effect.mapError((cause) => cliError(thrownMessage(cause)))
-      )
+      return Effect.map(save(handle.value), (written): Json => ({ ...record.value, path: written }))
     }
 
     return Effect.map(
@@ -154,5 +146,16 @@ export const materializeBlobs = (
       (entries) => Object.fromEntries(entries)
     )
   }
-  return visit(result)
+
+  return Effect.all({
+    result: visit(result),
+    attachments: Effect.forEach(attachments, (attachment): Effect.Effect<Attachment, IntegrationsCliError> =>
+      "blob" in attachment
+        ? Effect.map(save(attachment.blob), (written) => ({
+            ...attachment,
+            blob: { ...attachment.blob, path: written }
+          }))
+        : Effect.succeed(attachment)
+    )
+  })
 }

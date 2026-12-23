@@ -1,4 +1,4 @@
-import type { Attachment, GatewayError } from "@integragents/contracts"
+import type { GatewayError } from "@integragents/contracts"
 import { exitCodes, ReportedFailure } from "../failure.ts"
 import type { GatewayClient } from "@integragents/client"
 import { Effect, Option, Schema } from "effect"
@@ -6,15 +6,15 @@ import { Argument, Command, Flag } from "effect/cli"
 import { Alias, IdempotencyKey, InvocationOutcome, whenPresent, whenTrue } from "@integragents/contracts"
 import type { IntegrationsCliError } from "../connection.ts"
 import { cliError, thrownMessage } from "../connection.ts"
-import { jsonOutput, writeStdoutLine } from "../output.ts"
-import { materializeBlobs, materializeHandle, resolveFileArguments } from "../blobs.ts"
+import { jsonOutput, withNext, writeStdoutLine } from "../output.ts"
+import { resolveFileArguments, saveFiles } from "../blobs.ts"
 import { gatewayTask } from "../tasks.ts"
 import type { GatewayTask } from "../tasks.ts"
 
-const outFlag = () =>
+export const outFlag = () =>
   Flag.String("out").pipe(
     Flag.optional,
-    Flag.withDescription("Write file results to this path instead of the download directory")
+    Flag.withDescription("Write the file a call returned to this path; several files go in it as a directory")
   )
 
 const verboseFlag = () =>
@@ -54,24 +54,20 @@ const readJsonArgument = Effect.fn("Cli.readJsonArgument")(function* (
 
 const looksLikeAddress = (value: string): boolean => value.startsWith("tools.")
 
-/** File results and attached media are fetched onto local disk before the agent ever sees them. */
+/** Files a call returned are fetched onto local disk before the agent ever sees them. */
 const settleOutcome = (
   client: GatewayClient,
   outcome: InvocationOutcome,
   out: string | undefined
 ): Effect.Effect<InvocationOutcome, IntegrationsCliError> =>
   outcome.status === "succeeded"
-    ? Effect.gen(function* () {
-        const result = yield* materializeBlobs(client, outcome.result, out)
-        const attachments = yield* Effect.forEach(
-          outcome.attachments ?? [],
-          (attachment): Effect.Effect<Attachment, IntegrationsCliError> =>
-            "blob" in attachment
-              ? Effect.map(materializeHandle(client, attachment.blob, undefined), (blob) => ({ ...attachment, blob }))
-              : Effect.succeed(attachment)
-        )
-        return { ...outcome, result, ...whenTrue(attachments.length > 0, () => ({ attachments })) }
-      })
+    ? saveFiles(client, { result: outcome.result, attachments: outcome.attachments ?? [] }, out).pipe(
+        Effect.map(({ result, attachments }) => ({
+          ...outcome,
+          result,
+          ...whenTrue(attachments.length > 0, () => ({ attachments }))
+        }))
+      )
     : Effect.succeed(outcome)
 
 const idempotencyKeyFlag = () =>
@@ -100,8 +96,11 @@ const reportOutcome = (
       return writeStdoutLine(jsonOutput(encodeOutcome(outcome), verbose)).pipe(
         Effect.andThen(Effect.fail(new ReportedFailure({ exitCode: exitCodes.input })))
       )
-    case "succeeded":
     case "pending":
+      return writeStdoutLine(
+        jsonOutput(withNext({ ...encodeOutcome(outcome) }, `i approval ${outcome.approvalId}`), verbose)
+      )
+    case "succeeded":
     case "authorization-required":
     case "input-required":
       return writeStdoutLine(jsonOutput(encodeOutcome(outcome), verbose))

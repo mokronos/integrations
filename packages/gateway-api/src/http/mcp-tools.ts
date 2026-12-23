@@ -1,9 +1,12 @@
-import { Effect, Option, Schema } from "effect"
+import { Effect, Option, Schema, Struct } from "effect"
 import {
   Alias,
   ApprovalId,
   asJson,
   blobHandleKey,
+  briefApproval,
+  briefTool,
+  briefTools,
   Connection,
   ConnectionName,
   IntegrationOverview,
@@ -13,7 +16,6 @@ import {
   NotImplemented,
   OAuthSessionView,
   IntegrationSlug,
-  PendingApproval,
   InvocationOutcome,
   isJsonObject,
   localFileKey,
@@ -40,7 +42,7 @@ import {
   listEffectiveTools,
   reachableBy
 } from "@integragents/gateway-core"
-import type { CallOrigin, Interaction } from "@integragents/gateway-core"
+import type { CallOrigin, EffectiveTool, Interaction } from "@integragents/gateway-core"
 import { capture } from "./observability.ts"
 import {
   asCallerFailure,
@@ -206,7 +208,6 @@ const mentionsKey = (value: Json, key: string): boolean =>
 const encodeSession = Schema.encodeSync(OAuthSessionView)
 const encodeOverview = Schema.encodeSync(IntegrationOverview)
 const encodeConnection = Schema.encodeSync(Connection)
-const encodeApproval = Schema.encodeSync(PendingApproval)
 
 const filesUnsupported = new NotImplemented({
   feature: `Local file arguments (${localFileKey}) over MCP`,
@@ -445,12 +446,16 @@ const effectiveTools = (
     return tools.filter(reachableBy(caller.subject))
   })
 
+const largeListing = 50
+
+const withoutIcons = (tool: EffectiveTool) => Struct.omit(tool, ["icons"])
+
 const toolsTool = agentTool({
   name: "tools",
   title: "List the tools this key may call",
   description:
-    "List the tools this key may call, with the approval decision each one carries. " +
-    "Narrow with integration, connection, or filter; ask for verbose to include input schemas.",
+    "List the tools this key may call, per connection; those under needsApproval wait for a human. " +
+    "Narrow with integration, connection, or filter: a long list carries names only.",
   input: Schema.Struct({
     integration: Schema.optional(IntegrationSlug),
     connection: connectionField,
@@ -478,16 +483,9 @@ const toolsTool = agentTool({
         const windowed =
           input.limit === undefined ? matching.slice(offset) : matching.slice(offset, offset + input.limit)
         return ok({
-          tools: windowed.map((tool) =>
-            input.verbose === true
-              ? tool
-              : {
-                  alias: tool.alias,
-                  tool: tool.tool,
-                  decision: tool.decision,
-                  description: inline(tool.description ?? "", 200)
-                }
-          ),
+          ...(input.verbose === true
+            ? { tools: windowed.map(withoutIcons) }
+            : { connections: briefTools(windowed, windowed.length <= largeListing) }),
           count: matching.length,
           offset
         })
@@ -499,9 +497,10 @@ const schemaTool = agentTool({
   name: "schema",
   title: "Show one tool's schemas",
   description:
-    "Show one tool's description, input/output schemas, and whether its calls wait for a human's approval. " +
-    "Address it the same way `execute` does: by the connection alias `tools` reports, plus the tool name.",
-  input: Schema.Struct({ alias: Alias, tool: ToolName }),
+    "Show how to call one tool: its description, its arguments, the fields its result has (`?` can be null), " +
+    "and whether its calls wait for a human's approval. Address it the same way `execute` does: by the connection " +
+    "alias `tools` reports, plus the tool name. Ask for verbose to get the full result schema.",
+  input: Schema.Struct({ alias: Alias, tool: ToolName, verbose: verboseField }),
   run: (caller, input) =>
     Effect.flatMap(effectiveTools(caller, {}), (tools) => {
       const found = tools.find((candidate) => candidate.alias === input.alias && candidate.tool === input.tool)
@@ -513,7 +512,7 @@ const schemaTool = agentTool({
               known: tools.filter((candidate) => candidate.alias === input.alias).map((candidate) => candidate.tool)
             })
           )
-        : Effect.succeed(ok({ ...found, ...whenPresent("approvalDescription", approvalDescription(found.decision)) }))
+        : Effect.succeed(ok(input.verbose === true ? withoutIcons(found) : briefTool(found)))
     })
 })
 
@@ -709,7 +708,7 @@ const approvalTool = agentTool({
     Effect.flatMap(findProfileApproval(caller.profile, input.approvalId), (approval) =>
       approval === undefined
         ? Effect.fail(new NotFound({ resource: "approval", id: input.approvalId }))
-        : Effect.succeed(ok(encodeApproval(approval)))
+        : Effect.succeed(ok(briefApproval(approval)))
     )
 })
 

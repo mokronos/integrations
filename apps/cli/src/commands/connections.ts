@@ -1,8 +1,7 @@
-import { whenPresent, whenPresentMap } from "@integragents/contracts"
 import { Duration, Effect, Option, Schedule, Schema } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { cliError, openBrowser } from "../connection.ts"
-import { InvalidInput, NotFound } from "@integragents/contracts"
+import { InvalidInput, NotFound, whenPresent, whenPresentMap, whenTrue } from "@integragents/contracts"
 import type { Page, Window } from "../output.ts"
 import { jsonOutput, page, pageFields, withNext, writeStdoutLine } from "../output.ts"
 import type { GatewayTask } from "../tasks.ts"
@@ -204,7 +203,7 @@ export const connectCommand = (runGateway: GatewayTask) =>
             const budget = needsClient ? options.setupTimeout : options.timeout
             const settled = yield* poll.pipe(
               Effect.repeat({
-                schedule: Schedule.spaced(Duration.millis(500)),
+                schedule: Schedule.spaced(Duration.seconds(2)),
                 while: (connection) => connection === undefined
               }),
               Effect.timeoutOrElse({
@@ -246,7 +245,9 @@ export const connectCommand = (runGateway: GatewayTask) =>
           return writeStdoutLine(
             jsonOutput(
               withNext(
-                options.verbose ? { connection, tools } : { connection, toolCount: tools.length },
+                options.verbose
+                  ? { connection, tools }
+                  : { connection, ...whenTrue(tools.length > 0, () => ({ toolCount: tools.length })) },
                 `i tools ${text(connection["integration"])}`
               ),
               options.verbose
