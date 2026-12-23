@@ -1,0 +1,25 @@
+{
+  "name": "@integragents/example-fjel",
+  "version": "0.4.0",
+  "private": true,
+  "type": "module",
+  "description": "A made-up company's internal system, with a CLI and an MCP server over the same core.",
+  "license": "MIT",
+  "bin": {
+    "fjel": "./src/cli.ts"
+  },
+  "scripts": {
+    "build": "bun build --compile --minify --outfile dist/fjel src/cli.ts",
+    "mcp": "bun run src/mcp.ts"
+  },
+  "dependencies": {
+    "@effect/platform-bun": "catalog:",
+    "@modelcontextprotocol/server": "^2.0.0",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "@modelcontextprotocol/client": "^2.0.0",
+    "vitest": "catalog:"
+  }
+}
