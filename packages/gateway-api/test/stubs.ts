@@ -52,6 +52,7 @@ export const catalogStoreFake = (overrides: Partial<CatalogStore["Service"]> = {
 })
 
 const catalogStore: CatalogStore["Service"] = {
+  revision: () => 0,
   listIntegrations: dies("CatalogStore.listIntegrations"),
   findIntegration: dies("CatalogStore.findIntegration"),
   putIntegration: dies("CatalogStore.putIntegration"),

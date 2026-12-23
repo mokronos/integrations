@@ -1,5 +1,5 @@
 import { Context, Effect, Layer, Option, Predicate, Schema } from "effect"
-import { Database } from "../storage/database.ts"
+import { Database, insertStatements } from "../storage/database.ts"
 import type { SqlRow, SqlStatement, SqlValue } from "../storage/database.ts"
 import { StorageError } from "../errors.ts"
 import { AuthTemplateSlug, OAuthClientSlug, OAuthState } from "./ids.ts"
@@ -308,6 +308,11 @@ const DueConnection = Schema.Struct({ owner: ConnectionOwner, integration: Integ
 export class CatalogStore extends Context.Service<
   CatalogStore,
   {
+    /**
+     * A number that moves with every change this process makes to integrations, connections, clients and tools, so a host that keeps what it read can
+     * tell when to read again. Read it before reading the catalog: a write during the read then still counts.
+     */
+    readonly revision: () => number
     readonly listIntegrations: () => Effect.Effect<ReadonlyArray<IntegrationRecord>, StorageError>
     readonly findIntegration: (slug: IntegrationSlug) => Effect.Effect<Option.Option<IntegrationRecord>, StorageError>
     readonly putIntegration: (record: IntegrationRecord) => Effect.Effect<void, StorageError>
@@ -376,7 +381,19 @@ export class CatalogStore extends Context.Service<
     CatalogStore,
     Effect.gen(function* () {
       const database = yield* Database
-      const write = (statement: SqlStatement) => Effect.asVoid(database.query(statement))
+      let revision = 0
+      // Also after a failed or interrupted write: whether it was committed is not known then.
+      const written = <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A, E> =>
+        Effect.ensuring(
+          effect,
+          Effect.sync(() => {
+            revision += 1
+          })
+        )
+      /** A write of what the catalog does not show: pending flows, documents, when to look again. */
+      const writeQuietly = (statement: SqlStatement) => Effect.asVoid(database.query(statement))
+      const write = (statement: SqlStatement) => written(writeQuietly(statement))
+      const batch = (statements: ReadonlyArray<SqlStatement>) => written(database.batch(statements))
 
       const listIntegrations = Effect.fn("CatalogStore.listIntegrations")(function* () {
         const rows = yield* database.query({
@@ -437,7 +454,7 @@ export class CatalogStore extends Context.Service<
       )
 
       const removeIntegration = Effect.fn("CatalogStore.removeIntegration")((slug: IntegrationSlug) =>
-        database.batch([
+        batch([
           { sql: "DELETE FROM tool WHERE integration = ?", params: [slug] },
           { sql: "DELETE FROM event_type WHERE integration = ?", params: [slug] },
           { sql: "DELETE FROM connection WHERE integration = ?", params: [slug] },
@@ -509,7 +526,7 @@ export class CatalogStore extends Context.Service<
           readonly integration: IntegrationSlug
           readonly name: ConnectionName
         }) =>
-          database.batch([
+          batch([
             {
               sql: "DELETE FROM tool WHERE owner = ? AND integration = ? AND connection = ?",
               params: [reference.owner, reference.integration, reference.name]
@@ -541,7 +558,7 @@ export class CatalogStore extends Context.Service<
 
       const scheduleToolRefresh = Effect.fn("CatalogStore.scheduleToolRefresh")(
         (reference: ConnectionReference, at: number) =>
-          write({
+          writeQuietly({
             sql: "UPDATE connection SET tools_refresh_at = ? WHERE owner = ? AND integration = ? AND name = ?",
             params: [at, ...connectionKey(reference)]
           })
@@ -639,7 +656,7 @@ export class CatalogStore extends Context.Service<
       )
 
       const putOAuthFlow = Effect.fn("CatalogStore.putOAuthFlow")((record: OAuthFlowRecord) =>
-        write({
+        writeQuietly({
           sql: `INSERT INTO oauth_flow
                     (state, owner, integration, connection, template, client_owner,
                      client_slug, code_verifier, redirect_uri, resource, scopes, nonce, created_at)
@@ -720,17 +737,15 @@ export class CatalogStore extends Context.Service<
 
       const replaceEventTypes = Effect.fn("CatalogStore.replaceEventTypes")(
         (connection: ConnectionReference, eventTypes: ReadonlyArray<EventType>) =>
-          database.batch([
+          batch([
             {
               sql: "DELETE FROM event_type WHERE owner = ? AND integration = ? AND connection = ?",
               params: [connection.owner, connection.integration, connection.name]
             },
-            ...eventTypes.map((eventType) => ({
-              sql: `INSERT INTO event_type
-                    (integration, owner, connection, name, description, delivery,
-                     input_schema, payload_schema, meta, captured_at)
-                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-              params: [
+            ...insertStatements(
+              `event_type (integration, owner, connection, name, description, delivery,
+                           input_schema, payload_schema, meta, captured_at)`,
+              eventTypes.map((eventType) => [
                 connection.integration,
                 connection.owner,
                 connection.name,
@@ -741,8 +756,8 @@ export class CatalogStore extends Context.Service<
                 nullable(eventType.payloadSchema === undefined ? undefined : JSON.stringify(eventType.payloadSchema)),
                 nullable(eventType.meta === undefined ? undefined : JSON.stringify(eventType.meta)),
                 eventType.capturedAt
-              ] satisfies ReadonlyArray<SqlValue>
-            }))
+              ])
+            )
           ])
       )
 
@@ -765,18 +780,16 @@ export class CatalogStore extends Context.Service<
           },
           tools: ReadonlyArray<IntegrationTool>
         ) =>
-          database.batch([
+          batch([
             {
               sql: "DELETE FROM tool WHERE owner = ? AND integration = ? AND connection = ?",
               params: [connection.owner, connection.integration, connection.name]
             },
-            ...tools.map((tool) => ({
-              sql: `INSERT INTO tool
-                    (address, owner, integration, connection, name, title, description,
+            ...insertStatements(
+              `tool (address, owner, integration, connection, name, title, description,
                      read_only, destructive, idempotent, open_world, icons, meta,
-                     input_schema, output_schema, call, captured_at)
-                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-              params: [
+                     input_schema, output_schema, call, captured_at)`,
+              tools.map((tool) => [
                 tool.address,
                 tool.owner,
                 tool.integration,
@@ -794,8 +807,8 @@ export class CatalogStore extends Context.Service<
                 nullable(tool.outputSchema === undefined ? undefined : JSON.stringify(tool.outputSchema)),
                 JSON.stringify(tool.call),
                 tool.capturedAt
-              ] satisfies ReadonlyArray<SqlValue>
-            }))
+              ])
+            )
           ])
       )
 
@@ -809,7 +822,7 @@ export class CatalogStore extends Context.Service<
       })
 
       const putSpecDocument = Effect.fn("CatalogStore.putSpecDocument")((source: string, content: string) =>
-        write({
+        writeQuietly({
           sql: `INSERT INTO spec_document (source, content, fetched_at)
                   VALUES (?, ?, ?)
                   ON CONFLICT(source) DO UPDATE SET
@@ -820,6 +833,7 @@ export class CatalogStore extends Context.Service<
       )
 
       return {
+        revision: () => revision,
         listIntegrations,
         findIntegration,
         putIntegration,

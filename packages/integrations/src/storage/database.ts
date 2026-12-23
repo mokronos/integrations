@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Predicate, Schema } from "effect"
+import { Array as Arr, Context, Effect, Layer, Predicate, Schema } from "effect"
 import { SqlClient } from "effect/sql"
 import type { SqlError } from "effect/sql"
 import { StorageError } from "../errors.ts"
@@ -13,8 +13,6 @@ export interface SqlStatement {
   readonly sql: string
   readonly params?: ReadonlyArray<SqlValue>
 }
-
-const decodeRows = Schema.decodeUnknownEffect(Schema.Array(SqlRow))
 
 export class Database extends Context.Service<
   Database,
@@ -42,6 +40,22 @@ const cell = (value: typeof Cell.Type): SqlValue => {
 
 const decodeCells = Schema.decodeUnknownEffect(Schema.Array(Schema.Record(Schema.String, Cell)))
 
+/** A statement with fewer values than the 999 parameters older SQLite builds take. */
+const valuesPerStatement = 900
+
+/** One INSERT per `valuesPerStatement` values: rows written together cost a fraction of one statement each. */
+export const insertStatements = (
+  insertInto: string,
+  rows: ReadonlyArray<ReadonlyArray<SqlValue>>
+): ReadonlyArray<SqlStatement> => {
+  const width = rows[0]?.length ?? 1
+  const row = `(${Arr.replicate("?", width).join(", ")})`
+  return Arr.chunksOf(rows, Math.max(1, Math.floor(valuesPerStatement / width))).map((chunk) => ({
+    sql: `INSERT INTO ${insertInto} VALUES ${chunk.map(() => row).join(", ")}`,
+    params: chunk.flat()
+  }))
+}
+
 const firstLine = (sql: string): string => sql.trim().split("\n")[0] ?? sql
 
 const storageFailure =
@@ -56,7 +70,6 @@ function sqlDatabase(sql: SqlClient.SqlClient): Database["Service"] {
       Effect.map((rows) =>
         rows.map((row) => Object.fromEntries(Object.entries(row).map(([column, value]) => [column, cell(value)])))
       ),
-      Effect.flatMap(decodeRows),
       Effect.mapError(storageFailure(statement.sql))
     )
   )

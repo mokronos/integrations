@@ -31,8 +31,8 @@ const frozenAuthorization = Effect.fn("Approvals.frozenAuthorization")(function*
 ): Effect.fn.Return<Authorized | undefined, GatewayStoreError> {
   const profile = yield* store.findProfileById(tenantId, approval.profileId)
   if (profile === undefined || profile.revokedAt !== null) return undefined
-  const profileTool = (yield* store.listProfileTools(profile.id)).find(
-    (candidate) => candidate.tool === approval.tool && aliasForConnection(candidate.connection) === approval.alias
+  const profileTool = (yield* store.listProfileTools(profile.id, approval.tool)).find(
+    (candidate) => aliasForConnection(candidate.connection) === approval.alias
   )
   if (profileTool === undefined) return undefined
   // A delegated tool was frozen for the person the call named, and runs on their connection.
