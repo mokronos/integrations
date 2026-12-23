@@ -25,7 +25,6 @@ stored result. The one after that is a new call.
 
 - `i execute` exits non-zero when a call fails or is denied, but 0 when it is
   `pending`. Check `.status == "succeeded"` before you use `.result`.
-- Follow the pages: look for a cursor or page argument in the schema, and
-  compare what you collected with the total.
+- Read every page with `--pages`, and compare what you collected with the total.
 - Pass long arguments with `--file args.json`.
 - Exit code 4 means wait and retry. Codes 2 and 3 fail the same way again.

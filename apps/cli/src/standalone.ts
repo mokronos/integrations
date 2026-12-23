@@ -4,8 +4,6 @@ import path from "node:path"
 import { integrationsHome } from "@integragents/client"
 import { embeddedWebAssets } from "integrations:embedded-web"
 import packageMetadata from "../package.json" with { type: "json" }
-import { main as agentMain } from "./agent.ts"
-import { main as operatorMain } from "./main.ts"
 
 const webDirectory = async (): Promise<string> => {
   const directory = path.join(integrationsHome(), "runtime", packageMetadata.version, "web")
@@ -28,14 +26,16 @@ const executableName = (): string => path.basename(process.argv0)
 
 export const standaloneMain = async (argv: ReadonlyArray<string>): Promise<void> => {
   if (executableName() === "i") {
-    await agentMain(argv)
+    const { main } = await import("./agent.ts")
+    await main(argv)
     return
   }
 
   if (argv[0] === "serve") {
     process.env["INTEGRATIONS_WEB_DIR"] = await webDirectory()
   }
-  await operatorMain(argv)
+  const { main } = await import("./main.ts")
+  await main(argv)
 }
 
 if (import.meta.main) {

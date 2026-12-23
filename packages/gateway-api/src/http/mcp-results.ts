@@ -9,7 +9,7 @@ import {
   InvocationOutcome,
   whenPresent
 } from "@integragents/contracts"
-import type { Alias, Attachment, BlobHandle, BlobId, JsonEncodable } from "@integragents/contracts"
+import type { Attachment, BlobHandle, BlobId, JsonEncodable } from "@integragents/contracts"
 import { BlobStore } from "@integragents/integrations"
 
 import { sessionLink } from "./mcp-tools.ts"
@@ -40,7 +40,7 @@ const mediaContent = (type: "image" | "audio", handle: BlobHandle) =>
         return { type, data: Base64.encode(bytes), mimeType: handle.contentType } satisfies ContentBlock
       }).pipe(Effect.orElseSucceed(() => blobLink(handle)))
 
-const contentOf = (alias: Alias, attachment: Attachment): Effect.Effect<ContentBlock, never, BlobStore> => {
+const contentOf = (alias: string, attachment: Attachment): Effect.Effect<ContentBlock, never, BlobStore> => {
   switch (attachment.type) {
     case "image":
     case "audio":
@@ -97,7 +97,7 @@ const explain = (outcome: Exclude<CallOutcome, { readonly status: "succeeded" }>
  * what to do next, and a client checking the tool's output schema never sees
  * a value that is not the tool's.
  */
-export const outcomeResult = (alias: Alias, outcome: CallOutcome): Effect.Effect<CallToolResult, never, BlobStore> => {
+export const outcomeResult = (alias: string, outcome: CallOutcome): Effect.Effect<CallToolResult, never, BlobStore> => {
   if (outcome.status !== "succeeded") {
     const encoded = encodeOutcome(outcome)
     return Effect.succeed({

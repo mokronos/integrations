@@ -1,3 +1,5 @@
+import { AgentApi } from "@integragents/client"
+import { HttpApiClient } from "effect/http-api"
 import { Duration, Effect, Option, Schedule, Schema } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { cliError, openBrowser } from "../connection.ts"
@@ -125,7 +127,11 @@ export const connectCommand = (runGateway: GatewayTask) =>
     (options) =>
       runGateway((client) =>
         Effect.gen(function* () {
-          const catalog = yield* client.provisioning.listIntegrations()
+          const catalog = yield* (yield* HttpApiClient.endpoint(AgentApi, {
+            ...client,
+            group: "provisioning",
+            endpoint: "listIntegrations"
+          }))()
           const integration = array(catalog["integrations"]).find(
             (candidate) => text(candidate["slug"]) === options.integration
           )
@@ -155,7 +161,11 @@ export const connectCommand = (runGateway: GatewayTask) =>
 
           if (oauthMethod !== undefined) {
             const secretName = Option.getOrUndefined(options.clientSecretEnv)
-            const started = yield* client.provisioning.startOAuth({
+            const started = yield* (yield* HttpApiClient.endpoint(AgentApi, {
+              ...client,
+              group: "provisioning",
+              endpoint: "startOAuth"
+            }))({
               payload: {
                 integration: options.integration,
                 connection: options.connection,
@@ -187,7 +197,13 @@ export const connectCommand = (runGateway: GatewayTask) =>
             }
             let announced = authorizationUrl
             const poll = Effect.gen(function* () {
-              const session = yield* client.provisioning.oauthSession({ params: { id: sessionId } })
+              const session = yield* (yield* HttpApiClient.endpoint(AgentApi, {
+                ...client,
+                group: "provisioning",
+                endpoint: "oauthSession"
+              }))({
+                params: { id: sessionId }
+              })
               if (session.state.status === "failed") {
                 return yield* session.state.error ?? cliError(`Connection failed: ${session.state.message}`)
               }
@@ -223,7 +239,11 @@ export const connectCommand = (runGateway: GatewayTask) =>
             Option.getOrUndefined(options.credentialEnv),
             Option.getOrUndefined(options.credentialValues)
           )
-          return yield* client.provisioning.connect({
+          return yield* (yield* HttpApiClient.endpoint(AgentApi, {
+            ...client,
+            group: "provisioning",
+            endpoint: "connect"
+          }))({
             payload: {
               integration: options.integration,
               connection: options.connection,
@@ -262,7 +282,12 @@ export const connectionsCommand = (runGateway: GatewayTask) =>
     "connections",
     { limit: limitFlag(), offset: offsetFlag(), verbose: verboseFlag() },
     ({ limit, offset, verbose }) =>
-      runGateway((client) => client.provisioning.listConnections()).pipe(
+      runGateway((client) =>
+        Effect.flatMap(
+          HttpApiClient.endpoint(AgentApi, { ...client, group: "provisioning", endpoint: "listConnections" }),
+          (listConnections) => listConnections()
+        )
+      ).pipe(
         Effect.flatMap((result) => {
           const all = sortedBy(
             array(record(result)["connections"]),
@@ -284,7 +309,12 @@ export const disconnectCommand = (runGateway: GatewayTask) =>
     "disconnect",
     { integration: Argument.String("integration"), connection: connectionFlag() },
     ({ integration, connection }) =>
-      runGateway((client) => client.provisioning.removeConnection({ params: { integration, name: connection } })).pipe(
+      runGateway((client) =>
+        Effect.flatMap(
+          HttpApiClient.endpoint(AgentApi, { ...client, group: "provisioning", endpoint: "removeConnection" }),
+          (removeConnection) => removeConnection({ params: { integration, name: connection } })
+        )
+      ).pipe(
         Effect.flatMap((result) => {
           const removed = text(record(result)["connection"] ?? connection)
           return writeStdoutLine(jsonOutput({ disconnected: true, integration, connection: removed }, false))

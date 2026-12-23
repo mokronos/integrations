@@ -5,7 +5,9 @@ import { Schema } from "effect"
 
 const Installable = Schema.Struct({
   name: Schema.Literals(["i", "ii"]),
-  entry: Schema.String
+  entry: Schema.String,
+  /** Where the entry is compiled to; one that runs from its sources has none. */
+  compiled: Schema.optional(Schema.String)
 })
 type Installable = typeof Installable.Type
 
@@ -16,7 +18,11 @@ const packageDirectory = import.meta.dirname
 export const repositoryDirectory = path.resolve(packageDirectory, "../..")
 
 const installables: ReadonlyArray<Installable> = [
-  { name: "i", entry: path.join(packageDirectory, "src", "agent.ts") },
+  {
+    name: "i",
+    entry: path.join(packageDirectory, "src", "agent.ts"),
+    compiled: path.join(packageDirectory, "dist", "i")
+  },
   { name: "ii", entry: path.join(packageDirectory, "src", "main.ts") }
 ]
 
@@ -33,10 +39,10 @@ export const usage = `Install this working tree's i and ii binaries onto PATH.
 Usage:
   bun run install:local [--dir <directory>]
 
-The generated shims run the TypeScript sources through this checkout's Bun
-executable. Source changes therefore take effect without reinstalling. The
-default directory is the first existing directory of ~/.bun/bin or
-~/.local/bin, falling back to ~/.local/bin.
+Agents start \`i\` for every call, so it is compiled: re-run this after changing
+its sources. \`ii\` runs the TypeScript sources through this checkout's Bun
+executable, so changes to it take effect without reinstalling. The default
+directory is the first existing directory of ~/.bun/bin or ~/.local/bin, falling back to ~/.local/bin.
 `
 
 const candidateDirectories = (): ReadonlyArray<string> => [
@@ -103,10 +109,24 @@ const clearTarget = async (target: string): Promise<void> => {
 
 const shellQuote = (value: string): string => `'${value.replaceAll("'", `'"'"'`)}'`
 
+const commandOf = ({ entry, compiled }: Installable): ReadonlyArray<string> =>
+  compiled === undefined ? [process.execPath, entry] : [compiled]
+
+const compile = async ({ name, entry }: Installable, outfile: string): Promise<void> => {
+  const result = await Bun.build({
+    entrypoints: [entry],
+    compile: { outfile },
+    minify: true,
+    format: "esm",
+    bytecode: true
+  })
+  if (!result.success) throw new Error(`Could not compile ${name}: ${result.logs.map(String).join("\n")}`)
+}
+
 const shim = (installable: Installable): string => `#!/usr/bin/env sh
 # Local development install of ${installable.name}, written by: bun run install:local
-# Runs the working tree at ${repositoryDirectory} directly. Re-run after moving it.
-exec ${shellQuote(process.execPath)} ${shellQuote(installable.entry)} "$@"
+# Runs the working tree at ${repositoryDirectory}. Re-run after moving it.
+exec ${commandOf(installable).map(shellQuote).join(" ")} "$@"
 `
 
 const shellPathEntries = (): ReadonlyArray<string> => {
@@ -142,13 +162,14 @@ export const installLocal = async (options: InstallOptions): Promise<void> => {
     }
     const target = path.join(decoded.directory, installable.name)
     await clearTarget(target)
+    if (installable.compiled !== undefined) await compile(installable, installable.compiled)
     await writeFile(target, shim(installable), { mode: 0o755 })
     await chmod(target, 0o755)
     console.log(`installed ${installable.name} -> ${target}`)
     const warning = await shadowingWarning(target)
     if (warning !== undefined) console.warn(`warning: ${warning}`)
   }
-  console.log("source changes take effect without reinstalling")
+  console.log("changes to ii take effect at once; re-run this after changing i")
 }
 
 const main = async (): Promise<void> => {

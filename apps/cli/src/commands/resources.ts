@@ -1,3 +1,5 @@
+import { AgentApi } from "@integragents/client"
+import { HttpApiClient } from "effect/http-api"
 import { mkdirSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { Effect, Option, Result, Schema } from "effect"
@@ -59,9 +61,12 @@ const written = (
 }
 
 export const resourcesCommand = Command.make("resources", { verbose: verboseFlag() }, ({ verbose }) =>
-  gatewayTask((client) => client.delegated.listResources()).pipe(
-    Effect.flatMap((listed) => writeStdoutLine(jsonOutput(listed, verbose)))
-  )
+  gatewayTask((client) =>
+    Effect.flatMap(
+      HttpApiClient.endpoint(AgentApi, { ...client, group: "delegated", endpoint: "listResources" }),
+      (listResources) => listResources()
+    )
+  ).pipe(Effect.flatMap((listed) => writeStdoutLine(jsonOutput(listed, verbose))))
 ).pipe(
   Command.withDescription(
     "List the resources the servers of your connections serve, and the gateway URI to read each by"
@@ -76,16 +81,24 @@ export const resourceCommand = Command.make(
     verbose: verboseFlag()
   },
   ({ uri, out, verbose }) =>
-    gatewayTask((client) => client.delegated.readResource({ query: { uri } })).pipe(
+    gatewayTask((client) =>
+      Effect.flatMap(
+        HttpApiClient.endpoint(AgentApi, { ...client, group: "delegated", endpoint: "readResource" }),
+        (readResource) => readResource({ query: { uri } })
+      )
+    ).pipe(
       Effect.flatMap(({ contents }) => Effect.forEach(contents, (entry) => written(entry, Option.getOrUndefined(out)))),
       Effect.flatMap((contents) => writeStdoutLine(jsonOutput({ contents }, verbose)))
     )
 ).pipe(Command.withDescription("Read one resource by its gateway URI; binary contents are written to disk"))
 
 export const skillsCommand = Command.make("skills", { verbose: verboseFlag() }, ({ verbose }) =>
-  gatewayTask((client) => client.delegated.listSkills()).pipe(
-    Effect.flatMap((listed) => writeStdoutLine(jsonOutput(listed, verbose)))
-  )
+  gatewayTask((client) =>
+    Effect.flatMap(
+      HttpApiClient.endpoint(AgentApi, { ...client, group: "delegated", endpoint: "listSkills" }),
+      (listSkills) => listSkills()
+    )
+  ).pipe(Effect.flatMap((listed) => writeStdoutLine(jsonOutput(listed, verbose))))
 ).pipe(
   Command.withDescription(
     "List the skills the gateway and your connections' servers publish; read a skill's files with `resource <uri>`"
@@ -93,9 +106,12 @@ export const skillsCommand = Command.make("skills", { verbose: verboseFlag() }, 
 )
 
 export const eventsCommand = Command.make("events", { verbose: verboseFlag() }, ({ verbose }) =>
-  gatewayTask((client) => client.delegated.listEventTypes()).pipe(
-    Effect.flatMap((listed) => writeStdoutLine(jsonOutput(listed, verbose)))
-  )
+  gatewayTask((client) =>
+    Effect.flatMap(
+      HttpApiClient.endpoint(AgentApi, { ...client, group: "delegated", endpoint: "listEventTypes" }),
+      (listEventTypes) => listEventTypes()
+    )
+  ).pipe(Effect.flatMap((listed) => writeStdoutLine(jsonOutput(listed, verbose))))
 ).pipe(
   Command.withDescription(
     "List the event types (MCP Events) your connections' servers offer, with the arguments each takes; poll one with `poll`"
@@ -135,16 +151,20 @@ export const pollCommand = Command.make(
             Effect.mapError(() => cliError("--arguments must be a JSON object"))
           )
       const polled = yield* gatewayTask((client) =>
-        client.delegated.pollEvents({
-          payload: {
-            alias,
-            name: event,
-            cursor: Option.getOrNull(cursor),
-            ...whenPresent("arguments", parsed),
-            ...whenPresent("maxEvents", Option.getOrUndefined(maxEvents)),
-            ...whenPresent("maxAgeMs", Option.getOrUndefined(maxAgeMs))
-          }
-        })
+        Effect.flatMap(
+          HttpApiClient.endpoint(AgentApi, { ...client, group: "delegated", endpoint: "pollEvents" }),
+          (pollEvents) =>
+            pollEvents({
+              payload: {
+                alias,
+                name: event,
+                cursor: Option.getOrNull(cursor),
+                ...whenPresent("arguments", parsed),
+                ...whenPresent("maxEvents", Option.getOrUndefined(maxEvents)),
+                ...whenPresent("maxAgeMs", Option.getOrUndefined(maxAgeMs))
+              }
+            })
+        )
       )
       yield* writeStdoutLine(jsonOutput(polled, verbose))
     })
@@ -161,9 +181,11 @@ export const appCommand = Command.make(
     verbose: verboseFlag()
   },
   ({ session, verbose }) =>
-    gatewayTask((client) => client.apps.appNotes({ params: { id: AppSessionId.make(session) } })).pipe(
-      Effect.flatMap((notes) => writeStdoutLine(jsonOutput(notes, verbose)))
-    )
+    gatewayTask((client) =>
+      Effect.flatMap(HttpApiClient.endpoint(AgentApi, { ...client, group: "apps", endpoint: "appNotes" }), (appNotes) =>
+        appNotes({ params: { id: AppSessionId.make(session) } })
+      )
+    ).pipe(Effect.flatMap((notes) => writeStdoutLine(jsonOutput(notes, verbose))))
 ).pipe(
   Command.withDescription(
     "Read what a tool's MCP App, opened by a person from its dashboard link, asked to tell you: its context and messages"

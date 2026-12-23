@@ -1,4 +1,4 @@
-import { Effect, Option, Schema } from "effect"
+import { Duration, Effect, Option, Schema, Stream } from "effect"
 import type { HttpClient } from "effect/http"
 import {
   Alias,
@@ -13,7 +13,15 @@ import {
   whenPresentMap,
   type CryptoServices
 } from "@integragents/contracts"
-import type { ApprovalId, IntegrationError, Json, Profile, ProfileId, TenantId } from "@integragents/contracts"
+import type {
+  ApprovalId,
+  IntegrationError,
+  Json,
+  PendingApproval,
+  Profile,
+  ProfileId,
+  TenantId
+} from "@integragents/contracts"
 import {
   AuthTemplateSlug,
   Integrations,
@@ -26,6 +34,7 @@ import {
   boundToolAddress,
   deliverDueApprovalNotifications,
   forgetConnection,
+  GatewayEvents,
   GatewayStoreService,
   includeConnectionTools,
   toGatewayError
@@ -44,6 +53,7 @@ import { OAuthFlowSessions } from "@integragents/gateway-core"
 /** Everything a gateway operation may reach for, whichever surface invoked it. */
 export type GatewayOperationServices =
   | GatewayStoreService
+  | GatewayEvents
   | IntegrationServices
   | OAuthFlowSessions
   | GatewayConfig
@@ -386,3 +396,27 @@ export const findProfileApproval = Effect.fn("Gateway.findProfileApproval")(func
   const approval = yield* capture(store.getApproval(profile.tenantId, id))
   return approval === undefined || approval.profileId !== profile.id ? undefined : approval
 })
+
+const undecided = (approval: PendingApproval | undefined): boolean =>
+  approval?.status === "pending" || approval?.status === "executing"
+
+/** An approval once the call has run or was refused, or as it stands after `seconds`. */
+export const awaitProfileApproval = Effect.fn("Gateway.awaitProfileApproval")(function* (
+  profile: Profile,
+  id: ApprovalId,
+  seconds: number
+) {
+  const events = yield* GatewayEvents
+  const changes = yield* events.subscribe(profile.tenantId)
+  const read = findProfileApproval(profile, id)
+  const approval = yield* read
+  if (seconds === 0 || !undecided(approval)) return approval
+  const decided = yield* changes.pipe(
+    Stream.filter(({ resource, ids }) => resource === "approvals" && (ids === undefined || ids.includes(id))),
+    Stream.mapEffect(() => read),
+    Stream.filter((current) => !undecided(current)),
+    Stream.runHead,
+    Effect.timeoutOption(Duration.seconds(seconds))
+  )
+  return yield* Option.match(Option.flatten(decided), { onNone: () => read, onSome: Effect.succeed })
+}, Effect.scoped)

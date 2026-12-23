@@ -31,7 +31,7 @@ export interface RecordAuditInput {
   readonly profileId: ProfileId | null
   readonly caller: Caller
   readonly authorizedBySubjectId: SubjectId | null
-  readonly alias: Alias | null
+  readonly alias: string | null
   readonly tool: ToolName | null
   readonly connection: ConnectionRef | null
   readonly decision: ToolDecision | null

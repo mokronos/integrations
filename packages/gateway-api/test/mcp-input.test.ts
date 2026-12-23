@@ -145,13 +145,16 @@ const setup = Effect.fnUntraced(function* (decision: "allow" | "require_approval
     tools: [{ connection, tool: ToolName.make("greet"), decision }]
   })
   const secret = yield* keyFor(profile.id)
-  const execute = (arguments_: typeof Schema.Json.Type) =>
+  const execute = (
+    arguments_: typeof Schema.Json.Type,
+    answer?: { readonly inputResponses: typeof Schema.Json.Type; readonly requestState: string }
+  ) =>
     Effect.promise(async () => {
       const response = await handle(
         new Request("http://gateway.test/v1/execute", {
           method: "POST",
           headers: { "content-type": "application/json", authorization: `Bearer ${secret}` },
-          body: JSON.stringify({ alias: aliasForConnection(connection), tool: "greet", arguments: arguments_ })
+          body: JSON.stringify({ alias: aliasForConnection(connection), tool: "greet", arguments: arguments_, answer })
         })
       )
       return { status: response.status, body: Schema.decodeUnknownSync(JsonBody)(await response.json()) }
@@ -288,14 +291,8 @@ describe("relaying an upstream server's input requests", () => {
   it.effect("tells a caller that cannot answer forms what the tool needs instead", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const { handle, secret, upstream, execute, tool } = yield* setup("allow")
+        const { handle, secret, upstream, tool } = yield* setup("allow")
         const fallback = "Only an MCP client that supports elicitation (protocol 2026-07-28) can answer it"
-
-        const overHttp = yield* execute({ who: "w" })
-        expect(overHttp.status).toBe(502)
-        expect(overHttp.body).toMatchObject({ status: "failed" })
-        expect(String(overHttp.body["message"])).toContain("This tool needs interactive input (Your name?)")
-        expect(String(overHttp.body["message"])).toContain(fallback)
 
         const formless = yield* mcpClient(handle, secret, { elicitation: false })
         const overMcp = Schema.decodeUnknownSync(ToolText)(
@@ -303,6 +300,31 @@ describe("relaying an upstream server's input requests", () => {
         )
         expect(overMcp.isError).toBe(true)
         expect(textOf(overMcp)).toContain(fallback)
+        expect(upstream.runs).toEqual([{ who: "w" }])
+      })
+    ).pipe(Effect.provide(testServices))
+  )
+
+  it.effect("hands an HTTP caller the question, and finishes the same call with the answer", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { upstream, execute } = yield* setup("allow")
+
+        const asked = yield* execute({ who: "w" })
+        expect(asked.status).toBe(200)
+        expect(asked.body).toMatchObject({
+          status: "input-required",
+          inputRequests: { name: { params: { message: "Your name?" } } }
+        })
+        const requestState = String(asked.body["requestState"])
+        const inputResponses = { name: { action: "accept", content: { name: "Ada" } } }
+
+        const other = yield* execute({ who: "someone else" }, { inputResponses, requestState })
+        expect(other.body).toMatchObject({ status: "invalid", error: { field: "requestState" } })
+
+        const answered = yield* execute({ who: "w" }, { inputResponses, requestState })
+        expect(answered.body["status"]).toBe("succeeded")
+        expect(JSON.stringify(answered.body["result"])).toContain("hello Ada, from w")
         expect(upstream.runs).toEqual([{ who: "w" }, { who: "w" }])
       })
     ).pipe(Effect.provide(testServices))

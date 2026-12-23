@@ -11,7 +11,6 @@ import {
   whenPresent
 } from "@integragents/contracts"
 import type {
-  Alias,
   AppContext,
   AppSession,
   AppSessionId,
@@ -48,7 +47,7 @@ import { GatewayConfig } from "./services.ts"
 const appSessionLifetime = Duration.hours(24)
 
 /** The tool's MCP App as this profile reaches it; nothing for a tool without one. */
-const toolUiFor = (profile: Profile, alias: Alias, tool: ToolName) =>
+const toolUiFor = (profile: Profile, alias: string, tool: ToolName) =>
   Effect.gen(function* () {
     const store = yield* GatewayStoreService
     const integrations = yield* Integrations
@@ -72,7 +71,7 @@ const pageUrl = (id: AppSessionId) =>
 export const withAppSession = (
   profile: Profile,
   origin: CallOrigin,
-  call: { readonly alias: Alias; readonly tool: ToolName; readonly arguments: Json },
+  call: { readonly alias: string; readonly tool: ToolName; readonly arguments: Json },
   outcome: InvocationOutcome
 ) =>
   Effect.gen(function* () {
@@ -120,7 +119,7 @@ export const readAppSession = (tenantId: Profile["tenantId"], id: AppSessionId) 
 const errorResult = (text: string) => ({ content: [{ type: "text", text }], isError: true })
 
 /** What a call the view made answers with, in the shape MCP gives the view: never an exception. */
-const viewResult = (alias: Alias, outcome: InvocationOutcome) => {
+const viewResult = (alias: string, outcome: InvocationOutcome) => {
   switch (outcome.status) {
     case "invalid":
       return Effect.succeed(asJson(errorResult(describeError(outcome.error))))

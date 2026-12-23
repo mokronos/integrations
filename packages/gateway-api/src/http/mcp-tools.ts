@@ -1,12 +1,13 @@
 import { Effect, Option, Schema, Struct } from "effect"
 import {
-  Alias,
   ApprovalId,
   asJson,
   blobHandleKey,
   briefApproval,
   briefTool,
   briefTools,
+  locateTool,
+  longestApprovalWaitSeconds,
   Connection,
   ConnectionName,
   IntegrationOverview,
@@ -48,7 +49,7 @@ import {
   asCallerFailure,
   connectWithCredentials,
   discoverIntegration,
-  findProfileApproval,
+  awaitProfileApproval,
   invokeDependencies,
   removeConnectionByName,
   startOAuthConnection,
@@ -63,7 +64,7 @@ export type CallOutcome = Exclude<InvocationOutcome, { readonly status: "invalid
 
 export type ToolOutput =
   | { readonly kind: "result"; readonly value: JsonEncodable; readonly failed: boolean }
-  | { readonly kind: "outcome"; readonly alias: Alias; readonly outcome: CallOutcome }
+  | { readonly kind: "outcome"; readonly alias: string; readonly outcome: CallOutcome }
   /** The call waits for a human, told as a task the client polls. */
   | { readonly kind: "task"; readonly approvalId: ApprovalId }
   | { readonly kind: "ask-approval"; readonly message: string }
@@ -215,7 +216,7 @@ const filesUnsupported = new NotImplemented({
 })
 
 export const approvalMessage = (input: {
-  readonly alias: Alias
+  readonly alias: string
   readonly tool: ToolName
   readonly arguments: Json
 }): string => `Approve ${input.alias}.${input.tool}?\n\n${inline(JSON.stringify(input.arguments), 2_000)}`
@@ -280,7 +281,7 @@ export const decideInClient = (
 export const invokeTool = (
   caller: McpCaller,
   input: {
-    readonly alias: Alias
+    readonly alias: string
     readonly tool: ToolName
     readonly arguments: Json
   }
@@ -500,20 +501,13 @@ const schemaTool = agentTool({
     "Show how to call one tool: its description, its arguments, the fields its result has (`?` can be null), " +
     "and whether its calls wait for a human's approval. Address it the same way `execute` does: by the connection " +
     "alias `tools` reports, plus the tool name. Ask for verbose to get the full result schema.",
-  input: Schema.Struct({ alias: Alias, tool: ToolName, verbose: verboseField }),
+  input: Schema.Struct({ alias: Schema.String, tool: ToolName, verbose: verboseField }),
   run: (caller, input) =>
-    Effect.flatMap(effectiveTools(caller, {}), (tools) => {
-      const found = tools.find((candidate) => candidate.alias === input.alias && candidate.tool === input.tool)
-      return found === undefined
-        ? Effect.fail(
-            new NotFound({
-              resource: "tool",
-              id: `${input.alias}.${input.tool}`,
-              known: tools.filter((candidate) => candidate.alias === input.alias).map((candidate) => candidate.tool)
-            })
-          )
-        : Effect.succeed(ok(input.verbose === true ? withoutIcons(found) : briefTool(found)))
-    })
+    Effect.flatMap(effectiveTools(caller, {}), (tools) =>
+      Effect.map(locateTool(tools, input), (found) =>
+        ok(input.verbose === true ? withoutIcons(found) : briefTool(found))
+      )
+    )
 })
 
 const connectTool = agentTool({
@@ -663,7 +657,7 @@ const executeTool = agentTool({
     "Invoke any tool this key may call, by the connection alias `tools` reports and the tool name. " +
     "Inspect arguments with `schema` first.",
   input: Schema.Struct({
-    alias: Alias,
+    alias: Schema.String,
     tool: ToolName,
     arguments: Schema.optional(Schema.Record(Schema.String, Schema.Json))
   }),
@@ -702,10 +696,16 @@ const approvalTool = agentTool({
   title: "Read a frozen invocation",
   description:
     "Read one invocation that is waiting on a human, as the key that proposed it. An execute that " +
-    "came back pending is collected here once somebody approves it.",
-  input: Schema.Struct({ approvalId: ApprovalId }),
+    "came back pending is collected here once somebody approves it. waitSeconds holds the answer until " +
+    "somebody decides, so there is no need to poll.",
+  input: Schema.Struct({
+    approvalId: ApprovalId,
+    waitSeconds: Schema.optional(
+      Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: longestApprovalWaitSeconds }))
+    )
+  }),
   run: (caller, input) =>
-    Effect.flatMap(findProfileApproval(caller.profile, input.approvalId), (approval) =>
+    Effect.flatMap(awaitProfileApproval(caller.profile, input.approvalId, input.waitSeconds ?? 0), (approval) =>
       approval === undefined
         ? Effect.fail(new NotFound({ resource: "approval", id: input.approvalId }))
         : Effect.succeed(ok(briefApproval(approval)))

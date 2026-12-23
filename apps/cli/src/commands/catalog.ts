@@ -1,11 +1,20 @@
-import { briefTool, briefTools, ConnectionName, IntegrationSlug, whenPresent } from "@integragents/contracts"
+import { AgentApi } from "@integragents/client"
+import { HttpApiClient } from "effect/http-api"
+import {
+  briefTool,
+  briefTools,
+  ConnectionName,
+  IntegrationSlug,
+  locateTool,
+  NotFound,
+  PositiveInt,
+  whenPresent
+} from "@integragents/contracts"
 import { Effect, Option, Schema, Struct } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
-import { PositiveInt } from "@integragents/contracts"
 import type { Page, Window } from "../output.ts"
 import { jsonOutput, largeListing, page, pageFields, withNext, writeStdoutLine } from "../output.ts"
 import type { GatewayTask } from "../tasks.ts"
-import { NotFound } from "@integragents/contracts"
 
 const verboseFlag = () =>
   Flag.Boolean("verbose").pipe(
@@ -92,14 +101,18 @@ export const discoverCommand = (runGateway: GatewayTask) =>
     },
     ({ url, connection, slug: chosenSlug, name, verbose }) =>
       runGateway((client) =>
-        client.provisioning.discover({
-          payload: {
-            url,
-            connection,
-            ...whenPresent("slug", Option.getOrUndefined(chosenSlug)),
-            ...whenPresent("name", Option.getOrUndefined(name))
-          }
-        })
+        Effect.flatMap(
+          HttpApiClient.endpoint(AgentApi, { ...client, group: "provisioning", endpoint: "discover" }),
+          (discover) =>
+            discover({
+              payload: {
+                url,
+                connection,
+                ...whenPresent("slug", Option.getOrUndefined(chosenSlug)),
+                ...whenPresent("name", Option.getOrUndefined(name))
+              }
+            })
+        )
       ).pipe(
         Effect.flatMap((result) => {
           const body = record(result)
@@ -126,20 +139,25 @@ export const searchCommand = (runGateway: GatewayTask) =>
         Flag.withDescription("Limit results to one integration kind")
       ),
       limit: Flag.Int("limit").pipe(
-        Flag.withDefault(5),
+        Flag.withSchema(PositiveInt),
+        Flag.withDefault(PositiveInt.make(5)),
         Flag.withDescription("How many results to ask the registry for (default: 5)")
       ),
       verbose: verboseFlag()
     },
     ({ query, kind, limit, verbose }) =>
       runGateway((client) =>
-        client.provisioning.registrySearch({
-          query: {
-            q: query,
-            limit: PositiveInt.make(limit),
-            ...whenPresent("kind", Option.getOrUndefined(kind))
-          }
-        })
+        Effect.flatMap(
+          HttpApiClient.endpoint(AgentApi, { ...client, group: "provisioning", endpoint: "registrySearch" }),
+          (registrySearch) =>
+            registrySearch({
+              query: {
+                q: query,
+                limit,
+                ...whenPresent("kind", Option.getOrUndefined(kind))
+              }
+            })
+        )
       ).pipe(
         Effect.flatMap((result) => {
           const body = record(result)
@@ -159,7 +177,10 @@ export const renameCommand = (runGateway: GatewayTask) =>
     },
     ({ integration, name, verbose }) =>
       runGateway((client) =>
-        client.provisioning.renameIntegration({ params: { slug: integration }, payload: { name } })
+        Effect.flatMap(
+          HttpApiClient.endpoint(AgentApi, { ...client, group: "provisioning", endpoint: "renameIntegration" }),
+          (renameIntegration) => renameIntegration({ params: { slug: integration }, payload: { name } })
+        )
       ).pipe(Effect.flatMap((result) => writeStdoutLine(jsonOutput(record(result), verbose))))
   ).pipe(Command.withDescription("Change an integration's display name. Its slug does not change"))
 
@@ -172,7 +193,12 @@ export const integrationsCommand = (runGateway: GatewayTask) =>
       verbose: verboseFlag()
     },
     ({ limit, offset, verbose }) =>
-      runGateway((client) => client.provisioning.listIntegrations()).pipe(
+      runGateway((client) =>
+        Effect.flatMap(
+          HttpApiClient.endpoint(AgentApi, { ...client, group: "provisioning", endpoint: "listIntegrations" }),
+          (listIntegrations) => listIntegrations()
+        )
+      ).pipe(
         Effect.flatMap((result) => {
           const all = sortedBy(array(record(result)["integrations"]), (entry) => text(entry["slug"]))
           return listing(page(all, window(limit, offset)), {
@@ -200,6 +226,8 @@ export const integrationsCommand = (runGateway: GatewayTask) =>
       )
   ).pipe(Command.withDescription("List registered integrations"))
 
+const decodeSlug = Schema.decodeUnknownEffect(IntegrationSlug)
+
 export const toolsCommand = (runGateway: GatewayTask) =>
   Command.make(
     "tools",
@@ -210,6 +238,7 @@ export const toolsCommand = (runGateway: GatewayTask) =>
         Flag.withDescription("Only list tools whose name or description contains this text")
       ),
       connection: Flag.String("connection").pipe(
+        Flag.withSchema(ConnectionName),
         Flag.optional,
         Flag.withDescription("Only list tools available through this connection")
       ),
@@ -219,12 +248,22 @@ export const toolsCommand = (runGateway: GatewayTask) =>
     },
     ({ integration, connection, filter, limit, offset, verbose }) =>
       runGateway((client) =>
-        client.delegated.listTools({
-          query: {
-            schemas: true,
-            integration: IntegrationSlug.make(integration),
-            ...whenPresent("connection", Option.map(connection, ConnectionName.make).pipe(Option.getOrUndefined))
-          }
+        Effect.gen(function* () {
+          const slug = yield* decodeSlug(integration).pipe(
+            Effect.mapError(() => new NotFound({ resource: "integration", id: integration }))
+          )
+          const listTools = yield* HttpApiClient.endpoint(AgentApi, {
+            ...client,
+            group: "delegated",
+            endpoint: "listTools"
+          })
+          return yield* listTools({
+            query: {
+              schemas: true,
+              integration: slug,
+              ...whenPresent("connection", Option.getOrUndefined(connection))
+            }
+          })
         })
       ).pipe(
         Effect.flatMap((result) => {
@@ -281,20 +320,14 @@ export const schemaCommand = (runGateway: GatewayTask) =>
       )
     },
     ({ alias, tool, verbose }) =>
-      runGateway((client) => client.delegated.listTools({ query: { schemas: true } })).pipe(
-        Effect.flatMap((effective) => {
-          const found = effective.tools.find((candidate) => candidate.alias === alias && candidate.tool === tool)
-          if (found === undefined) {
-            return Effect.fail(
-              new NotFound({
-                resource: "tool",
-                id: `${alias}.${tool}`,
-                known: effective.tools
-                  .filter((candidate) => candidate.alias === alias)
-                  .map((candidate) => candidate.tool)
-              })
-            )
-          }
+      runGateway((client) =>
+        Effect.flatMap(
+          HttpApiClient.endpoint(AgentApi, { ...client, group: "delegated", endpoint: "listTools" }),
+          (listTools) => listTools({ query: { schemas: true } })
+        )
+      ).pipe(
+        Effect.flatMap(({ tools }) => locateTool(tools, { alias, tool })),
+        Effect.flatMap((found) => {
           const complete = Struct.omit(found, ["icons"])
           return writeStdoutLine(
             jsonOutput(

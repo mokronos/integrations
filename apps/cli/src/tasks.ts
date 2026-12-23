@@ -1,7 +1,7 @@
 import { Effect } from "effect"
 import type { HttpClient } from "effect/http"
 import { asGatewayError } from "@integragents/client"
-import type { GatewayCallFailure, GatewayClient } from "@integragents/client"
+import type { GatewayCallFailure, GatewayTransport } from "@integragents/client"
 import type { GatewayError } from "@integragents/contracts"
 import { connectToGateway } from "./agent-credentials.ts"
 import { IntegrationsCliError } from "./connection.ts"
@@ -15,12 +15,12 @@ export const asCliFailure = (failure: GatewayCallFailure | IntegrationsCliError)
   failure instanceof IntegrationsCliError ? failure : asGatewayError(failure)
 
 export const gatewayTask = <A, E extends GatewayCallFailure | IntegrationsCliError, R>(
-  task: (client: GatewayClient) => Effect.Effect<A, E, R>
+  task: (client: GatewayTransport) => Effect.Effect<A, E, R>
 ): Effect.Effect<A, CliFailure, R | HttpClient.HttpClient> =>
   connectToGateway().pipe(Effect.flatMap(task), Effect.mapError(asCliFailure))
 
 export const operatorGatewayTask = <A, E extends GatewayCallFailure | IntegrationsCliError, R>(
-  task: (client: GatewayClient) => Effect.Effect<A, E, R>
+  task: (client: GatewayTransport) => Effect.Effect<A, E, R>
 ): Effect.Effect<A, CliFailure, R | HttpClient.HttpClient> =>
   connectToOperatorGateway().pipe(Effect.flatMap(task), Effect.mapError(asCliFailure))
 

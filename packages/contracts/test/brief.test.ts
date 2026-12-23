@@ -17,6 +17,15 @@ describe("outlining a result schema", () => {
     expect(outlineSchema(schema)).toBe("{total,items?:[{id,cabin?}],counts:{<key>:{open}}}")
   })
 
+  it("marks the fields a schema leaves out of the ones it requires", () => {
+    const issue: Json = {
+      type: "object",
+      properties: { id: { type: "string" }, labels: { type: "array", items: { type: "string" } } },
+      required: ["id"]
+    }
+    expect(outlineSchema(issue)).toBe("{id,labels?:[]}")
+  })
+
   it("follows definitions, including one that contains itself", () => {
     const node = object({ name: { type: "string" }, parent: { $ref: "#/$defs/a~1node" } })
     expect(outlineSchema({ $ref: "#/$defs/a~1node", $defs: { "a/node": node } })).toBe(

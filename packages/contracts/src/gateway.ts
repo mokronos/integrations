@@ -382,6 +382,9 @@ export const InvocationFailed = Schema.Struct({
   error: Schema.optional(GatewayError)
 })
 export type InvocationFailed = typeof InvocationFailed.Type
+/** The longest a read of an approval is held open for its decision. */
+export const longestApprovalWaitSeconds = 50
+
 export const InvocationInvalid = Schema.Struct({ status: Schema.Literal("invalid"), error: InvalidInput })
 export type InvocationInvalid = typeof InvocationInvalid.Type
 /**

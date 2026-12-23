@@ -1,6 +1,8 @@
 import {
   EventPoll,
   EventPollResult,
+  InputResponses,
+  longestApprovalWaitSeconds,
   IntegrationError,
   NotFound,
   ProfileEventType,
@@ -35,10 +37,9 @@ import { Authority } from "../middleware.ts"
 import { RequiredAccess } from "../identity.ts"
 import { EffectiveTool, Json } from "./shared.ts"
 
-const WireAlias = Alias
-
 const ExecuteBody = Schema.Struct({
-  alias: WireAlias,
+  /** The connection to call through, by its alias; an unknown one is answered with those that exist. */
+  alias: Schema.String,
   tool: Schema.String,
   arguments: Schema.optional(Json),
   /**
@@ -46,11 +47,17 @@ const ExecuteBody = Schema.Struct({
    * the first call's outcome, or waits on its approval, instead of running
    * again, and is refused when it names another tool or other arguments.
    */
-  idempotencyKey: Schema.optional(IdempotencyKey)
+  idempotencyKey: Schema.optional(IdempotencyKey),
+  /** What the user said to an `input-required` outcome: the same call again, with its `requestState`. */
+  answer: Schema.optional(Schema.Struct({ inputResponses: InputResponses, requestState: Schema.String }))
 })
 
+const ApprovalWaitSeconds = Schema.NumberFromString.check(
+  Schema.isBetween({ minimum: 0, maximum: longestApprovalWaitSeconds })
+)
+
 /** One `events/poll` on the connection the alias names: the whole subscription, every time. */
-const PollEventsBody = Schema.Struct({ alias: WireAlias, ...EventPoll.fields })
+const PollEventsBody = Schema.Struct({ alias: Alias, ...EventPoll.fields })
 
 const InvokedOk = Schema.Union([
   InvocationSucceeded,
@@ -86,6 +93,8 @@ export const DelegatedGroup = HttpApiGroup.make("delegated")
   .add(
     HttpApiEndpoint.get("approval", "/v1/approvals/:id", {
       params: { id: ApprovalId },
+      /** Seconds to hold the answer while the call is undecided; it comes the moment the call has run or was refused. */
+      query: { wait: Schema.optional(ApprovalWaitSeconds) },
       success: PendingApproval,
       error: NotFound
     }).annotate(RequiredAccess, "delegated")

@@ -9,15 +9,7 @@ import {
   Profile,
   profileHasCapability
 } from "../domain.ts"
-import type {
-  Alias,
-  Authorization,
-  Authorized,
-  ConnectionRef,
-  ProfileCapability,
-  SubjectId,
-  ToolName
-} from "../domain.ts"
+import type { Authorization, Authorized, ConnectionRef, ProfileCapability, SubjectId, ToolName } from "../domain.ts"
 import { hashApiKey } from "../keys.ts"
 import { Effect, Schema } from "effect"
 import { whenPresent, type CryptoServices } from "@integragents/contracts"
@@ -64,7 +56,7 @@ export const authorizeInvocation = Effect.fn("Authorization.authorizeInvocation"
   store: ProfileStore,
   input: {
     readonly secret: string
-    readonly alias: Alias
+    readonly alias: string
     readonly tool: ToolName
   }
 ): Effect.fn.Return<Authorization, GatewayStoreError, CryptoServices> {
@@ -75,6 +67,17 @@ export const authorizeInvocation = Effect.fn("Authorization.authorizeInvocation"
     ...whenPresent("subject", authentication.key.subjectId ?? undefined)
   })
 })
+
+/** Names only what the profile holds: a connection of another profile reads the same as one that does not exist. */
+const notEnabled = (
+  { alias, tool }: { readonly alias: string; readonly tool: ToolName },
+  held: ReadonlyArray<string>
+): string => {
+  if (held.length === 0) return `${alias}.${tool} is not enabled for this profile, which has no tools yet`
+  return held.some((known) => known === alias)
+    ? `${alias}.${tool} is not enabled for this profile`
+    : `This profile has no connection ${alias}. The aliases it can call are: ${held.join(", ")}`
+}
 
 /**
  * The decision for a profile the caller has already identified, as an
@@ -88,7 +91,7 @@ export const authorizeProfileInvocation = Effect.fn("Authorization.authorizeProf
   store: ProfileStore,
   profile: Profile,
   input: {
-    readonly alias: Alias
+    readonly alias: string
     readonly tool: ToolName
     readonly subject?: SubjectId
   }
@@ -108,11 +111,14 @@ export const authorizeProfileInvocation = Effect.fn("Authorization.authorizeProf
     (candidate) => aliasForConnection(candidate.connection) === input.alias
   )
   if (profileTool === undefined) {
+    const held = new Set(
+      (yield* store.listProfileTools(profile.id)).map((entry) => aliasForConnection(entry.connection))
+    )
     return {
       status: "not-authorized",
       alias: input.alias,
       tool: input.tool,
-      message: `${input.alias}.${input.tool} is not enabled for this profile`
+      message: notEnabled(input, [...held])
     }
   }
 
@@ -133,7 +139,7 @@ export const authorizeProfileInvocation = Effect.fn("Authorization.authorizeProf
     status: "authorized",
     profile,
     profileTool,
-    alias: input.alias,
+    alias: aliasForConnection(profileTool.connection),
     connection,
     subject: connectionSubject(connection) ?? input.subject ?? null,
     decision: profileTool.decision

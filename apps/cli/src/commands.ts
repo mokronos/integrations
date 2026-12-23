@@ -25,7 +25,7 @@ import {
   profileToolsCommand,
   revokeCommand
 } from "./commands/delegation.ts"
-import { clientExecuteCommand, operatorExecuteCommand, validateCommand } from "./commands/invocation.ts"
+import { answerCommand, executeCommand, validateCommand } from "./commands/invocation.ts"
 import { agentLoginCommand, agentLogoutCommand, whoamiCommand } from "./commands/login.ts"
 import {
   appCommand,
@@ -49,7 +49,8 @@ export const clientSubcommands = [
   connectCommand(gatewayTask),
   connectionsCommand(gatewayTask),
   disconnectCommand(gatewayTask),
-  clientExecuteCommand,
+  executeCommand,
+  answerCommand,
   validateCommand(gatewayTask),
   approvalCommand,
   resourcesCommand,
@@ -70,7 +71,8 @@ export const operatorClientSubcommands = [
   connectCommand(operatorGatewayTask),
   connectionsCommand(operatorGatewayTask),
   disconnectCommand(operatorGatewayTask),
-  operatorExecuteCommand,
+  executeCommand,
+  answerCommand,
   validateCommand(operatorGatewayTask),
   approvalCommand,
   resourcesCommand,

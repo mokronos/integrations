@@ -454,6 +454,29 @@ describe("gateway http surface", () => {
     }).pipe(Effect.provide(testServices))
   )
 
+  it.effect("a call through a connection that does not exist names the ones that do", () =>
+    Effect.gen(function* () {
+      const { call, calls, store } = yield* setup()
+
+      for (const alias of ["gmail", "Gmail/work"]) {
+        const response = yield* call("POST", "/v1/execute", { body: { alias, tool: "sendEmail", arguments: {} } })
+
+        expect(response.status).toBe(403)
+        expect(response.body["status"]).toBe("denied")
+        expect(String(response.body["reason"])).toContain(`no connection ${alias}`)
+        expect(String(response.body["reason"])).toContain("user___sebastian___gmail___work")
+      }
+
+      expect(calls).toHaveLength(0)
+      expect((yield* store.listAudit(defaultTenantId, {})).map(({ alias, outcome }) => [alias, outcome])).toEqual(
+        expect.arrayContaining([
+          ["gmail", "denied"],
+          ["Gmail/work", "denied"]
+        ])
+      )
+    }).pipe(Effect.provide(testServices))
+  )
+
   it.effect("reports a vendor failure as 502 rather than a denial", () =>
     Effect.gen(function* () {
       const { call } = yield* setup({ fail: true })

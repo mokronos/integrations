@@ -10,7 +10,15 @@ import {
   resolveClientConnection,
   resolveOperatorConnection
 } from "@integragents/contracts/gateway-config"
-import { defaultTenantId, generateApiKey, newProfileId } from "@integragents/gateway-core"
+import {
+  Alias,
+  defaultTenantId,
+  generateApiKey,
+  newApprovalId,
+  newProfileId,
+  ToolName,
+  unattributedOrigin
+} from "@integragents/gateway-core"
 import { localAgentProfileName, localProfileName, serveGateway } from "../src/index.ts"
 import { nativeConnect } from "@integragents/integrations/native-egress"
 import { temporaryDirectory, testServices } from "./fixtures.ts"
@@ -189,5 +197,35 @@ describe("gateway service", () => {
       expect(yield* Effect.promise(() => resolveClientConnection({ INTEGRATIONS_HOME: home }))).toBeUndefined()
       expect(yield* Effect.promise(() => resolveOperatorConnection({ INTEGRATIONS_HOME: home }))).toBeUndefined()
     }).pipe(Effect.provide(services))
+  )
+
+  it.live(
+    "keeps a request open for longer than the ten seconds Bun gives an idle one",
+    () =>
+      Effect.gen(function* () {
+        const running = yield* gateway
+        const store = running.service.store
+        const agent = yield* store.findProfileByName(defaultTenantId, localAgentProfileName)
+        const config = yield* Effect.promise(() => readGatewayConfig(running.service.home))
+        const approval = yield* store.createApproval({
+          tenantId: defaultTenantId,
+          id: yield* newApprovalId,
+          profileId: agent?.id ?? (yield* Effect.die("no local agent profile")),
+          caller: unattributedOrigin.caller,
+          alias: Alias.make("org___sandbox___default"),
+          tool: ToolName.make("deploy"),
+          arguments: {},
+          expiresAt: null,
+          groupWindowMinutes: 0
+        })
+
+        const response = yield* HttpClient.get(`${running.url}/v1/approvals/${approval.id}?wait=13`, {
+          headers: { authorization: `Bearer ${config?.apiKey ?? ""}` }
+        })
+
+        expect(response.status).toBe(200)
+        expect(yield* response.json).toMatchObject({ status: "pending" })
+      }).pipe(Effect.provide(services)),
+    30_000
   )
 })
