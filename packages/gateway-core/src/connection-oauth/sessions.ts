@@ -438,7 +438,8 @@ export const createOAuthSessions = (
           authMethod: input.authMethod,
           ...whenPresent("timeoutMs", input.timeoutMs),
           ...whenPresent("bindingTenant", input.bindingTenant),
-          ...whenPresent("subject", input.subject)
+          ...whenPresent("subject", input.subject),
+          ...whenPresent("newConnection", input.newConnection)
         },
         input
       )
