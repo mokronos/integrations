@@ -144,6 +144,23 @@
         "vite": "catalog:",
       },
     },
+    "examples/fjel": {
+      "name": "@integragents/example-fjel",
+      "version": "0.4.0",
+      "bin": {
+        "fjel": "./src/cli.ts",
+      },
+      "dependencies": {
+        "@effect/platform-bun": "catalog:",
+        "@modelcontextprotocol/server": "^2.0.0",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@effect/vitest": "catalog:",
+        "@modelcontextprotocol/client": "^2.0.0",
+        "vitest": "catalog:",
+      },
+    },
     "packages/contracts": {
       "name": "@integragents/contracts",
       "version": "0.3.2",
@@ -485,6 +502,8 @@
     "@integragents/client": ["@integragents/client@workspace:apps/ts"],
 
     "@integragents/contracts": ["@integragents/contracts@workspace:packages/contracts"],
+
+    "@integragents/example-fjel": ["@integragents/example-fjel@workspace:examples/fjel"],
 
     "@integragents/gateway-api": ["@integragents/gateway-api@workspace:packages/gateway-api"],
 

@@ -5,6 +5,7 @@
   "version": "0.3.2",
   "workspaces": [
     "apps/*",
+    "examples/*",
     "packages/*"
   ],
   "catalog": {
