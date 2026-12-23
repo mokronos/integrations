@@ -71,6 +71,8 @@ export interface ApprovalStore {
     readonly createdBy: string | null
   }): Effect.Effect<ApprovalRule, GatewayStoreError>
   listApprovalRules(profileId: ProfileId): Effect.Effect<ReadonlyArray<ApprovalRule>, GatewayStoreError>
+  /** The rules of every profile that is not revoked. */
+  listTenantApprovalRules(tenantId: TenantId): Effect.Effect<ReadonlyArray<ApprovalRule>, GatewayStoreError>
   findApprovalRule(id: ApprovalRuleId): Effect.Effect<ApprovalRule | undefined, GatewayStoreError>
   updateApprovalRule(id: ApprovalRuleId, pattern: ArgumentPattern): Effect.Effect<ApprovalRule, GatewayStoreError>
   deleteApprovalRule(id: ApprovalRuleId): Effect.Effect<void, GatewayStoreError>
@@ -309,6 +311,17 @@ export class ApprovalStoreService extends Context.Service<ApprovalStoreService, 
             rules(
               "SELECT * FROM gateway_approval_rule WHERE profile_id = ? ORDER BY integration, connection_name, tool, created_at",
               [profileId]
+            )
+          ),
+
+        listTenantApprovalRules: (tenantId) =>
+          operation(
+            "listTenantApprovalRules",
+            rules(
+              `SELECT * FROM gateway_approval_rule
+                WHERE profile_id IN (SELECT id FROM gateway_profile WHERE tenant_id = ? AND revoked_at IS NULL)
+                ORDER BY created_at DESC`,
+              [tenantId]
             )
           ),
 

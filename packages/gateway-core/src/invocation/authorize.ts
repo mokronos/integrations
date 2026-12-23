@@ -104,8 +104,8 @@ export const authorizeProfileInvocation = Effect.fn("Authorization.authorizeProf
       message: `This profile may not act for ${input.subject}`
     }
   }
-  const profileTool = (yield* store.listProfileTools(profile.id)).find(
-    (candidate) => candidate.tool === input.tool && aliasForConnection(candidate.connection) === input.alias
+  const profileTool = (yield* store.listProfileTools(profile.id, input.tool)).find(
+    (candidate) => aliasForConnection(candidate.connection) === input.alias
   )
   if (profileTool === undefined) {
     return {

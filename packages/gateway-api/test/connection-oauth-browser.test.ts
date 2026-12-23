@@ -62,6 +62,7 @@ const manualSetup: OAuthSetup = {
 const notUsed = (member: string) => () => Effect.die(new Error(`${member} is not used by these tests`))
 
 const catalogStore: CatalogStore["Service"] = {
+  revision: () => 0,
   putConnection: () => Effect.void,
   scheduleToolRefresh: notUsed("CatalogStore.scheduleToolRefresh"),
   connectionsDueForRefresh: notUsed("CatalogStore.connectionsDueForRefresh"),

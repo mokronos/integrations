@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Schema, SchemaTransformation } from "effect"
+import { Array as Arr, Context, Effect, Layer, Schema, SchemaTransformation } from "effect"
 import {
   ApiKeyHash,
   ApiKeyId,
@@ -18,7 +18,7 @@ import {
   defaultApprovalGroupWindowMinutes,
   defaultApprovalMethod
 } from "../domain.ts"
-import type { ApiKey, Profile, ProfileTool, ProfileToolInput } from "../domain.ts"
+import type { ApiKey, ConnectionRef, Profile, ProfileTool, ProfileToolInput } from "../domain.ts"
 import { ConnectionColumns, connectionArgs, connectionOf, Millis, NullableMillis } from "./columns.ts"
 import { now, operation, stored, StoreSql } from "./sql.ts"
 import type { GatewayStoreError, Statement, StoreQueries } from "./sql.ts"
@@ -70,11 +70,16 @@ export interface ProfileStore {
   ): Effect.Effect<Profile, GatewayStoreError>
   renameProfile(tenantId: TenantId, id: ProfileId, name: string): Effect.Effect<Profile, GatewayStoreError>
   revokeProfile(tenantId: TenantId, id: ProfileId): Effect.Effect<void, GatewayStoreError>
-  listProfileTools(id: ProfileId): Effect.Effect<ReadonlyArray<ProfileTool>, GatewayStoreError>
+  /** The profile's tools; only those called `tool` when it is given. */
+  listProfileTools(id: ProfileId, tool?: ToolName): Effect.Effect<ReadonlyArray<ProfileTool>, GatewayStoreError>
   replaceProfileTools(
     id: ProfileId,
     tools: ReadonlyArray<ProfileToolInput>
   ): Effect.Effect<ReadonlyArray<ProfileTool>, GatewayStoreError>
+  /** Every connection a tool of some profile that is not revoked names, each once. */
+  listProfileConnections(tenantId: TenantId): Effect.Effect<ReadonlyArray<ConnectionRef>, GatewayStoreError>
+  /** Takes the tools that name exactly this connection out of every profile that is not revoked; how many went. */
+  removeProfileConnection(tenantId: TenantId, connection: ConnectionRef): Effect.Effect<number, GatewayStoreError>
 
   addApiKey(input: {
     readonly id: ApiKeyId
@@ -137,6 +142,8 @@ const ProfileToolRow = Schema.Struct({
   decision: ToolDecision
 })
 
+const ProfileConnectionRow = Schema.Struct(ConnectionColumns)
+
 const toProfileTool = (row: typeof ProfileToolRow.Type): ProfileTool => ({
   profileId: row.profile_id,
   connection: connectionOf(row),
@@ -174,12 +181,15 @@ const OverviewRow = Schema.Struct({
 export const requireProfile = (db: StoreQueries, id: ProfileId) =>
   stored(db.one(ProfileRow, "SELECT * FROM gateway_profile WHERE id = ?", [id]), `profile ${id}`)
 
+/** Rows of one INSERT; seven values each keeps a statement under the 999 parameters older SQLite builds take. */
+const profileToolsPerStatement = 100
+
 const profileToolStatements = (id: ProfileId, tools: ReadonlyArray<ProfileToolInput>): ReadonlyArray<Statement> =>
-  tools.map((tool) => ({
+  Arr.chunksOf(tools, profileToolsPerStatement).map((chunk) => ({
     sql: `INSERT INTO gateway_profile_tool
             (profile_id, owner, subject, integration, connection_name, tool, decision)
-          VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    args: [id, ...connectionArgs(tool.connection), tool.tool, tool.decision]
+          VALUES ${chunk.map(() => "(?, ?, ?, ?, ?, ?, ?)").join(", ")}`,
+    args: chunk.flatMap((tool) => [id, ...connectionArgs(tool.connection), tool.tool, tool.decision])
   }))
 
 export class ProfileStoreService extends Context.Service<ProfileStoreService, ProfileStore>()(
@@ -189,12 +199,13 @@ export class ProfileStoreService extends Context.Service<ProfileStoreService, Pr
     ProfileStoreService,
     Effect.gen(function* () {
       const db = yield* StoreSql
-      const listProfileTools = (id: ProfileId) =>
+      const listProfileTools = (id: ProfileId, tool?: ToolName) =>
         Effect.map(
           db.all(
             ProfileToolRow,
-            "SELECT * FROM gateway_profile_tool WHERE profile_id = ? ORDER BY integration, connection_name, tool",
-            [id]
+            `SELECT * FROM gateway_profile_tool WHERE profile_id = ?${tool === undefined ? "" : " AND tool = ?"}
+              ORDER BY integration, connection_name, tool`,
+            tool === undefined ? [id] : [id, tool]
           ),
           (rows) => rows.map(toProfileTool)
         )
@@ -329,7 +340,7 @@ export class ProfileStoreService extends Context.Service<ProfileStoreService, Pr
             })
           ),
 
-        listProfileTools: (id) => operation("listProfileTools", listProfileTools(id)),
+        listProfileTools: (id, tool) => operation("listProfileTools", listProfileTools(id, tool)),
 
         replaceProfileTools: (id, tools) =>
           operation(
@@ -341,6 +352,32 @@ export class ProfileStoreService extends Context.Service<ProfileStoreService, Pr
               ])
               return yield* listProfileTools(id)
             })
+          ),
+
+        listProfileConnections: (tenantId) =>
+          operation(
+            "listProfileConnections",
+            Effect.map(
+              db.all(
+                ProfileConnectionRow,
+                `SELECT DISTINCT owner, subject, integration, connection_name FROM gateway_profile_tool
+                  WHERE profile_id IN (SELECT id FROM gateway_profile WHERE tenant_id = ? AND revoked_at IS NULL)`,
+                [tenantId]
+              ),
+              (rows) => rows.map(connectionOf)
+            )
+          ),
+
+        removeProfileConnection: (tenantId, connection) =>
+          operation(
+            "removeProfileConnection",
+            db.changed(
+              `DELETE FROM gateway_profile_tool
+                WHERE owner = ? AND subject IS ? AND integration = ? AND connection_name = ?
+                  AND profile_id IN (SELECT id FROM gateway_profile WHERE tenant_id = ? AND revoked_at IS NULL)
+                RETURNING profile_id`,
+              [...connectionArgs(connection), tenantId]
+            )
           ),
 
         addApiKey: (input) =>

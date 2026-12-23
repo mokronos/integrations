@@ -4,7 +4,7 @@ import { CatalogStore } from "../src/catalog/store.ts"
 import { Database } from "../src/storage/database.ts"
 import { temporarySqlLayer } from "../src/runtime.ts"
 import { AuthTemplateSlug, OAuthClientSlug, OAuthState } from "../src/catalog/ids.ts"
-import { ConnectionName, IntegrationSlug } from "@integragents/contracts"
+import { ConnectionName, IntegrationSlug, ToolAddress } from "@integragents/contracts"
 
 const catalog = CatalogStore.layer.pipe(Layer.provide(Database.layer), Layer.provide(temporarySqlLayer))
 
@@ -99,6 +99,39 @@ describe("connections", () => {
         org: (yield* store.listConnections({ owner: "org" })).length,
         named: (yield* store.listConnections({ name: ConnectionName.make("personal") })).length
       }).toEqual({ all: 2, org: 1, named: 1 })
+    }).pipe(Effect.provide(catalog))
+  )
+})
+
+describe("tools", () => {
+  it.effect("replaces a connection's whole list, however long, and says that the catalog moved", () =>
+    Effect.gen(function* () {
+      const store = yield* CatalogStore
+      const name = ConnectionName.make("primary")
+      const listed = Array.from({ length: 120 }, (_, index) => ({
+        address: ToolAddress.make(`tools.notes.org.primary.tool${index}`),
+        owner: "org" as const,
+        integration: notes,
+        connection: name,
+        name: `tool${index}`,
+        description: "",
+        readOnly: true,
+        destructive: false,
+        idempotent: true,
+        openWorld: true,
+        inputSchema: { type: "object" },
+        call: { kind: "mcp" as const, tool: `tool${index}` },
+        capturedAt: 3
+      }))
+      const reference = { owner: "org" as const, integration: notes, name }
+      const before = store.revision()
+      yield* store.replaceTools(reference, listed)
+      const moved = store.revision()
+      expect(yield* store.listTools()).toHaveLength(120)
+      expect({ written: moved > before, read: store.revision() === moved }).toEqual({ written: true, read: true })
+
+      yield* store.replaceTools(reference, listed.slice(0, 1))
+      expect(yield* store.listTools()).toEqual(listed.slice(0, 1))
     }).pipe(Effect.provide(catalog))
   )
 })

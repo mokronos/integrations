@@ -7,7 +7,9 @@ import {
   ConnectionName,
   IntegrationSlug,
   ToolName,
+  SubjectId,
   defaultTenantId,
+  forgetConnection,
   includeConnectionTools,
   listEffectiveTools,
   newProfileId,
@@ -161,6 +163,33 @@ describe("profiles", () => {
         ["org", "mail", "sendEmail", "allow"],
         ["user", "mail", "sendEmail", "require_approval"]
       ])
+    }).pipe(Effect.provide(testServices))
+  )
+
+  it.effect("forgetting a connection leaves its namesakes: the template and other people's", () =>
+    Effect.gen(function* () {
+      const gateway = yield* store
+      const own = {
+        owner: "user" as const,
+        integration: IntegrationSlug.make("mail"),
+        name: ConnectionName.make("own")
+      }
+      const ada = { ...own, subject: SubjectId.make("ada") }
+      const grace = { ...own, subject: SubjectId.make("grace") }
+      const profile = yield* createProfile(gateway, "agent", {
+        tools: [own, ada, grace].map((held) => ({
+          connection: held,
+          tool: ToolName.make("sendEmail"),
+          decision: "allow" as const
+        }))
+      })
+
+      yield* forgetConnection({ store: gateway, tenantId: defaultTenantId, connection: ada })
+
+      expect((yield* gateway.listProfileTools(profile.id)).map((row) => row.connection)).toEqual(
+        expect.arrayContaining([own, grace])
+      )
+      expect(yield* gateway.listProfileConnections(defaultTenantId)).toHaveLength(2)
     }).pipe(Effect.provide(testServices))
   )
 
