@@ -3,7 +3,7 @@ import { AuthMethod, OAuthSessionState, SubjectId, TenantId, userOwner, whenPres
 import { Clock, Context, Deferred, Effect, Exit, Schema, Scope } from "effect"
 import type { SqlClient } from "effect/sql"
 import { randomUuid } from "@integragents/contracts"
-import { completeOAuthFlow } from "@integragents/integrations"
+import { authorizeOAuthFlow, captureConnectedTools } from "@integragents/integrations"
 import type { StorageError } from "@integragents/integrations"
 import { toGatewayError } from "../errors.ts"
 import type { CallerFailure } from "../errors.ts"
@@ -187,7 +187,14 @@ export interface OAuthSessions {
     client: { readonly clientId: string; readonly clientSecret?: string }
   ): Effect.Effect<OAuthSession | undefined, OAuthSessionError | OAuthFlowError>
   get(id: string): Effect.Effect<OAuthSession | undefined, OAuthSessionError>
-  /** Finishes the flow `state` belongs to with every parameter its callback carried. */
+  /**
+   * Authorizes the connection `state` belongs to with every parameter its callback carried. A session that comes back
+   * `connected` has no tools yet: `captureTools` reads them, for which nobody has to wait.
+   */
+  authorizeByState(state: string, callback: URLSearchParams): Effect.Effect<OAuthSession | undefined, OAuthSessionError>
+  /** Reads the tools of a session's connection and gives them to the profiles that take new ones. */
+  captureTools(session: OAuthSession): Effect.Effect<OAuthSession, OAuthSessionError>
+  /** `authorizeByState` and `captureTools` together. */
   completeByState(state: string, callback: URLSearchParams): Effect.Effect<OAuthSession | undefined, OAuthSessionError>
   stop(): Effect.Effect<void>
 }
@@ -383,6 +390,37 @@ export const createOAuthSessions = (
     return session
   })
 
+  const authorizeByState = Effect.fn("OAuthSession.authorizeByState")(function* (
+    state: string,
+    callback: URLSearchParams
+  ): Effect.fn.Return<OAuthSession | undefined, OAuthSessionError> {
+    if (stopped) return undefined
+    const id = yield* store.findState(state)
+    if (id === undefined) return undefined
+    yield* store.deleteState(state)
+    const session = yield* store.get(id)
+    if (session === undefined || session.state.status !== "pending") return undefined
+    const result = yield* Effect.result(authorizeOAuthFlow(callback).pipe(Effect.provide(host)))
+    yield* finish(
+      id,
+      result._tag === "Success"
+        ? { status: "connected", connection: result.success }
+        : yield* failedState(result.failure, session.integration)
+    )
+    return yield* store.get(id)
+  })
+
+  const captureTools = Effect.fn("OAuthSession.captureTools")(function* (
+    session: OAuthSession
+  ): Effect.fn.Return<OAuthSession, OAuthSessionError> {
+    if (session.state.status !== "connected") return session
+    const connection = yield* captureConnectedTools(session.state.connection).pipe(Effect.provide(host))
+    const captured: OAuthSession = { ...session, state: { status: "connected", connection } }
+    if (connection !== session.state.connection) yield* store.put(captured)
+    if (options.onConnected !== undefined) yield* options.onConnected(captured)
+    return captured
+  })
+
   return {
     start: Effect.fn("OAuthSession.start")(function* (input) {
       if (stopped) {
@@ -420,24 +458,12 @@ export const createOAuthSessions = (
 
     get: (id) => store.get(id),
 
+    authorizeByState,
+    captureTools,
+
     completeByState: Effect.fn("OAuthSession.completeByState")(function* (state, callback) {
-      if (stopped) return undefined
-      const id = yield* store.findState(state)
-      if (id === undefined) return undefined
-      yield* store.deleteState(state)
-      const session = yield* store.get(id)
-      if (session === undefined || session.state.status !== "pending") return undefined
-      const result = yield* Effect.result(completeOAuthFlow(callback).pipe(Effect.provide(host)))
-      if (result._tag === "Success") {
-        yield* finish(id, { status: "connected", connection: result.success })
-        const completed = yield* store.get(id)
-        if (completed !== undefined && options.onConnected !== undefined) {
-          yield* options.onConnected(completed)
-        }
-      } else {
-        yield* finish(id, yield* failedState(result.failure, session.integration))
-      }
-      return yield* store.get(id)
+      const session = yield* authorizeByState(state, callback)
+      return session === undefined ? undefined : yield* captureTools(session)
     }),
 
     stop: () =>

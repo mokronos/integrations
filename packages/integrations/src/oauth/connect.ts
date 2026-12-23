@@ -116,9 +116,11 @@ export const startOAuthFlow = Effect.fn("OAuthConnect.start")(function* (
   }
 })
 
-/** Finishes an authorization from the parameters its callback arrived with. */
-export const completeOAuthFlow = Effect.fn("OAuthConnect.complete")(function* (callback: URLSearchParams) {
-  const host = yield* Integrations
+/**
+ * Finishes an authorization from the parameters its callback arrived with: the connection is up, its tools are not
+ * read yet. `captureConnectedTools` reads them, which can take the server far longer than the person wants to wait.
+ */
+export const authorizeOAuthFlow = Effect.fn("OAuthConnect.authorize")(function* (callback: URLSearchParams) {
   const oauth = yield* OAuthFlows
   const store = yield* CatalogStore
   const completed = yield* oauth.complete(callback)
@@ -136,27 +138,6 @@ export const completeOAuthFlow = Effect.fn("OAuthConnect.complete")(function* (c
   }
   yield* store.putConnection(record)
 
-  const captured = yield* Effect.result(
-    host.refreshConnection({
-      owner: record.owner,
-      integration: record.integration,
-      name: record.name
-    })
-  )
-  const captureError =
-    captured._tag === "Failure"
-      ? `Connected, but the tool list could not be read: ${captured.failure.message}`
-      : undefined
-  if (captureError !== undefined) {
-    yield* Effect.logWarning(captureError).pipe(
-      Effect.annotateLogs({
-        integration: record.integration,
-        connection: record.name,
-        operation: "refreshConnection"
-      })
-    )
-  }
-
   const expiry = Option.getOrUndefined(completed.expiresAt)
   const renewalWarning =
     expiry === undefined
@@ -169,12 +150,10 @@ export const completeOAuthFlow = Effect.fn("OAuthConnect.complete")(function* (c
       Effect.annotateLogs({
         integration: record.integration,
         connection: record.name,
-        operation: "completeOAuthFlow"
+        operation: "authorizeOAuthFlow"
       })
     )
   }
-
-  const notices = [renewalWarning, captureError].filter((notice) => notice !== undefined)
 
   return yield* Schema.decodeUnknownEffect(Connection)({
     owner: record.owner,
@@ -193,7 +172,7 @@ export const completeOAuthFlow = Effect.fn("OAuthConnect.complete")(function* (c
     expiresAt: Option.getOrNull(completed.expiresAt),
     missingOAuthScopes: [],
     status: "connected",
-    ...whenPresent("error", notices.length === 0 ? undefined : notices.join(" "))
+    ...whenPresent("error", renewalWarning)
   }).pipe(
     Effect.mapError(
       (cause) =>
@@ -203,4 +182,29 @@ export const completeOAuthFlow = Effect.fn("OAuthConnect.complete")(function* (c
         })
     )
   )
+})
+
+/** Reads the tools of a connection that was just authorized; one whose list cannot be read says so and stays up. */
+export const captureConnectedTools = Effect.fn("OAuthConnect.captureTools")(function* (
+  connection: Connection
+): Effect.fn.Return<Connection, never, Integrations> {
+  const host = yield* Integrations
+  const captured = yield* Effect.result(
+    host.refreshConnection({ owner: connection.owner, integration: connection.integration, name: connection.name })
+  )
+  if (captured._tag === "Success") return connection
+  const notice = `Connected, but the tool list could not be read: ${captured.failure.message}`
+  yield* Effect.logWarning(notice).pipe(
+    Effect.annotateLogs({
+      integration: connection.integration,
+      connection: connection.name,
+      operation: "refreshConnection"
+    })
+  )
+  return { ...connection, error: connection.error === undefined ? notice : `${connection.error} ${notice}` }
+})
+
+/** Finishes an authorization and reads the connection's tools. */
+export const completeOAuthFlow = Effect.fn("OAuthConnect.complete")(function* (callback: URLSearchParams) {
+  return yield* captureConnectedTools(yield* authorizeOAuthFlow(callback))
 })

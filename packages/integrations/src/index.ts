@@ -74,6 +74,8 @@ export { listIntegrationOverviews } from "./overview.ts"
 export { installClassified, provisionIntegration } from "./provision.ts"
 export { validateIntegrationNode } from "./validate.ts"
 export {
+  authorizeOAuthFlow,
+  captureConnectedTools,
   completeOAuthFlow,
   discoverOAuth,
   findOAuthClient,

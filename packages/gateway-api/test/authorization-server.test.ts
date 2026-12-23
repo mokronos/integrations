@@ -63,6 +63,8 @@ const setup = Effect.fnUntraced(function* (httpClient: Layer.Layer<HttpClient.Ht
       start: () => Effect.die(new Error("not used")),
       provideClient: () => Effect.sync((): undefined => undefined),
       get: () => Effect.sync((): undefined => undefined),
+      authorizeByState: () => Effect.sync((): undefined => undefined),
+      captureTools: (session) => Effect.succeed(session),
       completeByState: () => Effect.sync((): undefined => undefined),
       stop: () => Effect.void
     }
