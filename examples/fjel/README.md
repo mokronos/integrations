@@ -38,6 +38,7 @@ of records.
 
 ```bash
 bun run build
+bun run --cwd ../.. install:local                       # compiles the `i` the gateway runs use
 bun run mcp &
 bun run ../../scripts/test-env.ts up --no-seed          # then connect both MCP servers as github and fjel
 bun run bench/run.ts --out <dir> --gateway-home <home> --task fjel-month --task fjel-brakes
