@@ -1,5 +1,5 @@
 import { dirname } from "node:path"
-import { Cause, Context, Effect, Exit, FileSystem, Layer, Option, Schema, Semaphore, Tracer } from "effect"
+import { Cause, Context, Effect, Exit, FileSystem, Layer, Option, Predicate, Schema, Semaphore, Tracer } from "effect"
 import { whenPresent } from "@integragents/contracts"
 
 const maxFileBytes = 10 * 1024 * 1024
@@ -39,7 +39,10 @@ const jsonAttributes = (
   const attributes: Record<string, Schema.Json> = {}
   for (const [key, value] of entries) {
     if (value === undefined) continue
-    attributes[key] = Option.getOrElse(decodeJson(value), () => String(value))
+    attributes[key] =
+      Predicate.isString(value) || Predicate.isBoolean(value) || (Predicate.isNumber(value) && Number.isFinite(value))
+        ? value
+        : Option.getOrElse(decodeJson(value), () => String(value))
   }
   return attributes
 }

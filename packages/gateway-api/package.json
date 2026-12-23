@@ -34,6 +34,13 @@
       "workerd": "./src/http/api.ts",
       "types": "./dist/http/api.d.ts",
       "default": "./dist/http/api.js"
+    },
+    "./agent-definition": {
+      "development": "./src/http/agent-api.ts",
+      "bun": "./src/http/agent-api.ts",
+      "workerd": "./src/http/agent-api.ts",
+      "types": "./dist/http/agent-api.d.ts",
+      "default": "./dist/http/agent-api.js"
     }
   },
   "scripts": {
