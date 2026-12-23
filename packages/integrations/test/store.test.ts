@@ -132,6 +132,10 @@ describe("tools", () => {
 
       yield* store.replaceTools(reference, listed.slice(0, 1))
       expect(yield* store.listTools()).toEqual(listed.slice(0, 1))
+
+      const changed = listed.slice(0, 2).map((tool) => ({ ...tool, inputSchema: { type: "object", required: ["id"] } }))
+      yield* store.replaceTools(reference, changed)
+      expect(yield* store.listTools()).toEqual(changed)
     }).pipe(Effect.provide(catalog))
   )
 })
