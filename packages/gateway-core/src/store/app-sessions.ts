@@ -12,7 +12,7 @@ export interface AppSessionStore {
     readonly tenantId: TenantId
     readonly profileId: ProfileId
     readonly caller: Caller
-    readonly alias: Alias
+    readonly alias: string
     readonly tool: ToolName
     readonly arguments: typeof Schema.Json.Type
     readonly result: typeof Schema.Json.Type

@@ -18,7 +18,7 @@
     "agent"
   ],
   "bin": {
-    "i": "src/agent.ts",
+    "i": "dist/i.js",
     "ii": "src/main.ts"
   },
   "engines": {
@@ -29,6 +29,7 @@
     "registry": "https://registry.npmjs.org"
   },
   "files": [
+    "dist/i.js",
     "src",
     "!src/standalone.ts",
     "!src/embedded-web.d.ts",
@@ -38,7 +39,8 @@
   "scripts": {
     "test:remote": "bun run test/remote.acceptance.ts",
     "typecheck": "tsc -p ../../tsconfig.json --noEmit",
-    "build": "bun run --cwd ../web build && rm -rf web && cp -R ../web/dist web",
+    "build:agent": "bun build src/agent.ts --target bun --minify --outfile dist/i.js",
+    "build": "bun run build:agent && bun run --cwd ../web build && rm -rf web && cp -R ../web/dist web",
     "prepack": "bun run build"
   },
   "dependencies": {

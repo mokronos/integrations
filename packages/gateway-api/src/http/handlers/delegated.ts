@@ -9,7 +9,7 @@ import { GatewayStoreService } from "@integragents/gateway-core"
 import { GatewayApi } from "../api.ts"
 import { requireProfileCaller } from "../authority.ts"
 import { capture } from "../observability.ts"
-import { findProfileApproval, invokeDependencies } from "../operations.ts"
+import { awaitProfileApproval, invokeDependencies } from "../operations.ts"
 import { listProfileResources, profileConnections, readProfileResource } from "../resources.ts"
 import { listProfileSkills } from "../skills.ts"
 import { listProfileEventTypes, pollProfileEvents } from "../event-types.ts"
@@ -59,6 +59,7 @@ export const DelegatedLayer = HttpApiBuilder.group(GatewayApi, "delegated", (han
               origin,
               ...call,
               ...whenPresent("subject", subject),
+              interaction: { relay: true, ...whenPresent("answer", request.payload.answer) },
               ...whenPresent("idempotencyKey", request.payload.idempotencyKey)
             })
           )
@@ -128,7 +129,7 @@ export const DelegatedLayer = HttpApiBuilder.group(GatewayApi, "delegated", (han
         Effect.gen(function* () {
           const id = ApprovalId.make(request.params["id"])
           const { profile } = yield* requireProfileCaller
-          const approval = yield* findProfileApproval(profile, id)
+          const approval = yield* awaitProfileApproval(profile, id, request.query["wait"] ?? 0)
           if (approval === undefined) return yield* new NotFound({ resource: "approval", id })
           return approval
         })

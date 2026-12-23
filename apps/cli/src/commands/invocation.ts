@@ -1,13 +1,26 @@
-import type { GatewayError } from "@integragents/contracts"
+import { AgentApi } from "@integragents/client"
+import { HttpApiClient } from "effect/http-api"
+import type { GatewayError, InputResponses, InvocationInputRequired, Json } from "@integragents/contracts"
 import { exitCodes, ReportedFailure } from "../failure.ts"
-import type { GatewayClient } from "@integragents/client"
+import type { GatewayTransport } from "@integragents/client"
 import { Effect, Option, Schema } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
-import { Alias, IdempotencyKey, InvocationOutcome, whenPresent, whenTrue } from "@integragents/contracts"
+import { IdempotencyKey, InvocationOutcome, whenPresent, whenTrue } from "@integragents/contracts"
 import type { IntegrationsCliError } from "../connection.ts"
 import { cliError, thrownMessage } from "../connection.ts"
 import { jsonOutput, withNext, writeStdoutLine } from "../output.ts"
 import { resolveFileArguments, saveFiles } from "../blobs.ts"
+import {
+  acceptedResponses,
+  answerTemplate,
+  forgetQuestion,
+  keepQuestion,
+  QuestionId,
+  questionsOf,
+  readQuestion,
+  refusedResponses
+} from "../questions.ts"
+import { nextPage, Paging } from "../pages.ts"
 import { gatewayTask } from "../tasks.ts"
 import type { GatewayTask } from "../tasks.ts"
 
@@ -56,7 +69,7 @@ const looksLikeAddress = (value: string): boolean => value.startsWith("tools.")
 
 /** Files a call returned are fetched onto local disk before the agent ever sees them. */
 const settleOutcome = (
-  client: GatewayClient,
+  client: GatewayTransport,
   outcome: InvocationOutcome,
   out: string | undefined
 ): Effect.Effect<InvocationOutcome, IntegrationsCliError> =>
@@ -81,7 +94,7 @@ const idempotencyKeyFlag = () =>
 
 /** A call that ran into a failure fails the command with it; one a human denied is reported, then exits 2. */
 const reportOutcome = (
-  outcome: InvocationOutcome,
+  outcome: Exclude<InvocationOutcome, InvocationInputRequired>,
   verbose: boolean
 ): Effect.Effect<void, GatewayError | ReportedFailure> => {
   switch (outcome.status) {
@@ -98,76 +111,172 @@ const reportOutcome = (
       )
     case "pending":
       return writeStdoutLine(
-        jsonOutput(withNext({ ...encodeOutcome(outcome) }, `i approval ${outcome.approvalId}`), verbose)
+        jsonOutput(withNext({ ...encodeOutcome(outcome) }, `i approval ${outcome.approvalId} --wait`), verbose)
       )
     case "succeeded":
     case "authorization-required":
-    case "input-required":
       return writeStdoutLine(jsonOutput(encodeOutcome(outcome), verbose))
   }
 }
 
-export const operatorExecuteCommand = Command.make(
-  "execute",
-  {
-    target: Argument.String("alias").pipe(Argument.withDescription("Tool alias")),
-    second: Argument.String("tool").pipe(Argument.withDescription("Tool name")),
-    third: Argument.String("json").pipe(Argument.optional, Argument.withDescription("Arguments as JSON (default: {})")),
-    file: Flag.String("file").pipe(Flag.optional, Flag.withDescription("Read the JSON input from a file")),
-    idempotencyKey: idempotencyKeyFlag(),
-    out: outFlag(),
-    verbose: verboseFlag()
-  },
-  ({ target, second, third, file, idempotencyKey, out, verbose }) =>
+type Call = Parameters<typeof keepQuestion>[0]
+
+type Prepared = Pick<Call, "alias" | "tool" | "arguments"> & {
+  readonly idempotencyKey?: IdempotencyKey
+  readonly answer?: { readonly inputResponses: InputResponses; readonly requestState: string }
+}
+
+const report = (
+  payload: Prepared,
+  outcome: InvocationOutcome,
+  verbose: boolean
+): Effect.Effect<void, GatewayError | IntegrationsCliError | ReportedFailure> =>
+  outcome.status === "input-required" ? reportQuestions(payload, outcome, verbose) : reportOutcome(outcome, verbose)
+
+/** Makes a call and reports what became of it; one that asks its user something is kept for `i answer`. */
+const invoke = (
+  prepare: (client: GatewayTransport) => Effect.Effect<Prepared, IntegrationsCliError | GatewayError>,
+  options: {
+    readonly out: Option.Option<string>
+    readonly verbose: boolean
+    readonly pages?: { readonly paging: Paging; readonly most: number }
+  }
+) =>
+  Effect.flatten(
     gatewayTask((client) =>
       Effect.gen(function* () {
-        const payload = yield* resolveFileArguments(
-          client,
-          yield* readJsonArgument(Option.getOrUndefined(third), Option.getOrUndefined(file))
-        )
-        const outcome = yield* client.delegated.execute({
-          payload: {
-            alias: Alias.make(target),
-            tool: second,
-            arguments: payload,
-            ...whenPresent("idempotencyKey", Option.getOrUndefined(idempotencyKey))
+        const execute = yield* HttpApiClient.endpoint(AgentApi, { ...client, group: "delegated", endpoint: "execute" })
+        const call = (payload: Prepared) =>
+          Effect.flatMap(execute({ payload }), (outcome) =>
+            settleOutcome(client, outcome, Option.getOrUndefined(options.out))
+          )
+        let payload = yield* prepare(client)
+        let outcome = yield* call(payload)
+        const { pages } = options
+        if (pages === undefined) return report(payload, outcome, options.verbose)
+        let previous: Json | undefined
+        for (let page = 1; outcome.status === "succeeded"; page += 1) {
+          const next = nextPage(pages.paging, payload.arguments, outcome.result, previous)
+          if (Option.isNone(next)) return report(payload, outcome, options.verbose)
+          yield* writeStdoutLine(jsonOutput(encodeOutcome(outcome), options.verbose))
+          if (page === pages.most) {
+            return cliError(`Stopped after ${page} pages, and there are more. Raise --max-pages to read them.`)
           }
-        })
-        return yield* settleOutcome(client, outcome, Option.getOrUndefined(out))
+          previous = outcome.result
+          payload = { ...payload, arguments: next.value }
+          outcome = yield* call(payload)
+        }
+        return report(payload, outcome, options.verbose)
       })
-    ).pipe(Effect.flatMap((outcome) => reportOutcome(outcome, verbose)))
-).pipe(Command.withDescription("Invoke one of the profile's tools through its alias"))
+    )
+  )
 
-export const clientExecuteCommand = Command.make(
+const reportQuestions = Effect.fn("Cli.reportQuestions")(function* (
+  { alias, tool, arguments: arguments_ }: Pick<Call, "alias" | "tool" | "arguments">,
+  outcome: InvocationInputRequired,
+  verbose: boolean
+) {
+  const { inputRequests, requestState } = outcome
+  const id = yield* keepQuestion({ alias, tool, arguments: arguments_, inputRequests, requestState })
+  yield* writeStdoutLine(
+    jsonOutput(
+      withNext(
+        verbose
+          ? { ...outcome, from: alias }
+          : { status: outcome.status, from: alias, askUser: questionsOf(inputRequests) },
+        `i answer ${id} '${answerTemplate(inputRequests)}'`
+      ),
+      verbose
+    )
+  )
+})
+
+export const executeCommand = Command.make(
   "execute",
   {
-    alias: Argument.String("alias").pipe(Argument.withDescription("Tool alias")),
+    alias: Argument.String("alias").pipe(Argument.withDescription("Connection alias, as listed by `i tools`")),
     tool: Argument.String("tool").pipe(Argument.withDescription("Tool name")),
     json: Argument.String("json").pipe(Argument.optional, Argument.withDescription("Arguments as JSON (default: {})")),
     file: Flag.String("file").pipe(Flag.optional, Flag.withDescription("Read the JSON input from a file")),
+    pages: Flag.String("pages").pipe(
+      Flag.withSchema(Paging),
+      Flag.optional,
+      Flag.withDescription(
+        "Read every page, one JSON line each: <argument>=<path of the next cursor in the result>, or just <argument> " +
+          "for a page number that counts up"
+      )
+    ),
+    maxPages: Flag.Int("max-pages").pipe(
+      Flag.withDefault(50),
+      Flag.withDescription("With --pages: stop after this many (default: 50)")
+    ),
     idempotencyKey: idempotencyKeyFlag(),
     out: outFlag(),
     verbose: verboseFlag()
   },
-  ({ alias, tool, json, file, idempotencyKey, out, verbose }) =>
-    gatewayTask((client) =>
-      Effect.gen(function* () {
-        const arguments_ = yield* resolveFileArguments(
-          client,
-          yield* readJsonArgument(Option.getOrUndefined(json), Option.getOrUndefined(file))
-        )
-        const outcome = yield* client.delegated.execute({
-          payload: {
-            alias: Alias.make(alias),
+  ({ alias, tool, json, file, pages, maxPages, idempotencyKey, out, verbose }) =>
+    invoke(
+      (client) =>
+        Effect.gen(function* () {
+          if (Option.isSome(pages) && (Option.isSome(idempotencyKey) || Option.isSome(out))) {
+            return yield* cliError("--pages makes many calls, so it takes no --idempotency-key and no --out")
+          }
+          const written = yield* readJsonArgument(Option.getOrUndefined(json), Option.getOrUndefined(file))
+          return {
+            alias,
             tool,
-            arguments: arguments_,
+            arguments: yield* resolveFileArguments(client, written),
             ...whenPresent("idempotencyKey", Option.getOrUndefined(idempotencyKey))
           }
-        })
-        return yield* settleOutcome(client, outcome, Option.getOrUndefined(out))
-      })
-    ).pipe(Effect.flatMap((outcome) => reportOutcome(outcome, verbose)))
+        }),
+      {
+        out,
+        verbose,
+        ...whenPresent("pages", Option.getOrUndefined(Option.map(pages, (paging) => ({ paging, most: maxPages }))))
+      }
+    )
 ).pipe(Command.withDescription("Invoke a connected tool through its alias"))
+
+export const answerCommand = Command.make(
+  "answer",
+  {
+    id: Argument.String("question-id").pipe(
+      Argument.withSchema(QuestionId),
+      Argument.withDescription("The id a call that asked something gave in `next`")
+    ),
+    json: Argument.String("json").pipe(
+      Argument.optional,
+      Argument.withDescription("What the user answered, as JSON: the fields of each question under its name")
+    ),
+    decline: Flag.Boolean("decline").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription("The user does not want to answer")
+    ),
+    cancel: Flag.Boolean("cancel").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription("The user dismissed the question without deciding")
+    ),
+    out: outFlag(),
+    verbose: verboseFlag()
+  },
+  ({ id, json, decline, cancel, out, verbose }) =>
+    invoke(
+      () =>
+        Effect.gen(function* () {
+          if ([decline, cancel, Option.isSome(json)].filter(Boolean).length > 1) {
+            return yield* cliError("Pass the user's answer, --decline, or --cancel: only one of them")
+          }
+          const { inputRequests, requestState, ...call } = yield* readQuestion(id)
+          const inputResponses = decline
+            ? refusedResponses(inputRequests, "decline")
+            : cancel
+              ? refusedResponses(inputRequests, "cancel")
+              : yield* acceptedResponses(inputRequests, yield* readJsonArgument(Option.getOrUndefined(json), undefined))
+          return { ...call, answer: { inputResponses, requestState } }
+        }),
+      { out, verbose }
+    ).pipe(Effect.tap(() => forgetQuestion(id)))
+).pipe(Command.withDescription("Finish a call that asked your user something, with what they said"))
 
 export const validateCommand = (runGateway: GatewayTask) =>
   Command.make(
@@ -199,7 +308,11 @@ export const validateCommand = (runGateway: GatewayTask) =>
                   // oxlint-disable-next-line anti-slop/no-unknown-parameters
                   catch: (cause: unknown) => cliError(thrownMessage(cause))
                 })
-          return yield* client.provisioning.validate({
+          return yield* (yield* HttpApiClient.endpoint(AgentApi, {
+            ...client,
+            group: "provisioning",
+            endpoint: "validate"
+          }))({
             payload: {
               node: decodeJsonText(source),
               live: !structural

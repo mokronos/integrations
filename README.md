@@ -204,14 +204,16 @@ bun run apps/cli/src/agent.ts --help
 bun run apps/cli/src/main.ts serve
 ```
 
-Install this checkout's source-backed `i` and `ii` commands with:
+Install this checkout's `i` and `ii` commands with:
 
 ```bash
 bun run install:local
 ```
 
-The shims run the TypeScript sources directly. Keep the checkout where it is;
-moving it means re-running `bun run install:local`.
+Agents start `i` once per call, so it is compiled into `apps/cli/dist`: re-run
+`bun run install:local` after changing its sources. `ii` runs the TypeScript
+sources directly. Keep the checkout where it is; moving it means re-running
+`bun run install:local`.
 
 After changing sources, hand the machine to the working tree in one step:
 

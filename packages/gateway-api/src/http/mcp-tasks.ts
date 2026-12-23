@@ -1,7 +1,7 @@
 import { inputRequired, inputResponse, ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/server"
 import type { McpServer, ServerContext } from "@modelcontextprotocol/server"
 import { Effect, Option, Schema } from "effect"
-import { Alias, ApprovalId, asJson, NotFound } from "@integragents/contracts"
+import { ApprovalId, asJson, NotFound } from "@integragents/contracts"
 import type { GatewayError, PendingApproval } from "@integragents/contracts"
 import { approvalOutcome } from "@integragents/gateway-core"
 import { outcomeResult } from "./mcp-results.ts"
@@ -62,7 +62,7 @@ export const taskOf = (
         if (caller.profile.approvalMethod === "elicitation" && caller.elicitation.form) {
           const request = inputRequired.elicit({
             message: approvalMessage({
-              alias: Alias.make(approval.alias),
+              alias: approval.alias,
               tool: approval.tool,
               arguments: approval.arguments
             }),
@@ -93,7 +93,7 @@ export const taskOf = (
       case "expired": {
         const outcome = approvalOutcome(approval)
         if (outcome === undefined) return { ...base(approval), status: "working" }
-        const result = yield* outcomeResult(Alias.make(approval.alias), outcome)
+        const result = yield* outcomeResult(approval.alias, outcome)
         return { ...base(approval), status: "completed", result: asJson(result) }
       }
     }

@@ -1,11 +1,12 @@
+import { AgentApi, gatewayTransport, resolveClientConnection } from "@integragents/client"
+import { HttpApiClient } from "effect/http-api"
 import { chmod, mkdir, open, rm, stat } from "node:fs/promises"
 import { hostname } from "node:os"
 import path from "node:path"
 import * as oauth from "oauth4webapi"
 import { Clock, Duration, Effect, Option, Schedule, Schema } from "effect"
 import type { HttpClient } from "effect/http"
-import { makeGatewayClient, resolveClientConnection } from "@integragents/client"
-import type { ClientConnection, GatewayClient } from "@integragents/client"
+import type { ClientConnection, GatewayTransport } from "@integragents/client"
 import { whenPresent } from "@integragents/contracts"
 import type { CredentialIdentity } from "@integragents/contracts"
 import { integrationsHome } from "@integragents/contracts/gateway-config"
@@ -412,7 +413,7 @@ const loggedIn = Effect.fn("AgentLogin.connection")(function* () {
  * what `i login` left, then the local gateway's own key.
  */
 export const connectToGateway = Effect.fn("Cli.connectToGateway")(function* (): Effect.fn.Return<
-  GatewayClient,
+  GatewayTransport,
   IntegrationsCliError,
   HttpClient.HttpClient
 > {
@@ -426,7 +427,7 @@ export const connectToGateway = Effect.fn("Cli.connectToGateway")(function* (): 
       "No integrations gateway configured. Run `i login --url <gateway>`, set INTEGRATIONS_URL and INTEGRATIONS_API_KEY, or start the local gateway with `ii serve`."
     )
   }
-  return yield* makeGatewayClient(connection)
+  return yield* gatewayTransport(connection)
 })
 
 /** Who the saved login acts as on this gateway, if it still works there. */
@@ -437,8 +438,13 @@ export const savedLoginIdentity = Effect.fn("AgentLogin.identity")(function* (ur
     Effect.flatMap((connection) =>
       connection === undefined
         ? Effect.succeed(Option.none<CredentialIdentity>())
-        : makeGatewayClient(connection).pipe(
-            Effect.flatMap((client) => client.delegated.whoami()),
+        : gatewayTransport(connection).pipe(
+            Effect.flatMap((client) =>
+              Effect.flatMap(
+                HttpApiClient.endpoint(AgentApi, { ...client, group: "delegated", endpoint: "whoami" }),
+                (whoami) => whoami()
+              )
+            ),
             Effect.map(Option.some)
           )
     ),

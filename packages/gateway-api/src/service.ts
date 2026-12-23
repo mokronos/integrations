@@ -306,6 +306,7 @@ export const serveGateway = async (options: ServeOptions): Promise<RunningGatewa
       hostname,
       port: requestedPort,
       fetch: async (request, running) => {
+        running.timeout(request, 0)
         const remoteAddress = running.requestIP(request)?.address
         const borrow =
           localSecret !== undefined &&

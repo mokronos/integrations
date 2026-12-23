@@ -1,7 +1,15 @@
-import { briefApproval, PendingApproval, whenPresent } from "@integragents/contracts"
+import { AgentApi } from "@integragents/client"
+import { HttpApiClient } from "effect/http-api"
+import type { GatewayTransport } from "@integragents/client"
+import {
+  ApprovalId,
+  briefApproval,
+  longestApprovalWaitSeconds,
+  PendingApproval,
+  whenPresent
+} from "@integragents/contracts"
 import { Effect, Option, Predicate, Schema } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
-import { ApprovalId } from "@integragents/gateway-core/domain"
 import { saveFiles } from "../blobs.ts"
 import { cliError } from "../connection.ts"
 import type { Page, Window } from "../output.ts"
@@ -100,18 +108,58 @@ export const approvalsCommand = Command.make(
 
 const encodeApproval = Schema.encodeSync(PendingApproval)
 
+const isUndecided = (approval: PendingApproval): boolean =>
+  approval.status === "pending" || approval.status === "executing"
+
+/** The approval once the call has run or was refused, or as it stands when `seconds` are over. */
+const readApproval = Effect.fn("Cli.readApproval")(function* (
+  client: GatewayTransport,
+  id: ApprovalId,
+  seconds: number
+) {
+  const approval = yield* HttpApiClient.endpoint(AgentApi, { ...client, group: "delegated", endpoint: "approval" })
+  const read = (wait: number) => approval({ params: { id }, query: { wait } })
+  let left = seconds
+  let current = yield* read(Math.min(left, longestApprovalWaitSeconds))
+  while (isUndecided(current) && left > longestApprovalWaitSeconds) {
+    left -= longestApprovalWaitSeconds
+    current = yield* read(Math.min(left, longestApprovalWaitSeconds))
+  }
+  return current
+})
+
 export const approvalCommand = Command.make(
   "approval",
-  { id: Argument.String("approval-id"), out: outFlag(), verbose: verboseFlag() },
-  ({ id, out, verbose }) =>
+  {
+    id: Argument.String("approval-id").pipe(Argument.withSchema(ApprovalId)),
+    wait: Flag.Boolean("wait").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription("Return once a human has decided and the call has run, instead of at once")
+    ),
+    timeout: Flag.Int("timeout").pipe(
+      Flag.withDefault(110),
+      Flag.withDescription("With --wait: after this many seconds, answer that the call is still pending (default: 110)")
+    ),
+    out: outFlag(),
+    verbose: verboseFlag()
+  },
+  ({ id, wait, timeout, out, verbose }) =>
     gatewayTask((client) =>
       Effect.gen(function* () {
-        const approval = yield* client.delegated.approval({ params: { id: ApprovalId.make(id) } })
+        const approval = yield* readApproval(client, id, wait ? timeout : 0)
         return { ...approval, ...(yield* saveFiles(client, approval, Option.getOrUndefined(out))) }
       })
     ).pipe(
       Effect.flatMap((approval) =>
-        writeStdoutLine(jsonOutput(verbose ? encodeApproval(approval) : briefApproval(approval), verbose))
+        writeStdoutLine(
+          jsonOutput(
+            withNext(
+              verbose ? encodeApproval(approval) : briefApproval(approval),
+              isUndecided(approval) ? `i approval ${id} --wait` : undefined
+            ),
+            verbose
+          )
+        )
       )
     )
 ).pipe(Command.withDescription("Read one frozen invocation, as the caller that proposed it"))

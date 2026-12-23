@@ -148,7 +148,7 @@ export const AuthorizationProfileRevoked = Schema.Struct({
 })
 export const NotAuthorized = Schema.Struct({
   status: Schema.Literal("not-authorized"),
-  alias: Alias,
+  alias: Schema.String,
   tool: ToolName,
   message: Schema.String
 })
