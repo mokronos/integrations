@@ -23,8 +23,8 @@ Bun runtime, dependencies, and dashboard; Git, Bun, npm, and a source checkout
 are not required.
 
 Pin a release with `sh -s -- --version v0.2.0` after the pipe. Contributors can
-clone the repository and run `bun install && bun run install:local`; those
-development shims run the checkout's TypeScript sources directly.
+clone the repository and run `bun install && bun run install:local`; that
+compiles the checkout's `i` and runs its `ii` from the TypeScript sources.
 
 With Bun installed, the same CLI is also available from npm:
 

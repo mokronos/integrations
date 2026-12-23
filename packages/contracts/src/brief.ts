@@ -1,5 +1,5 @@
-import { Schema } from "effect"
-import { GatewayError } from "./errors.ts"
+import { Effect, Schema } from "effect"
+import { GatewayError, NotFound } from "./errors.ts"
 import type { PendingApproval, ToolDecision } from "./gateway.ts"
 import { isJsonObject, isJsonString, property, stringEntries } from "./json.ts"
 import type { Json } from "./json.ts"
@@ -67,13 +67,19 @@ const outlineWithin = (schema: Json, root: Json, levels: number): string => {
   }
   const fields = [resolved, ...listOf(resolved, "allOf").map((part) => follow(part, root))].flatMap((part) => {
     const properties = property(part, "properties")
-    return isJsonObject(properties) ? Object.entries(properties) : []
+    if (!isJsonObject(properties)) return []
+    const required = property(part, "required")
+    return Object.entries(properties).map(([name, field]) => ({
+      name,
+      field,
+      optional: isNullable(field, root) || (Array.isArray(required) && !required.includes(name))
+    }))
   })
   if (fields.length > 0) {
     if (levels === 0) return "{…}"
-    const shown = fields.map(([name, field]) => {
+    const shown = fields.map(({ name, field, optional }) => {
       const nested = outlineWithin(field, root, levels - 1)
-      return `${name}${isNullable(field, root) ? "?" : ""}${nested.length === 0 ? "" : `:${nested}`}`
+      return `${name}${optional ? "?" : ""}${nested.length === 0 ? "" : `:${nested}`}`
     })
     return `{${shown.join(",")}}`
   }
@@ -86,7 +92,7 @@ const outlineWithin = (schema: Json, root: Json, levels: number): string => {
 
 /**
  * A result schema as the field names a script needs to pick a result apart,
- * such as `{total,items:[{id,cabin?}]}`; `?` marks what can be null.
+ * such as `{total,items:[{id,cabin?}]}`; `?` marks what can be null or missing.
  * Schemas too long to show whole lose their deepest levels first.
  */
 export const outlineSchema = (schema: Json): string => {
@@ -95,6 +101,21 @@ export const outlineSchema = (schema: Json): string => {
     if (outline.length <= longestOutline) return outline || typesOf(schema).join("|")
   }
   return outlineWithin(schema, schema, 1)
+}
+
+/** The tool a caller named, or what there is instead: the tools of that connection, or the connections. */
+export const locateTool = <T extends ListedTool>(
+  tools: ReadonlyArray<T>,
+  { alias, tool }: { readonly alias: string; readonly tool: string }
+): Effect.Effect<T, NotFound> => {
+  const held = tools.filter((candidate) => candidate.alias === alias)
+  const found = held.find((candidate) => candidate.tool === tool)
+  if (found !== undefined) return Effect.succeed(found)
+  return Effect.fail(
+    held.length === 0
+      ? new NotFound({ resource: "connection", id: alias, known: [...new Set(tools.map((entry) => entry.alias))] })
+      : new NotFound({ resource: "tool", id: `${alias}.${tool}`, known: namesOf(held) })
+  )
 }
 
 /** What it takes to call one tool and read its answer. */

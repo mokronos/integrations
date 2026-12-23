@@ -1,3 +1,5 @@
+import { AgentApi } from "@integragents/client"
+import { HttpApiClient } from "effect/http-api"
 import { DateTime, Duration, Effect, Option } from "effect"
 import { Command, Flag } from "effect/cli"
 import { forgetAgentLogin, loginToGateway, savedLoginIdentity, savedLoginUrl } from "../agent-credentials.ts"
@@ -96,7 +98,13 @@ export const agentLogoutCommand = Command.make("logout", {}, () =>
 
 export const whoamiCommand = Command.make("whoami", {}, () =>
   gatewayTask((client) =>
-    Effect.map(client.delegated.whoami(), (identity) => ({ gateway: client.url, ...identity }))
+    Effect.map(
+      Effect.flatMap(
+        HttpApiClient.endpoint(AgentApi, { ...client, group: "delegated", endpoint: "whoami" }),
+        (whoami) => whoami()
+      ),
+      (identity) => ({ gateway: client.baseUrl, ...identity })
+    )
   ).pipe(Effect.flatMap((identity) => writeStdoutLine(jsonOutput(identity, false))))
 ).pipe(
   Command.withDescription(

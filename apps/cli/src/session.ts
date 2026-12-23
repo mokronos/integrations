@@ -5,14 +5,13 @@ import { HttpBody, HttpClient, HttpClientRequest } from "effect/http"
 import type { HttpClientResponse, HttpMethod } from "effect/http"
 import {
   integrationsHome,
-  makeGatewayClient,
+  gatewayTransport,
   readGatewayMetadata,
   readGatewayConfig,
   resolveOperatorConnection
 } from "@integragents/client"
-import type { GatewayClient } from "@integragents/client"
-import { cliError, IntegrationsCliError } from "./connection.ts"
-import { openBrowser } from "./connection.ts"
+import type { GatewayTransport } from "@integragents/client"
+import { cliError, IntegrationsCliError, openBrowser } from "./connection.ts"
 import type { ChildProcessSpawner } from "effect/process"
 import {
   GatewayError,
@@ -287,7 +286,7 @@ export const connectToControlPlane = Effect.fn("Session.connectToControlPlane")(
 })
 
 export const connectToOperatorGateway = Effect.fn("Session.connectToOperatorGateway")(function* (): Effect.fn.Return<
-  GatewayClient,
+  GatewayTransport,
   IntegrationsCliError,
   HttpClient.HttpClient
 > {
@@ -299,7 +298,7 @@ export const connectToOperatorGateway = Effect.fn("Session.connectToOperatorGate
         "No operator credential found. Sign in with `ii login`, or set INTEGRATIONS_URL and INTEGRATIONS_ADMIN_API_KEY."
       )
     }
-    return yield* makeGatewayClient(connection)
+    return yield* gatewayTransport(connection)
   }
   const selectedUrl = yield* resolveGatewayUrl()
   if (selectedUrl !== session.url) {
@@ -307,7 +306,7 @@ export const connectToOperatorGateway = Effect.fn("Session.connectToOperatorGate
       `The saved session belongs to ${session.url}, but the selected gateway is ${selectedUrl}. Run \`ii login\` again.`
     )
   }
-  return yield* makeGatewayClient({ url: session.url, sessionToken: session.token })
+  return yield* gatewayTransport({ url: session.url, sessionToken: session.token })
 })
 
 export const logoutOperator = Effect.fn("Session.logout")(function* (): Effect.fn.Return<

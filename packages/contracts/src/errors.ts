@@ -101,7 +101,8 @@ export const Resource = Schema.Literals([
   "oauth-grant",
   "route",
   "resource",
-  "app-session"
+  "app-session",
+  "question"
 ])
 export type Resource = typeof Resource.Type
 
@@ -111,7 +112,8 @@ const lookupHints: ReadonlyMap<Resource, string> = new Map([
   ["tool", "List the tools to see what is available"],
   ["oauth-session", "Start the authorization again"],
   ["route", "Check the method and path"],
-  ["resource", "List the resources this key may read"]
+  ["resource", "List the resources this key may read"],
+  ["question", "It was answered already or is older than 30 minutes; make the call again"]
 ])
 
 export class NotFound extends Schema.TaggedError<NotFound>()(

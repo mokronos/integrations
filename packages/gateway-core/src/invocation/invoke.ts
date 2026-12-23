@@ -16,7 +16,6 @@ import { authorizeProfileInvocation } from "./authorize.ts"
 import { defaultArgumentRetentionDays } from "../config.ts"
 import { sameConnectionRef } from "../domain.ts"
 import type {
-  Alias,
   ApprovalId,
   Authorized,
   CallOrigin,
@@ -283,7 +282,7 @@ const settle = Effect.fn("Invocation.settle")(
     tenantId: TenantId,
     authorization: Authorization,
     input: {
-      readonly alias: Alias
+      readonly alias: string
       readonly tool: ToolName
       readonly arguments: Json
       readonly origin: CallOrigin
@@ -663,7 +662,7 @@ export const invokeAsProfile = Effect.fn("Invocation.invokeAsProfile")(function*
   input: {
     readonly profile: Profile
     readonly origin: CallOrigin
-    readonly alias: Alias
+    readonly alias: string
     readonly tool: ToolName
     readonly arguments: Json
     readonly subject?: SubjectId

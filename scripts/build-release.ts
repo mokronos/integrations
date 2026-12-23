@@ -115,6 +115,8 @@ const main = async (): Promise<void> => {
     entrypoints: [path.join(repositoryDirectory, "apps", "cli", "src", "standalone.ts")],
     compile: { target: options.target, outfile: path.resolve(options.outfile) },
     minify: true,
+    format: "esm",
+    bytecode: true,
     plugins: [releasePlugin(options.target)]
   })
   if (!result.success) {

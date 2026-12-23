@@ -1,6 +1,8 @@
+import { AgentApi } from "@integragents/client"
+import { HttpApiClient } from "effect/http-api"
 import { createWriteStream, mkdirSync, readFileSync } from "node:fs"
 import path from "node:path"
-import type { GatewayClient } from "@integragents/client"
+import type { GatewayTransport } from "@integragents/client"
 import { Effect, Schema, Stream } from "effect"
 import { BlobHandle, blobHandleKey, handlesIn, localFileKey, LocalFileRef } from "@integragents/contracts"
 import type { Attachment, Json } from "@integragents/contracts"
@@ -25,7 +27,7 @@ const contentTypes = new Map([
 
 const contentTypeFor = (extension: string): string => contentTypes.get(extension) ?? "application/octet-stream"
 
-const uploadFile = Effect.fn("Cli.uploadFile")(function* (client: GatewayClient, file: string) {
+const uploadFile = Effect.fn("Cli.uploadFile")(function* (client: GatewayTransport, file: string) {
   const resolved = path.resolve(file)
   const bytes = yield* Effect.try({
     try: () => new Uint8Array(readFileSync(resolved)),
@@ -33,7 +35,7 @@ const uploadFile = Effect.fn("Cli.uploadFile")(function* (client: GatewayClient,
     catch: (cause: unknown) => cliError(thrownMessage(cause))
   })
   const extension = path.extname(resolved).toLowerCase()
-  return yield* client.delegated.uploadBlob({
+  return yield* (yield* HttpApiClient.endpoint(AgentApi, { ...client, group: "delegated", endpoint: "uploadBlob" }))({
     headers: {
       "x-blob-content-type": contentTypeFor(extension),
       "x-blob-filename": path.basename(resolved)
@@ -47,7 +49,7 @@ const uploadFile = Effect.fn("Cli.uploadFile")(function* (client: GatewayClient,
  * gateway streams real bytes into the request instead of a JSON string.
  */
 export const resolveFileArguments = (
-  client: GatewayClient,
+  client: GatewayTransport,
   arguments_: Json
 ): Effect.Effect<Json, IntegrationsCliError> => {
   const visit = (value: Json): Effect.Effect<Json, IntegrationsCliError> => {
@@ -80,13 +82,15 @@ const fileName = (handle: BlobHandle): string =>
   handle.filename === undefined ? handle[blobHandleKey] : `${handle[blobHandleKey]}-${handle.filename}`
 
 const fetchBlob = Effect.fn("Cli.fetchBlob")(function* (
-  client: GatewayClient,
+  client: GatewayTransport,
   handle: BlobHandle,
   destination: string
 ) {
-  const content = yield* client.delegated.blob({
-    params: { id: handle[blobHandleKey] }
-  })
+  const content = yield* (yield* HttpApiClient.endpoint(AgentApi, { ...client, group: "delegated", endpoint: "blob" }))(
+    {
+      params: { id: handle[blobHandleKey] }
+    }
+  )
   yield* Effect.try({
     try: () => mkdirSync(path.dirname(destination), { recursive: true }),
     // oxlint-disable-next-line anti-slop/no-unknown-parameters
@@ -115,7 +119,7 @@ type Files = { readonly result: Json; readonly attachments: ReadonlyArray<Attach
  * directory to write them in.
  */
 export const saveFiles = (
-  client: GatewayClient,
+  client: GatewayTransport,
   { result, attachments }: Files,
   out: string | undefined
 ): Effect.Effect<Files, IntegrationsCliError> => {

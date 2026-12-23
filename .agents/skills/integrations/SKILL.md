@@ -17,8 +17,12 @@ i integrations                     # which services exist, if you don't know
 
 - Copy the alias from `i tools`. Never guess an alias, tool name or argument.
 - Read the schema only of tools you will call, all in one step.
-- In `returns`, `?` marks fields that can be null: guard them, as in
+- In `returns`, `?` marks fields that can be missing: guard them, as in
   `(.labels // [])[]`. Without `returns`, look at one small result first.
+- For every page of a list, add `--pages <argument>=<cursor path in the result>`,
+  as in `--pages after=pageInfo.endCursor`, or `--pages page` for page numbers.
+  It prints one JSON line per page: `… | jq -s '[.[].result.items[]]'`.
+  `--max-pages` stops early.
 - When steps don't need your judgement in between, write one script around
   `i execute` and `jq`, and print only what you need.
 

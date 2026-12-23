@@ -48,7 +48,7 @@ export const uiResourceScheme = "ui://"
 
 export const blobResourceUri = (id: BlobId): string => `${blobResourcePrefix}${encodeURIComponent(id)}`
 
-export const connectionResourceUri = (alias: Alias, uri: string): string =>
+export const connectionResourceUri = (alias: string, uri: string): string =>
   uri.startsWith(uiResourceScheme)
     ? `${uiResourceScheme}${alias}/${uri.slice(uiResourceScheme.length)}`
     : `${connectionResourcePrefix}${alias}/${encodeURIComponent(uri)}`
