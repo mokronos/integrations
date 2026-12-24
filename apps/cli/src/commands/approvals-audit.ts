@@ -15,7 +15,7 @@ import { cliError } from "../connection.ts"
 import type { Page, Window } from "../output.ts"
 import { jsonOutput, page, pageFields, withNext, writeStdoutLine } from "../output.ts"
 import { controlPlaneTask, gatewayTask } from "../tasks.ts"
-import { outFlag } from "./invocation.ts"
+import { outFlag, reportQuestions } from "./invocation.ts"
 
 const verboseFlag = () =>
   Flag.Boolean("verbose").pipe(
@@ -150,8 +150,9 @@ export const approvalCommand = Command.make(
         return { ...approval, ...(yield* saveFiles(client, approval, Option.getOrUndefined(out))) }
       })
     ).pipe(
-      Effect.flatMap((approval) =>
-        writeStdoutLine(
+      Effect.flatMap((approval) => {
+        if (approval.question !== null) return reportQuestions(approval, approval.question, verbose)
+        return writeStdoutLine(
           jsonOutput(
             withNext(
               verbose ? encodeApproval(approval) : briefApproval(approval),
@@ -160,7 +161,7 @@ export const approvalCommand = Command.make(
             verbose
           )
         )
-      )
+      })
     )
 ).pipe(Command.withDescription("Read one frozen invocation, as the caller that proposed it"))
 

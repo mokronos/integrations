@@ -1,12 +1,14 @@
 import { inputRequired, inputResponse, ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/server"
 import type { McpServer, ServerContext } from "@modelcontextprotocol/server"
 import { Effect, Option, Schema } from "effect"
-import { ApprovalId, asJson, NotFound } from "@integragents/contracts"
-import type { GatewayError, PendingApproval } from "@integragents/contracts"
-import { approvalOutcome } from "@integragents/gateway-core"
+import { ApprovalId, asJson, NotFound, whenPresent } from "@integragents/contracts"
+import type { GatewayError, InputQuestion, PendingApproval } from "@integragents/contracts"
+import { approvalOutcome, invokeAsProfile, outcomeFor } from "@integragents/gateway-core"
 import { outcomeResult } from "./mcp-results.ts"
+import { relayedAnswers, relayedRequests } from "./mcp-rounds.ts"
 import { approvalForm, approvalMessage, decideInClient, decodeApprovalAnswer } from "./mcp-tools.ts"
 import type { McpCaller } from "./mcp-tools.ts"
+import { capture } from "./observability.ts"
 import { findProfileApproval, invokeDependencies } from "./operations.ts"
 import type { GatewayOperationServices } from "./operations.ts"
 
@@ -22,6 +24,10 @@ const pollIntervalMs = 5_000
 
 /** Unique per task, as the extension requires of every input request key. */
 const approvalKeyOf = (id: ApprovalId): string => `integrations/approval/${id}`
+
+/** A tool may ask twice under one name, so each round's keys carry a piece of its sealed state. */
+const questionPrefixOf = (id: ApprovalId, question: InputQuestion): string =>
+  `integrations/question/${id}/${question.requestState.slice(-16)}/`
 
 const TaskParams = Schema.Struct({ taskId: Schema.String })
 const Acknowledged = Schema.Struct({})
@@ -91,8 +97,26 @@ export const taskOf = (
       case "approved":
       case "denied":
       case "expired": {
-        const outcome = approvalOutcome(approval)
-        if (outcome === undefined) return { ...base(approval), status: "working" }
+        const { question } = approval
+        const asked =
+          question === null
+            ? Option.none()
+            : relayedRequests(question.inputRequests, caller.elicitation, questionPrefixOf(approval.id, question))
+        if (Option.isSome(asked)) {
+          return {
+            ...base(approval),
+            status: "input_required",
+            statusMessage: "Approved; the tool asks something before it can finish.",
+            inputRequests: Object.fromEntries(
+              Object.entries(asked.value).map(([key, request]) => [key, asJson(request)])
+            )
+          }
+        }
+        const decided = approvalOutcome(approval)
+        const outcome = decided === undefined ? undefined : outcomeFor(decided, { relay: false })
+        if (outcome === undefined || outcome.status === "input-required") {
+          return { ...base(approval), status: "working" }
+        }
         const result = yield* outcomeResult(approval.alias, outcome)
         return { ...base(approval), status: "completed", result: asJson(result) }
       }
@@ -103,6 +127,29 @@ const missingCapability = () =>
   new ProtocolError(ProtocolErrorCode.MissingRequiredClientCapability, "Missing required client capability", {
     requiredCapabilities: { extensions: { [tasksExtension]: {} } }
   })
+
+/** Finishes an approved call with what the client's human answered; answers to an earlier round are passed over. */
+const answerQuestion = Effect.fn("McpTasks.answerQuestion")(function* (
+  caller: McpCaller,
+  approval: PendingApproval,
+  question: InputQuestion,
+  responses: ServerContext["mcpReq"]["inputResponses"]
+) {
+  const inputResponses = relayedAnswers(responses, questionPrefixOf(approval.id, question))
+  if (!Object.keys(question.inputRequests).every((key) => key in inputResponses)) return
+  const outcome = yield* capture(
+    invokeAsProfile(yield* invokeDependencies, {
+      profile: caller.profile,
+      origin: caller.origin,
+      alias: approval.alias,
+      tool: approval.tool,
+      arguments: approval.arguments,
+      interaction: { relay: true, answer: { inputResponses, requestState: question.requestState } },
+      ...whenPresent("subject", caller.subject)
+    })
+  )
+  if (outcome.status === "invalid") return yield* outcome.error
+})
 
 export type TaskRun = <A>(
   effect: Effect.Effect<A, GatewayError, GatewayOperationServices>,
@@ -148,6 +195,10 @@ export const serveTasks = (server: McpServer, run: TaskRun, callerOf: (context: 
       return run(
         Effect.gen(function* () {
           const approval = yield* approvalFor(caller, taskId)
+          if (approval.question !== null) {
+            yield* answerQuestion(caller, approval, approval.question, context.mcpReq.inputResponses)
+            return {}
+          }
           if (approval.status !== "pending") return {}
           const answer = inputResponse(context.mcpReq.inputResponses, approvalKeyOf(approval.id))
           if (answer.kind !== "elicit" || answer.action === "cancel") return {}

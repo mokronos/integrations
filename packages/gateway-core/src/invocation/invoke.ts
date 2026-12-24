@@ -27,8 +27,8 @@ import type {
   TenantId,
   ToolName
 } from "../domain.ts"
-import { approvalOutcome } from "../approvals/decided.ts"
-import { approveApproval, denyApproval } from "../approvals/decide.ts"
+import { approvalOutcome, outcomeFor } from "../approvals/decided.ts"
+import { approveApproval, denyApproval, settleApproved } from "../approvals/decide.ts"
 import { auditFor, boundToolAddress, executeAuthorized } from "./execute.ts"
 import { openRound } from "./input-rounds.ts"
 import { newApprovalId, newAuditId } from "../keys.ts"
@@ -154,12 +154,14 @@ const freezeOrCollect = Effect.fn("Invocation.freezeOrCollect")(function* (
     return pending(existing.id, existing.expiresAt)
   }
 
-  const collected = existing === undefined ? undefined : approvalOutcome(existing)
+  const decided = existing === undefined ? undefined : approvalOutcome(existing)
+  const collected = decided === undefined ? undefined : outcomeFor(decided, { relay })
   if (
     existing !== undefined &&
     collected !== undefined &&
     (yield* store.collectApproval(authorization.profile.tenantId, existing.id))
   ) {
+    if (collected.status === "input-required") return collected
     yield* store.recordAudit(
       yield* auditFor(
         authorization,
@@ -243,7 +245,7 @@ const freezeOrCollect = Effect.fn("Invocation.freezeOrCollect")(function* (
       { store, integrations: dependencies.integrations, retentionDays },
       { ...decision, ...whenPresent("reason", review.verdict.reason) },
       "approved",
-      relay
+      { relay }
     ).pipe(
       Effect.map(({ outcome }): InvocationOutcome => outcome),
       Effect.catchTags({ NotFound: raced, ApprovalConflict: raced, InvalidInput: raced })
@@ -378,7 +380,7 @@ const settle = Effect.fn("Invocation.settle")(
         { store, retentionDays, ...whenPresent("approvalUrlOf", dependencies.approvalUrlOf) },
         authorization,
         earlier,
-        { arguments: input.arguments, origin: input.origin }
+        { arguments: input.arguments, origin: input.origin, relay: interaction.relay }
       )
     }
     const outcome = yield* decide(key)
@@ -428,7 +430,7 @@ const replayKeyed = Effect.fn("Invocation.replayKeyed")(function* (
   },
   authorization: Authorized,
   earlier: InvocationKeyRecord,
-  input: { readonly arguments: Json; readonly origin: CallOrigin }
+  input: { readonly arguments: Json; readonly origin: CallOrigin; readonly relay: boolean }
 ): Effect.fn.Return<InvocationOutcome, GatewayStoreError | StorageError, CryptoServices> {
   const { store } = dependencies
   if (!earlier.sameCall) {
@@ -453,6 +455,7 @@ const replayKeyed = Effect.fn("Invocation.replayKeyed")(function* (
   }
   const outcome = approvalOutcome(approval)
   if (outcome === undefined) return pendingOutcome(dependencies, authorization.profile, approval.id, approval.expiresAt)
+  if (outcome.status === "input-required") return outcomeFor(outcome, input)
   const collected = yield* store.settleInvocationKey({
     tenantId,
     profileId: authorization.profile.id,
@@ -484,7 +487,8 @@ const refused = (field: string, problem: string): InvocationOutcome => ({
 /**
  * The next round of a call that asked for input: the sealed state must name
  * this profile, tool and exact arguments, and carries the approval an earlier
- * round already got, so the human is not asked twice.
+ * round already got, so the human is not asked twice. An approval covers one
+ * run, so its question takes one answer, and what comes of it is stored there.
  */
 const continueRound = Effect.fn("Invocation.continueRound")(function* (
   dependencies: {
@@ -512,14 +516,40 @@ const continueRound = Effect.fn("Invocation.continueRound")(function* (
   if (approved === null && authorization.decision === "require_approval") {
     return refused("requestState", "this tool needs approval now; call it again without requestState")
   }
-  return yield* executeAuthorized(dependencies, authorization, input.arguments, input.origin, {
+  const { store } = dependencies
+  const { approvalId } = state.value
+  const round = {
     ...whenPresent("approved", approved),
     relay: input.relay,
     upstream: {
       inputResponses: input.answer.inputResponses,
       ...whenPresent("requestState", state.value.upstream)
     }
-  })
+  }
+  if (approvalId === undefined) {
+    return yield* executeAuthorized(dependencies, authorization, input.arguments, input.origin, round)
+  }
+  return yield* Effect.gen(function* () {
+    const tenantId = authorization.profile.tenantId
+    const resumed = yield* store.resumeApproval({
+      tenantId,
+      id: approvalId,
+      requestState: input.answer.requestState
+    })
+    if (resumed === undefined) {
+      return refused("requestState", "its question was already answered; call the tool again without it")
+    }
+    const edited = resumed.editedArguments
+    const outcome = yield* executeAuthorized(dependencies, authorization, edited ?? input.arguments, input.origin, {
+      ...round,
+      approvalId,
+      ...whenPresent("calledWith", edited === null ? undefined : input.arguments),
+      ...whenPresent("idempotencyKey", resumed.idempotencyKey ?? undefined)
+    })
+    yield* settleApproved(store, { tenantId, id: approvalId, decidedBy: resumed.decidedBy }, outcome)
+    yield* store.collectApproval(tenantId, approvalId)
+    return outcome
+  }).pipe(Effect.uninterruptible)
 })
 
 /**
