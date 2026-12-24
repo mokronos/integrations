@@ -41,6 +41,7 @@ import {
 } from "@integragents/gateway-core"
 import type {
   CallerFailure,
+  GatewayResourceChange,
   GatewayStoreError,
   InvokeDependencies,
   OAuthSessionError,
@@ -122,9 +123,15 @@ const selectAuthMethod = (
   return methods.find((method) => method.kind === "oauth") ?? methods[0]
 }
 
-/** Registers an integration. One that needs no credential is connected already, and joins the profiles that take new tools. */
+/** Who connects a service: a tenant, through the app of one of its profiles unless a person does it in the dashboard. */
+export interface Provisioner {
+  readonly tenantId: TenantId
+  readonly profileId: ProfileId | undefined
+}
+
+/** Registers an integration. One that needs no credential is connected already, and its tools join the profile asking for it. */
 export const discoverIntegration = Effect.fn("Gateway.discover")(function* (
-  tenantId: TenantId,
+  { tenantId, profileId }: Provisioner,
   url: string,
   options: { readonly connection?: string; readonly slug?: string; readonly name?: string }
 ) {
@@ -143,7 +150,8 @@ export const discoverIntegration = Effect.fn("Gateway.discover")(function* (
         integrations,
         tenantId,
         integration: discovery.integration.slug,
-        connection
+        connection,
+        requestedBy: profileId
       })
     )
   }
@@ -160,7 +168,7 @@ const orgConnectionExists = Effect.fn("Gateway.orgConnectionExists")(function* (
 })
 
 export const connectWithCredentials = Effect.fn("Gateway.connect")(function* (
-  tenantId: TenantId,
+  { tenantId, profileId }: Provisioner,
   body: {
     readonly integration: string
     readonly connection?: string | undefined
@@ -213,7 +221,14 @@ export const connectWithCredentials = Effect.fn("Gateway.connect")(function* (
   )
   if (fresh) {
     yield* capture(
-      includeConnectionTools({ store, integrations, tenantId, integration: slug, connection: connection.name })
+      includeConnectionTools({
+        store,
+        integrations,
+        tenantId,
+        integration: slug,
+        connection: connection.name,
+        requestedBy: profileId
+      })
     )
   }
   const tools = yield* capture(integrations.toolSummaries({ integration: slug, connection: connection.name }))
@@ -221,7 +236,7 @@ export const connectWithCredentials = Effect.fn("Gateway.connect")(function* (
 })
 
 export const startOAuthConnection = Effect.fn("Gateway.startOAuth")(function* (
-  tenantId: TenantId,
+  { tenantId, profileId }: Provisioner,
   body: {
     readonly integration: string
     readonly connection?: string | undefined
@@ -258,6 +273,7 @@ export const startOAuthConnection = Effect.fn("Gateway.startOAuth")(function* (
       connection,
       authMethod: method,
       bindingTenant: tenantId,
+      ...whenPresent("requestedBy", profileId),
       newConnection: !(yield* orgConnectionExists(integration.slug, connection)),
       ...whenPresentMap("clientId", body.clientId, (id) => id),
       ...whenPresentMap("clientSecret", body.clientSecret, (secret) => secret),
@@ -400,23 +416,35 @@ export const findProfileApproval = Effect.fn("Gateway.findProfileApproval")(func
 const undecided = (approval: PendingApproval | undefined): boolean =>
   approval?.status === "pending" || approval?.status === "executing"
 
+/** Reads something until it is `settled`, looking again at each change that concerns it, or as it stands after `seconds`. */
+export const readUntil = <A, E, R>(input: {
+  readonly tenantId: TenantId
+  readonly seconds: number
+  readonly read: Effect.Effect<A, E, R>
+  readonly concerns: (change: GatewayResourceChange) => boolean
+  readonly settled: (current: A) => boolean
+}): Effect.Effect<A, E, R | GatewayEvents> =>
+  Effect.gen(function* () {
+    const events = yield* GatewayEvents
+    const changes = yield* events.subscribe(input.tenantId)
+    const first = yield* input.read
+    if (input.seconds === 0 || input.settled(first)) return first
+    const settled = yield* changes.pipe(
+      Stream.filter(input.concerns),
+      Stream.mapEffect(() => input.read),
+      Stream.filter(input.settled),
+      Stream.runHead,
+      Effect.timeoutOption(Duration.seconds(input.seconds))
+    )
+    return yield* Option.match(Option.flatten(settled), { onNone: () => input.read, onSome: Effect.succeed })
+  }).pipe(Effect.scoped)
+
 /** An approval once the call has run or was refused, or as it stands after `seconds`. */
-export const awaitProfileApproval = Effect.fn("Gateway.awaitProfileApproval")(function* (
-  profile: Profile,
-  id: ApprovalId,
-  seconds: number
-) {
-  const events = yield* GatewayEvents
-  const changes = yield* events.subscribe(profile.tenantId)
-  const read = findProfileApproval(profile, id)
-  const approval = yield* read
-  if (seconds === 0 || !undecided(approval)) return approval
-  const decided = yield* changes.pipe(
-    Stream.filter(({ resource, ids }) => resource === "approvals" && (ids === undefined || ids.includes(id))),
-    Stream.mapEffect(() => read),
-    Stream.filter((current) => !undecided(current)),
-    Stream.runHead,
-    Effect.timeoutOption(Duration.seconds(seconds))
-  )
-  return yield* Option.match(Option.flatten(decided), { onNone: () => read, onSome: Effect.succeed })
-}, Effect.scoped)
+export const awaitProfileApproval = (profile: Profile, id: ApprovalId, seconds: number) =>
+  readUntil({
+    tenantId: profile.tenantId,
+    seconds,
+    read: findProfileApproval(profile, id),
+    concerns: ({ resource, ids }) => resource === "approvals" && (ids === undefined || ids.includes(id)),
+    settled: (approval) => !undecided(approval)
+  }).pipe(Effect.withSpan("Gateway.awaitProfileApproval"))

@@ -336,6 +336,7 @@ describe("the remote callback route", () => {
     start: () => Effect.die(new Error("not used")),
     provideClient: () => Effect.sync((): undefined => undefined),
     get: () => Effect.sync((): undefined => undefined),
+    latest: () => Effect.succeed(undefined),
     stop: () => Effect.void
   }
 

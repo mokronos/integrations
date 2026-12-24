@@ -90,7 +90,8 @@ const oauthSessionsLayer = (
                     integrations: Context.get(host, Integrations),
                     tenantId: session.bindingTenant,
                     integration: IntegrationSlug.make(session.integration),
-                    connection: ConnectionName.make(session.connection)
+                    connection: ConnectionName.make(session.connection),
+                    requestedBy: session.request.requestedBy
                   }).pipe(
                     Effect.asVoid,
                     Effect.mapError((cause) => new OAuthSessionError({ operation: "bindConnectedTools", cause }))

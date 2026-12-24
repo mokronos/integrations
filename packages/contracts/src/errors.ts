@@ -107,7 +107,7 @@ export const Resource = Schema.Literals([
 export type Resource = typeof Resource.Type
 
 const lookupHints: ReadonlyMap<Resource, string> = new Map([
-  ["integration", "Search the registry for it, or register it by URL with discover"],
+  ["integration", "Search for the service and add it by the URL the search gives"],
   ["connection", "Connect the integration first"],
   ["tool", "List the tools to see what is available"],
   ["oauth-session", "Start the authorization again"],

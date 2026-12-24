@@ -1,7 +1,7 @@
 import { Context, Effect, Option, Schema } from "effect"
 import { HttpServerResponse } from "effect/http"
 import { Forbidden, GatewayFailure, RateLimited, Unauthorized } from "@integragents/contracts"
-import type { Profile, ProfileCapability, SubjectId, TenantId } from "@integragents/contracts"
+import type { Profile, ProfileCapability, ProfileId, SubjectId, TenantId } from "@integragents/contracts"
 import type { ApiKey, CallOrigin, OAuthActor } from "@integragents/gateway-core/domain"
 // By subpath: the API definition is imported by browser clients, and the
 // gateway-core index reaches the store.
@@ -98,6 +98,11 @@ export const requireTenant: Effect.Effect<TenantId, Forbidden, Identity> = Effec
       return Effect.fail(new Forbidden({ code: "not-permitted" }))
   }
 })
+
+/** The profile a caller acts as; none for a person signed in to the dashboard. */
+export const callerProfileId: Effect.Effect<ProfileId | undefined, never, Identity> = Effect.map(Identity, (caller) =>
+  caller.kind === "key" || caller.kind === "local" || caller.kind === "grant" ? caller.profile.id : undefined
+)
 
 export const currentSession: Effect.Effect<
   Option.Option<{ readonly email: string; readonly subjectId: SubjectId; readonly tokenHash: SessionTokenHash }>,

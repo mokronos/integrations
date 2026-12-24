@@ -77,11 +77,11 @@ export function ProfileApps({ profile }: { readonly profile: Profile }) {
         <CardHeader>
           <CardTitle>Apps using this profile</CardTitle>
           <CardDescription>
-            Every app has its own key or OAuth grant. Calls are recorded under its name, and revoking one leaves the
-            others working.
+            Every app signs in for itself. Calls are recorded under its name, and revoking one leaves the others
+            working.
           </CardDescription>
           <CardAction>
-            <AddAppButton profile={profile} variant={live.length === 0 ? "default" : "outline"} />
+            <AddAppButton profile={profile} />
           </CardAction>
         </CardHeader>
         <CardContent className="p-0">
@@ -115,7 +115,7 @@ export function ProfileApps({ profile }: { readonly profile: Profile }) {
                 {shown.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={5} className="text-muted-foreground py-8 text-center">
-                      No app is connected yet. Add one with a key, or authorize it through MCP below.
+                      No app is connected yet. Sign one in below.
                     </TableCell>
                   </TableRow>
                 ) : (
@@ -165,7 +165,7 @@ export function ProfileApps({ profile }: { readonly profile: Profile }) {
         <CardHeader>
           <CardTitle>Connect an app</CardTitle>
           <CardDescription>
-            Through MCP with a browser login, the CLI and skill, or the TypeScript client.
+            It opens your browser to sign in, and you choose this profile there. No key to copy.
           </CardDescription>
         </CardHeader>
         <CardContent>

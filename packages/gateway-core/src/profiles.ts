@@ -11,6 +11,7 @@ import {
   connectionRefKey,
   type ConnectionRef,
   type IntegrationSlug,
+  type ProfileId,
   type ProfileToolInput,
   type TenantId
 } from "./domain.ts"
@@ -61,8 +62,9 @@ export const pruneProfileTools = Effect.fn("Profiles.prune")(function* (input: {
 })
 
 /**
- * A connection that just came up joins every profile that asked for new
- * tools. Tools a vendor adds later do not: those wait for a human.
+ * A connection that just came up joins the profile it was made for and every
+ * profile that asked for new tools. Tools a vendor adds later do not: those
+ * wait for a human.
  */
 export const includeConnectionTools = Effect.fn("Profiles.includeConnection")(function* (input: {
   readonly store: ProfileStore
@@ -70,10 +72,12 @@ export const includeConnectionTools = Effect.fn("Profiles.includeConnection")(fu
   readonly tenantId: TenantId
   readonly integration: IntegrationSlug
   readonly connection: ConnectionName
+  /** The profile whose app asked for the connection. */
+  readonly requestedBy?: ProfileId | undefined
 }): Effect.fn.Return<void, GatewayStoreError | StorageError> {
   const { store } = input
   const profiles = (yield* store.listProfiles(input.tenantId)).filter(
-    (profile) => profile.includeNewTools && profile.revokedAt === null
+    (profile) => (profile.includeNewTools || profile.id === input.requestedBy) && profile.revokedAt === null
   )
   if (profiles.length === 0) return
   const added = yield* catalogProfileTools(input.integrations, {

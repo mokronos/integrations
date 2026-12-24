@@ -139,14 +139,19 @@ export function ReauthorizeDialog({
   )
 }
 
-function ConnectFlow({
+export function ConnectFlow({
   integration,
+  account,
+  description = "Choose one of the authentication options discovered from this endpoint.",
   onDone
 }: {
   readonly integration: IntegrationOverview
-  readonly onDone: () => void
+  /** The connection's name, when it is not the person's to choose. */
+  readonly account?: string
+  readonly description?: string
+  readonly onDone?: () => void
 }) {
-  const [name, setName] = useState("default")
+  const [name, setName] = useState(account ?? "default")
   const [template, setTemplate] = useState(integration.authMethods[0]?.template)
   const method = integration.authMethods.find((candidate) => candidate.template === template)
   const connection = name.trim()
@@ -182,9 +187,7 @@ function ConnectFlow({
       <DialogHeader>
         <DialogTitle>{connected ? `${integration.name} connected` : `Connect ${integration.name}`}</DialogTitle>
         <DialogDescription>
-          {connected
-            ? "The gateway verified the connection and stored its credential securely."
-            : "Choose one of the authentication options discovered from this endpoint."}
+          {connected ? "The gateway verified the connection and stored its credential securely." : description}
         </DialogDescription>
       </DialogHeader>
 
@@ -200,19 +203,21 @@ function ConnectFlow({
         </Alert>
       ) : (
         <div className="space-y-4">
-          <div className="space-y-1.5">
-            <Label htmlFor="connect-name">Connection name</Label>
-            <Input
-              id="connect-name"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              placeholder="default"
-              disabled={oauth.waiting}
-            />
-            <p className="text-muted-foreground text-xs">
-              Use a distinct name for each account, such as work or personal.
-            </p>
-          </div>
+          {account !== undefined ? null : (
+            <div className="space-y-1.5">
+              <Label htmlFor="connect-name">Connection name</Label>
+              <Input
+                id="connect-name"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                placeholder="default"
+                disabled={oauth.waiting}
+              />
+              <p className="text-muted-foreground text-xs">
+                Use a distinct name for each account, such as work or personal.
+              </p>
+            </div>
+          )}
 
           <div className="space-y-2" role="radiogroup" aria-label="Authentication method">
             <Label>Authentication method</Label>
@@ -261,7 +266,9 @@ function ConnectFlow({
 
       <DialogFooter>
         {connected ? (
-          <Button onClick={onDone}>Done</Button>
+          onDone === undefined ? null : (
+            <Button onClick={onDone}>Done</Button>
+          )
         ) : method?.kind === "oauth" ? (
           <Button onClick={oauth.start} disabled={oauth.starting || oauth.waiting || connection.length === 0}>
             {oauth.waiting

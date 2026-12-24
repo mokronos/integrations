@@ -20,7 +20,7 @@ import {
 import type { BrowserPage, PageIntegration } from "@integragents/gateway-core"
 import { GatewayApi } from "../api.ts"
 import { listIntegrationSkills } from "../skills.ts"
-import { Identity, requireTenant } from "../authority.ts"
+import { callerProfileId, requireTenant } from "../authority.ts"
 import { GatewayConfig } from "../services.ts"
 import { OAuthFlowSessions } from "@integragents/gateway-core"
 import { capture, currentTraceId, traceIdFor } from "../observability.ts"
@@ -41,6 +41,8 @@ const page = (status: number, content: BrowserPage): HttpServerResponse.HttpServ
     headers: { "cache-control": "no-store" }
   })
 
+const requireProvisioner = Effect.all({ tenantId: requireTenant, profileId: callerProfileId })
+
 export const ProvisioningLayer = HttpApiBuilder.group(GatewayApi, "provisioning", (handlers) =>
   Effect.gen(function* () {
     const store = yield* GatewayStoreService
@@ -60,9 +62,9 @@ export const ProvisioningLayer = HttpApiBuilder.group(GatewayApi, "provisioning"
       )
       .handle("discover", (request) =>
         Effect.gen(function* () {
-          const tenantId = yield* requireTenant
+          const provisioner = yield* requireProvisioner
           return yield* asCallerFailure(
-            discoverIntegration(tenantId, request.payload.url, {
+            discoverIntegration(provisioner, request.payload.url, {
               ...whenPresent("connection", request.payload.connection),
               ...whenPresent("slug", request.payload.slug),
               ...whenPresent("name", request.payload.name)
@@ -116,10 +118,7 @@ export const ProvisioningLayer = HttpApiBuilder.group(GatewayApi, "provisioning"
       )
       .handle("validate", (request) =>
         Effect.gen(function* () {
-          const caller = yield* Identity
-          const profileId =
-            caller.kind === "key" || caller.kind === "local" || caller.kind === "grant" ? caller.profile.id : undefined
-          return yield* validateReference(profileId, request.payload.node, request.payload.live ?? true)
+          return yield* validateReference(yield* callerProfileId, request.payload.node, request.payload.live ?? true)
         })
       )
       .handle("listConnections", () =>
@@ -127,14 +126,17 @@ export const ProvisioningLayer = HttpApiBuilder.group(GatewayApi, "provisioning"
       )
       .handle("connect", (request) =>
         Effect.gen(function* () {
-          const tenantId = yield* requireTenant
-          return yield* asCallerFailure(connectWithCredentials(tenantId, request.payload), request.payload.integration)
+          const provisioner = yield* requireProvisioner
+          return yield* asCallerFailure(
+            connectWithCredentials(provisioner, request.payload),
+            request.payload.integration
+          )
         })
       )
       .handle("startOAuth", (request) =>
         Effect.gen(function* () {
-          const tenantId = yield* requireTenant
-          return yield* asCallerFailure(startOAuthConnection(tenantId, request.payload), request.payload.integration)
+          const provisioner = yield* requireProvisioner
+          return yield* asCallerFailure(startOAuthConnection(provisioner, request.payload), request.payload.integration)
         })
       )
       .handle("oauthSession", (request) =>

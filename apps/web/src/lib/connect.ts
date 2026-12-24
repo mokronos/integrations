@@ -4,6 +4,8 @@ export const cliInstallCommand =
 export const skillInstallCommand =
   "npx skills add https://github.com/mokronos/integrations/tree/main/.agents/skills/integrations -g"
 
+export const cliLoginCommand = (gatewayUrl: string): string => `i login --url ${gatewayUrl} --wait`
+
 export const cliConfiguration = (gatewayUrl: string, apiKey: string): string =>
   `export INTEGRATIONS_URL=${JSON.stringify(gatewayUrl)}\nexport INTEGRATIONS_API_KEY=${JSON.stringify(apiKey)}\ni integrations`
 

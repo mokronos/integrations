@@ -49,7 +49,8 @@ function ConsentForm({
   readonly onDecide: (decision: OAuthConsentDecision) => void
 }) {
   const [chosenProfileId, setProfileId] = useState<ProfileId | undefined>()
-  const profileId = chosenProfileId ?? view?.profiles[0]?.id
+  const ordinary = view?.profiles.find((profile) => !profile.capabilities.includes("administer_gateway"))
+  const profileId = chosenProfileId ?? (ordinary ?? view?.profiles[0])?.id
   const selectedProfile = view?.profiles.find((profile) => profile.id === profileId)
 
   return (
@@ -97,11 +98,15 @@ function ConsentForm({
                 items={view.profiles.map((profile) => ({ value: profile.id, label: profile.name }))}
               />
               {selectedProfile === undefined ? null : (
-                <div className="text-muted-foreground rounded-md bg-muted p-3 text-xs">
-                  <p>Surface: {selectedProfile.mcpSurface === "tools" ? "Tools" : "Gateway commands"}</p>
-                  <p>Scope: {view.request.scope}</p>
-                  <p>Gateway access: {selectedProfile.capabilities.join(", ") || "tool access only"}</p>
-                </div>
+                <ul className="text-muted-foreground bg-muted list-disc space-y-1 rounded-md py-3 pr-3 pl-7 text-xs">
+                  <li>Calls the tools this profile has on, asking you where the profile says so.</li>
+                  {selectedProfile.capabilities.includes("provision_connections") ? (
+                    <li>Can ask you to connect more services. You sign in to each one yourself.</li>
+                  ) : null}
+                  {selectedProfile.capabilities.includes("administer_gateway") ? (
+                    <li>Can manage this gateway: its profiles, keys and approvals.</li>
+                  ) : null}
+                </ul>
               )}
               {view.profiles.length === 0 ? (
                 <p className="text-muted-foreground text-xs">Create a profile in the dashboard first.</p>

@@ -16,21 +16,34 @@ What you see depends on the profile:
 
 - **Each tool on its own.** Every enabled tool is an MCP tool named
   \`<connection alias>__<tool>\`. Call it directly.
-- **Discovery tools.** A fixed set that mirrors the \`i\` CLI: \`tools\` lists what
-  you may call, \`schema\` shows one tool's input and output schemas, and
-  \`execute\` calls it by alias and tool name. \`search\`, \`discover\`, \`connect\`,
-  \`oauth_status\`, \`connections\`, \`disconnect\`, \`validate\`, and \`approval\`
-  cover finding, connecting, and following up.
+- **Through a search.** \`search_tools\` finds what you may call,
+  \`describe_tools\` shows arguments and results for several tools at once, and
+  \`call_tool\` calls one by its name. \`check_approval\` holds until a human
+  decided a waiting call.
+
+The names are the same in both, so anything \`describe_tools\` and \`call_tool\`
+know works even when your own list does not show it yet.
+
+## When you have no tool for a service
+
+Only if you have \`search_services\` and \`connect_service\`:
+
+1. \`search_services\` with the service's name. \`known\` is already set up here,
+   \`found\` can be connected by its \`url\`.
+2. \`connect_service\` with that id or URL. Your client may show the user the
+   sign-in itself and answer once they are done.
+3. If it answers \`waiting_for_user\`, end your turn with the link. When the user
+   says they are done, call \`connect_service\` again with \`wait: true\`.
+4. \`connected\` lists the tools you gained. Carry on with the task.
+
+Never ask the user for a password, key or token, and never open the link
+yourself. For a second account of the same service, name it with \`account\`.
 
 ## Calling a tool
 
-1. Find it: \`tools\`, narrowed with \`filter\`, \`integration\`, or \`connection\`.
-2. Read its schema before the first call. The output schema describes the
-   structured result you get back, so you can pass fields straight into the next
-   call.
-3. Call it with arguments exactly as the input schema says. When several calls
-   do not depend on each other's results, read every schema first, then make
-   the calls.
+1. Read a tool's arguments before the first call. When several calls do not
+   depend on each other's results, read them all first, then make the calls.
+2. The result is structured, so you can pass fields straight into the next call.
 
 ## When a call does not run straight away
 

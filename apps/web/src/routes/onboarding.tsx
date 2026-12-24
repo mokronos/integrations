@@ -1,10 +1,8 @@
 import { useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router"
-import { ArrowLeft, ArrowRight, Check, CheckCircle2, KeyRound, Plug, ShieldCheck } from "lucide-react"
-import { Effect, Option, Schema } from "effect"
-import { FetchHttpClient } from "effect/http"
-import { ConnectionName, IntegrationSlug, ProfileId, ToolName, whenPresent } from "@integragents/contracts"
-import { makeGatewayClient } from "@integragents/client/client"
+import { ArrowLeft, ArrowRight, Check, CheckCircle2, Plug, ShieldCheck } from "lucide-react"
+import { Option, Schema } from "effect"
+import { ConnectionName, IntegrationSlug, ToolName, whenPresent } from "@integragents/contracts"
 
 import { useSession } from "@/components/auth-gate"
 import { ConnectTabs } from "@/components/profiles/connect-tabs"
@@ -27,18 +25,18 @@ import {
   useInvalidate,
   useMcpUrl,
   useMutation,
+  useOAuthGrants,
   useProfiles,
   useQuery
 } from "@/lib/queries"
 import type { Connection, IntegrationOverview } from "@integragents/contracts"
-import { asGatewayError } from "@integragents/contracts"
 
 const Step = Schema.Literals(["connect", "access", "agent", "verify"])
 type Step = typeof Step.Type
 const steps: ReadonlyArray<{ readonly id: Step; readonly title: string }> = [
   { id: "connect", title: "Connect a service" },
   { id: "access", title: "Choose tools" },
-  { id: "agent", title: "Connect your agent" },
+  { id: "agent", title: "Sign your agent in" },
   { id: "verify", title: "Try it out" }
 ]
 
@@ -50,7 +48,6 @@ export function OnboardingRoute() {
   const profiles = useProfiles()
   const gatewayUrl = useGatewayUrl()
   const mcpUrl = useMcpUrl()
-  const invalidate = useInvalidate()
   const step = Option.getOrElse(Schema.decodeUnknownOption(Step)(params.get("step")), () => "connect")
   const stepIndex = steps.findIndex((entry) => entry.id === step)
   const selected = integrations.data?.find((integration) => integration.slug === params.get("integration"))
@@ -60,7 +57,6 @@ export function OnboardingRoute() {
     .filter((entry) => entry.revokedAt === null && !entry.capabilities.includes("administer_gateway"))
   const profile = usable.find((entry) => entry.id === params.get("profile"))
   const [existingProfile, setExistingProfile] = useState("")
-  const [appName, setAppName] = useState("My agent")
 
   const go = (next: Step, values: Readonly<Record<string, string>> = {}) => {
     setParams((current) => {
@@ -74,24 +70,8 @@ export function OnboardingRoute() {
     if (session?.authenticated) localStorage.setItem(`gateway-onboarding:${session.tenantId}`, "done")
     void navigate("/")
   }
-  const issue = useMutation({
-    mutationFn: (profileId: ProfileId) => gateway.issueKey(profileId, appName.trim()),
-    onSuccess: () => invalidate(keys.profiles, keys.overview)
-  })
-  const secret = issue.variables === profile?.id ? issue.data?.secret : undefined
-  const verify = useMutation({
-    mutationFn: async () => {
-      if (secret === undefined) throw new Error("Issue a key in the previous step to verify access.")
-      return Effect.runPromise(
-        makeGatewayClient({ url: window.location.origin, apiKey: secret }).pipe(
-          Effect.flatMap((client) => client.delegated.listTools({ query: { schemas: false } })),
-          Effect.provideService(FetchHttpClient.RequestInit, { credentials: "omit" }),
-          Effect.provide(FetchHttpClient.layer),
-          Effect.mapError(asGatewayError)
-        )
-      )
-    }
-  })
+  const grants = useOAuthGrants()
+  const signedIn = (grants.data ?? []).filter((grant) => grant.profileId === profile?.id && grant.revokedAt === null)
   const activity = useQuery({
     queryKey: ["onboarding-activity", profile?.id],
     queryFn: () => gateway.listAudit({ ...whenPresent("profileId", profile?.id), limit: 5, offset: 0 }),
@@ -213,8 +193,6 @@ export function OnboardingRoute() {
                   variant="outline"
                   disabled={!existingProfile}
                   onClick={() => {
-                    issue.reset()
-                    verify.reset()
                     go("agent", { profile: existingProfile })
                   }}
                 >
@@ -260,68 +238,48 @@ export function OnboardingRoute() {
           <>
             <div className="space-y-2">
               <h1 className="text-3xl font-semibold tracking-tight">
-                {step === "agent" ? "Give your agent its own key." : "Make your first connection."}
+                {step === "agent" ? "Sign your agent in." : "Make your first call."}
               </h1>
               <p className="text-muted-foreground">
                 {step === "agent"
-                  ? `Give the app you use a key for ${profile.name}. It can only use the tools you chose.`
-                  : "Verify the key, then ask your agent to use a connected tool."}
+                  ? `Your app opens the browser; choose ${profile.name} there. There is no key to copy.`
+                  : "Ask your agent to use a connected tool, and watch the call arrive."}
               </p>
             </div>
             {step === "agent" ? (
               <Card>
                 <CardContent className="space-y-5 py-6">
-                  <div className="space-y-3">
-                    <div>
-                      <p className="flex items-center gap-2 font-medium">
-                        <KeyRound className="size-4" />
-                        API key
-                      </p>
-                      <p className="text-muted-foreground mt-1 text-sm">
-                        Shown once. Copy your configuration before leaving this page.
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap items-end gap-2">
-                      <div className="min-w-0 flex-1 space-y-1.5">
-                        <Label htmlFor="onboarding-app-name">Which app is this key for?</Label>
-                        <Input
-                          id="onboarding-app-name"
-                          value={appName}
-                          onChange={(event) => setAppName(event.target.value)}
-                          placeholder="e.g. Claude Code"
-                          disabled={secret !== undefined}
-                        />
-                      </div>
-                      <Button
-                        onClick={() => issue.mutate(profile.id)}
-                        disabled={issue.isPending || secret !== undefined || appName.trim().length === 0}
-                      >
-                        {issue.isPending ? "Issuing key…" : secret === undefined ? "Issue a key" : "Key issued"}
-                      </Button>
-                    </div>
-                  </div>
-                  <QueryError error={issue.error} />
-                  {secret !== undefined ? <CopyField value={secret} label="Client key" /> : null}
                   <QueryError error={gatewayUrl.error ?? mcpUrl.error} />
                   {gatewayUrl.data !== undefined && mcpUrl.data !== undefined ? (
                     <ConnectTabs
                       profileName={profile.name}
                       gatewayUrl={gatewayUrl.data}
                       mcpUrl={mcpUrl.data}
-                      apiKey={secret ?? apiKeyPlaceholder}
+                      apiKey={apiKeyPlaceholder}
                     />
                   ) : (
                     <p className="text-sm">
                       The gateway needs a reachable public URL before it can provide a configuration.
                     </p>
                   )}
+                  <QueryError error={grants.error} />
+                  <p role="status" className="flex items-center gap-2 text-sm">
+                    {signedIn.length === 0 ? (
+                      <span className="text-muted-foreground">Waiting for an app to sign in…</span>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="text-primary size-4" />
+                        {[...new Set(signedIn.map((grant) => grant.applicationName))].join(", ")} signed in.
+                      </>
+                    )}
+                  </p>
                   <div className="flex justify-between">
                     <Button variant="ghost" onClick={() => go("connect")}>
                       <ArrowLeft className="size-4" />
                       Back
                     </Button>
-                    <Button disabled={secret === undefined} onClick={() => go("verify")}>
-                      Test the connection
+                    <Button variant={signedIn.length === 0 ? "outline" : "default"} onClick={() => go("verify")}>
+                      Try it out
                       <ArrowRight className="size-4" />
                     </Button>
                   </div>
@@ -331,33 +289,8 @@ export function OnboardingRoute() {
               <>
                 <Card>
                   <CardContent className="space-y-5 py-6">
-                    <div className="space-y-2">
-                      <p className="font-medium">1. Verify your agent’s access</p>
-                      <p className="text-muted-foreground text-sm">
-                        Check that its key can list the tools you enabled.
-                      </p>
-                      <Button
-                        variant="outline"
-                        disabled={verify.isPending || secret === undefined}
-                        onClick={() => verify.mutate()}
-                      >
-                        {verify.isPending ? "Checking…" : "Verify access"}
-                      </Button>
-                      {secret === undefined ? (
-                        <Button variant="link" onClick={() => go("agent")}>
-                          Return to issue a key
-                        </Button>
-                      ) : null}
-                      <QueryError error={verify.error} />
-                      {verify.isSuccess ? (
-                        <p role="status" className="flex items-center gap-2 text-sm">
-                          <CheckCircle2 className="size-4 text-primary" />
-                          Connected. {verify.data.tools.length} tools available through this key.
-                        </p>
-                      ) : null}
-                    </div>
-                    <div className="space-y-3 border-t pt-5">
-                      <p className="font-medium">2. Ask your agent to try a tool</p>
+                    <div className="space-y-3">
+                      <p className="font-medium">Ask your agent to try a tool</p>
                       <CopyField
                         value="List the tools available through my integrations gateway. Pick a read-only tool, explain what it will read, and call it. If approval is required, show me the approval link and wait for my decision."
                         label="First task"
@@ -425,6 +358,7 @@ function AccessStep({
   const [filter, setFilter] = useState("")
   const [enabled, setEnabled] = useState<ReadonlySet<string>>(new Set())
   const [reviewAll, setReviewAll] = useState(false)
+  const [connects, setConnects] = useState(true)
   const tools = integration.tools.filter(
     (tool) => tool.owner === connection.owner && tool.connection === connection.name
   )
@@ -433,6 +367,7 @@ function AccessStep({
     mutationFn: () =>
       gateway.createProfile({
         name: name.trim(),
+        capabilities: connects ? ["provision_connections"] : [],
         tools: selected.map((tool) => ({
           connection: {
             owner: "org",
@@ -551,6 +486,16 @@ function AccessStep({
                 className="accent-primary size-4"
               />
               Ask me before every call, including reads
+            </label>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={connects}
+                disabled={create.isPending}
+                onChange={(event) => setConnects(event.target.checked)}
+                className="accent-primary size-4"
+              />
+              Let it ask me to connect more services when it needs them
             </label>
           </div>
           <QueryError error={create.error} />

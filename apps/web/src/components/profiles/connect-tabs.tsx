@@ -1,11 +1,12 @@
 import { Braces, Plug, Terminal } from "lucide-react"
 
-import { AgentConnect } from "@/components/profiles/agent-connect"
+import { AgentConnect, ApiKeyAlternative } from "@/components/profiles/agent-connect"
 import { CopyField } from "@/components/ui/copy-field"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   cliConfiguration,
   cliInstallCommand,
+  cliLoginCommand,
   skillInstallCommand,
   tsClientExample,
   tsClientInstallCommand
@@ -22,18 +23,17 @@ export function ConnectTabs({
   readonly mcpUrl: string
   readonly apiKey: string
 }) {
-  const configuration = cliConfiguration(gatewayUrl, apiKey)
   const example = tsClientExample(gatewayUrl, apiKey)
   return (
-    <Tabs defaultValue="cli">
+    <Tabs defaultValue="mcp">
       <TabsList>
-        <TabsTrigger value="cli">
-          <Terminal />
-          CLI + skill
-        </TabsTrigger>
         <TabsTrigger value="mcp">
           <Plug />
           MCP
+        </TabsTrigger>
+        <TabsTrigger value="cli">
+          <Terminal />
+          CLI + skill
         </TabsTrigger>
         <TabsTrigger value="ts">
           <Braces />
@@ -47,12 +47,15 @@ export function ConnectTabs({
         <Step label="2. Add the skill to your agent">
           <CopyField value={skillInstallCommand} label="Skill command" />
         </Step>
-        <Step label="3. Point i at this gateway">
-          <CopyField value={configuration} label="CLI configuration" multiline />
+        <Step label="3. Log in">
+          <CopyField value={cliLoginCommand(gatewayUrl)} label="Login command" />
           <p className="text-muted-foreground text-xs">
-            Set these in the environment your agent runs in. They take precedence over a local gateway.
+            It shows a link and a code. Approve the code in your browser and choose this profile.
           </p>
         </Step>
+        <ApiKeyAlternative
+          snippet={{ label: "CLI configuration with an API key", value: cliConfiguration(gatewayUrl, apiKey) }}
+        />
       </TabsContent>
       <TabsContent value="mcp">
         <AgentConnect profileName={profileName} url={mcpUrl} apiKey={apiKey} />

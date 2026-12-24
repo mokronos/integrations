@@ -2,6 +2,7 @@ import { useMemo, useState } from "react"
 import { useNavigate, useParams } from "react-router"
 
 import { AddIntegrationDialog } from "@/components/integrations/add-integration-dialog"
+import { AllowDialog } from "@/components/integrations/allow-dialog"
 import { ConnectionBadge } from "@/components/integrations/connection-badge"
 import { IntegrationDetail } from "@/components/integrations/integration-detail"
 import { OAuthSetupDialog } from "@/components/integrations/oauth-setup-dialog"
@@ -73,6 +74,7 @@ export function IntegrationsRoute() {
       }
     >
       <OAuthSetupDialog />
+      <AllowDialog />
       <QueryError error={integrations.error} />
 
       {integrations.isPending ? (
