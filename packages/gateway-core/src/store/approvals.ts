@@ -1,5 +1,5 @@
 import { Context, Effect, Layer, Schema } from "effect"
-import { Attachment, GatewayError } from "@integragents/contracts"
+import { Attachment, GatewayError, InputQuestion } from "@integragents/contracts"
 import {
   ApprovalId,
   ApprovalRuleId,
@@ -104,7 +104,18 @@ export interface ApprovalStore {
     readonly error: string | null
     /** The typed failure behind `error`, when the approved call failed. */
     readonly failure?: GatewayError
+    /** What the approved call asked its caller instead of finishing. */
+    readonly question?: InputQuestion
   }): Effect.Effect<boolean, GatewayStoreError>
+  /**
+   * Takes the question an approved call waits on, so that one answer runs it:
+   * nothing when `requestState` names another question or one already answered.
+   */
+  resumeApproval(input: {
+    readonly tenantId: TenantId
+    readonly id: ApprovalId
+    readonly requestState: string
+  }): Effect.Effect<PendingApproval | undefined, GatewayStoreError>
   /**
    * Settles every execution claimed at or before `claimedBefore` that never
    * recorded an outcome: approved, with an error saying the outcome is
@@ -141,6 +152,7 @@ export const ApprovalRow = Schema.Struct({
   attachments: Schema.NullOr(Schema.String),
   error: Schema.NullOr(Schema.String),
   failure: Schema.NullOr(Schema.String),
+  question: Schema.NullOr(Schema.String),
   collected_at: NullableMillis
 })
 type ApprovalRow = typeof ApprovalRow.Type
@@ -154,6 +166,8 @@ const ApprovalRuleRow = Schema.Struct({
   created_at: Millis,
   created_by: Schema.NullOr(Schema.String)
 })
+
+const questionOf = Schema.decodeUnknownEffect(Schema.fromJsonString(InputQuestion))
 
 /** Reads an approval row back, opening the columns it was sealed in with `open`. */
 export const approvalOf = (row: ApprovalRow, open: (sealed: string) => string) =>
@@ -185,6 +199,7 @@ export const approvalOf = (row: ApprovalRow, open: (sealed: string) => string) =
         row.failure === null
           ? null
           : yield* Schema.decodeUnknownEffect(Schema.fromJsonString(GatewayError))(open(row.failure)),
+      question: row.question === null ? null : yield* questionOf(open(row.question)),
       collectedAt: row.collected_at
     }
     return approval
@@ -478,7 +493,8 @@ export class ApprovalStoreService extends Context.Service<ApprovalStoreService, 
                   : db.seal(yield* Schema.encodeEffect(Schema.fromJsonString(GatewayError))(input.failure))
               const settled = yield* settledRows(
                 `UPDATE gateway_pending_approval
-                SET status = ?, decided_at = ?, decided_by = ?, result = ?, attachments = ?, error = ?, failure = ?
+                SET status = ?, decided_at = ?, decided_by = ?, result = ?, attachments = ?, error = ?, failure = ?,
+                    question = ?
               WHERE tenant_id = ? AND id = ? AND status = ?
               RETURNING *`,
                 [
@@ -491,12 +507,37 @@ export class ApprovalStoreService extends Context.Service<ApprovalStoreService, 
                     : db.seal(JSON.stringify(input.attachments)),
                   input.error,
                   failure,
+                  input.question === undefined ? null : db.seal(JSON.stringify(input.question)),
                   input.tenantId,
                   input.id,
                   input.status === "approved" ? "executing" : "pending"
                 ]
               )
               return settled.length === 1
+            })
+          ),
+
+        resumeApproval: ({ tenantId, id, requestState }) =>
+          operation(
+            "resumeApproval",
+            Effect.gen(function* () {
+              const waiting = yield* db.one(
+                ApprovalRow,
+                "SELECT * FROM gateway_pending_approval WHERE tenant_id = ? AND id = ? AND status = 'approved'",
+                [tenantId, id]
+              )
+              if (waiting === undefined || waiting.question === null) return undefined
+              const question = yield* questionOf(db.encryption.open(waiting.question))
+              if (question.requestState !== requestState) return undefined
+              const claimed = yield* db.one(
+                ApprovalRow,
+                `UPDATE gateway_pending_approval
+                SET status = 'executing', claimed_at = ?, question = NULL
+              WHERE tenant_id = ? AND id = ? AND status = 'approved' AND question = ?
+              RETURNING *`,
+                [yield* now, tenantId, id, waiting.question]
+              )
+              return claimed === undefined ? undefined : yield* open(claimed)
             })
           ),
 

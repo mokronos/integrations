@@ -23,7 +23,8 @@ i approval <id> --wait    # returns once it is decided, or still pending after 1
 ```
 
 `--timeout <seconds>` waits longer. `approved` carries `result` or `error`.
-`denied` and `expired` never ran. If nobody decides in time, tell the user what
+An approved call can still ask your user something: `input-required`, see
+below. `denied` and `expired` never ran. If nobody decides in time, tell the user what
 is still open and stop.
 
 Several calls: send them all first, so the user can decide them together, then

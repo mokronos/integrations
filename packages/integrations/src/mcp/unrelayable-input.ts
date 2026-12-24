@@ -30,7 +30,7 @@ export const unrelayableInputMessage = (requests: InputRequests): string => {
   const asked = askedMessages(requests)
   return (
     `This tool needs interactive input${asked.length === 0 ? "" : ` (${asked.join("; ")})`}. ` +
-    "Only an MCP client that supports elicitation (protocol 2026-07-28) can answer it; call the tool from one."
+    "Only an MCP client that supports elicitation (protocol 2026-07-28) can answer it, or the `i` CLI; call the tool from one."
   )
 }
 

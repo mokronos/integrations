@@ -11,7 +11,7 @@ import {
 import { Attachment } from "./attachment.ts"
 import { OAuthSessionView } from "./oauth.ts"
 import { ArgumentPattern } from "./argument-paths.ts"
-import { InputRequests } from "./input.ts"
+import { InputQuestion } from "./input.ts"
 import { GatewayError, InvalidInput } from "./errors.ts"
 
 export const TenantId = Schema.String.pipe(Schema.brand("TenantId"))
@@ -257,6 +257,8 @@ export const PendingApproval = Schema.Struct({
   error: Schema.NullOr(Schema.String),
   /** The failure behind `error` when the approved call failed, with its hint and fields. */
   failure: Schema.NullOr(GatewayError),
+  /** What the approved call asked its caller and still waits to hear; the answer finishes this approval. */
+  question: Schema.NullOr(InputQuestion),
   collectedAt: Schema.NullOr(Schema.Date)
 })
 export type PendingApproval = typeof PendingApproval.Type
@@ -406,8 +408,7 @@ export type InvocationAuthorizationRequired = typeof InvocationAuthorizationRequ
 /** The tool asked for input before it can finish: answer the requests and call again with the same arguments and `requestState`. */
 export const InvocationInputRequired = Schema.Struct({
   status: Schema.Literal("input-required"),
-  inputRequests: InputRequests,
-  requestState: Schema.String
+  ...InputQuestion.fields
 })
 export type InvocationInputRequired = typeof InvocationInputRequired.Type
 export const InvocationOutcome = Schema.Union([

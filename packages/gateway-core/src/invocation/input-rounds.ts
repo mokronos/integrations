@@ -1,4 +1,5 @@
 import {
+  ApprovalId,
   AuditApproval,
   canonicalJson,
   ProfileId,
@@ -13,6 +14,9 @@ import type { Json } from "@integragents/contracts"
 
 /** Long enough for a human to answer the form a round puts to them. */
 const roundLifetime = Duration.minutes(30)
+
+/** An approved call's caller may only come back for the question long after the decision. */
+const approvedRoundLifetime = Duration.days(1)
 
 /** How a call that needed a human's approval got it, carried so later rounds neither ask again nor forget it. */
 export const RoundApproval = Schema.Struct({
@@ -31,6 +35,8 @@ const RoundState = Schema.Struct({
   tool: ToolAddress,
   argumentsHash: Schema.String,
   approval: Schema.NullOr(RoundApproval),
+  /** The approval the answer finishes. */
+  approvalId: Schema.optional(ApprovalId),
   upstream: Schema.optional(Schema.String),
   expiresAt: Schema.Number
 })
@@ -52,15 +58,22 @@ const argumentsHash = (value: Json): Effect.Effect<string, never, CryptoServices
 export const sealRound = Effect.fn("InputRounds.seal")(function* (
   store: SealedStateStore,
   call: RoundCall,
-  round: { readonly approval: RoundApproval | null; readonly upstream: string | undefined }
+  round: {
+    readonly approval: RoundApproval | null
+    readonly approvalId: ApprovalId | undefined
+    readonly upstream: string | undefined
+  }
 ) {
   const state: RoundState = {
     profileId: call.profileId,
     tool: call.tool,
     argumentsHash: yield* argumentsHash(call.arguments),
     approval: round.approval,
+    ...whenPresent("approvalId", round.approvalId),
     ...whenPresent("upstream", round.upstream),
-    expiresAt: (yield* Clock.currentTimeMillis) + Duration.toMillis(roundLifetime)
+    expiresAt:
+      (yield* Clock.currentTimeMillis) +
+      Duration.toMillis(round.approvalId === undefined ? roundLifetime : approvedRoundLifetime)
   }
   return yield* store.sealState(encodeRoundState(state))
 })

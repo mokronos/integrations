@@ -1,6 +1,12 @@
 import { AgentApi } from "@integragents/client"
 import { HttpApiClient } from "effect/http-api"
-import type { GatewayError, InputResponses, InvocationInputRequired, Json } from "@integragents/contracts"
+import type {
+  GatewayError,
+  InputQuestion,
+  InputResponses,
+  InvocationInputRequired,
+  Json
+} from "@integragents/contracts"
 import { exitCodes, ReportedFailure } from "../failure.ts"
 import type { GatewayTransport } from "@integragents/client"
 import { Effect, Option, Schema } from "effect"
@@ -171,9 +177,10 @@ const invoke = (
     )
   )
 
-const reportQuestions = Effect.fn("Cli.reportQuestions")(function* (
+/** Keeps what a call asked for `i answer`, and prints it for the user. */
+export const reportQuestions = Effect.fn("Cli.reportQuestions")(function* (
   { alias, tool, arguments: arguments_ }: Pick<Call, "alias" | "tool" | "arguments">,
-  outcome: InvocationInputRequired,
+  outcome: InputQuestion,
   verbose: boolean
 ) {
   const { inputRequests, requestState } = outcome
@@ -182,8 +189,8 @@ const reportQuestions = Effect.fn("Cli.reportQuestions")(function* (
     jsonOutput(
       withNext(
         verbose
-          ? { ...outcome, from: alias }
-          : { status: outcome.status, from: alias, askUser: questionsOf(inputRequests) },
+          ? { status: "input-required", from: alias, ...outcome }
+          : { status: "input-required", from: alias, askUser: questionsOf(inputRequests) },
         `i answer ${id} '${answerTemplate(inputRequests)}'`
       ),
       verbose

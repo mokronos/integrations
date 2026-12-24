@@ -41,6 +41,8 @@ export interface ApprovalDecisionDeliveryJob {
   readonly tool: ToolName
   readonly status: "approved" | "denied" | "expired"
   readonly failed: boolean
+  /** The approved call waits for its caller to answer a question of the tool's. */
+  readonly asking: boolean
   readonly decidedBy: string | null
   readonly decidedAt: Date | null
   readonly url: string
@@ -162,6 +164,7 @@ const DecisionDeliveryRow = Schema.Struct({
   tool: ToolName,
   status: ApprovalStatus,
   error: Schema.NullOr(Schema.String),
+  asking: Schema.Number,
   decidedBy: Schema.NullOr(Schema.String),
   decidedAt: NullableMillis,
   url: Schema.String,
@@ -363,7 +366,8 @@ export class ApprovalDeliveryStoreService extends Context.Service<
                 `SELECT delivery.id, delivery.approval_id, delivery.attempts, delivery.created_at,
                     destination.url, destination.signing_secret, approval.tenant_id, approval.group_id,
                     approval.profile_id, profile.name AS profile_name, approval.alias, approval.tool,
-                    approval.status, approval.error, approval.decided_by, approval.decided_at
+                    approval.status, approval.error, approval.question IS NOT NULL AS asking,
+                    approval.decided_by, approval.decided_at
                FROM gateway_approval_decision_delivery AS delivery
                JOIN gateway_approval_destination AS destination ON destination.id = delivery.destination_id
                JOIN gateway_pending_approval AS approval ON approval.id = delivery.approval_id
@@ -371,13 +375,14 @@ export class ApprovalDeliveryStoreService extends Context.Service<
               WHERE delivery.id IN (${placeholders(ids)})`,
                 ids
               )
-              return rows.flatMap(({ status, error, groupId, signingSecret, ...row }) =>
+              return rows.flatMap(({ status, error, asking, groupId, signingSecret, ...row }) =>
                 status === "approved" || status === "denied" || status === "expired"
                   ? [
                       {
                         ...row,
                         status,
                         failed: error !== null,
+                        asking: asking === 1,
                         groupId: groupId ?? row.approvalId,
                         signingSecret: db.encryption.open(signingSecret)
                       }

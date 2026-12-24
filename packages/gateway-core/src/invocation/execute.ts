@@ -54,6 +54,8 @@ export interface ExecutionRound {
   readonly approvalId?: ApprovalId
   /** The caller's key for the call, which a host tool is told about. */
   readonly idempotencyKey?: IdempotencyKey
+  /** What the caller sent, when an approver runs something else: the caller answers the tool under these. */
+  readonly calledWith?: Json
   /** Whether a round of input the tool asks for goes back to the caller. */
   readonly relay?: boolean
   readonly upstream?: InputAnswer
@@ -120,8 +122,8 @@ export const executeAuthorized = Effect.fn("Invocation.executeAuthorized")(funct
     inputRequests,
     requestState: yield* sealRound(
       dependencies.store,
-      { profileId: authorization.profile.id, tool: address, arguments: argumentsValue },
-      { approval: approved ?? null, upstream: requestState }
+      { profileId: authorization.profile.id, tool: address, arguments: round.calledWith ?? argumentsValue },
+      { approval: approved ?? null, approvalId: round.approvalId, upstream: requestState }
     )
   }
 })
