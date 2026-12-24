@@ -1,10 +1,17 @@
 import { Option, Schema } from "effect"
 import { seed } from "../src/seed.ts"
+import { cluster, postgresUrl } from "./endpoints.ts"
 
-export const Mode = Schema.Literals(["native", "search", "cli", "code", "gateway"])
+export const Mode = Schema.Literals(["native", "search", "cli", "code", "gateway", "gateway-search", "gateway-code"])
 export type Mode = typeof Mode.Type
 
-export const TaskId = Schema.Literals(["github-month", "fjel-month", "fjel-brakes"])
+export const TaskId = Schema.Literals([
+  "github-month",
+  "postgres-month",
+  "kubernetes-broken",
+  "fjel-month",
+  "fjel-brakes"
+])
 export type TaskId = typeof TaskId.Type
 
 const MonthReport = Schema.Struct({
@@ -88,6 +95,67 @@ const fjelBrakes = (): BrakeReport => {
     })
 }
 
+const SalesReport = Schema.Struct({ orders: Schema.Int, netCents: Schema.Int, top: Schema.Array(Schema.Int) })
+type SalesReport = typeof SalesReport.Type
+
+const BrokenReport = Schema.Array(
+  Schema.Struct({ namespace: Schema.String, deployment: Schema.String, missing: Schema.Int, image: Schema.String })
+)
+type BrokenReport = typeof BrokenReport.Type
+
+const postgresMonth = (): SalesReport => {
+  const query = `
+    with net as (
+      select o.customer_id,
+             (select sum(quantity * unit_price_cents) from order_lines where order_id = o.id)
+               - coalesce((select sum(amount_cents) from refunds where order_id = o.id), 0) as cents
+        from orders o
+       where o.placed_at >= '2026-10-01Z' and o.placed_at < '2026-11-01Z' and o.status <> 'cancelled'
+    )
+    select json_build_object(
+      'orders', (select count(*) from net),
+      'netCents', (select sum(cents) from net),
+      'top', (select json_agg(customer_id) from
+               (select customer_id from net group by 1 order by sum(cents) desc limit 3) as best))`
+  return Schema.decodeUnknownSync(Schema.fromJsonString(SalesReport))(
+    Bun.spawnSync(["psql", postgresUrl, "-tA", "-c", query]).stdout.toString()
+  )
+}
+
+const Deployments = Schema.fromJsonString(
+  Schema.Struct({
+    items: Schema.Array(
+      Schema.Struct({
+        metadata: Schema.Struct({ name: Schema.String, namespace: Schema.String }),
+        spec: Schema.Struct({
+          replicas: Schema.Int,
+          template: Schema.Struct({
+            spec: Schema.Struct({ containers: Schema.Array(Schema.Struct({ image: Schema.String })) })
+          })
+        }),
+        status: Schema.Struct({ readyReplicas: Schema.optionalKey(Schema.Int) })
+      })
+    )
+  })
+)
+
+const kubernetesBroken = (): BrokenReport =>
+  Schema.decodeUnknownSync(Deployments)(
+    Bun.spawnSync(["kubectl", "-s", cluster, "get", "deployments", "-A", "-o", "json"]).stdout.toString()
+  )
+    .items.map(({ metadata, spec, status }) => ({
+      namespace: metadata.namespace,
+      deployment: metadata.name,
+      missing: spec.replicas - (status.readyReplicas ?? 0),
+      image: spec.template.spec.containers[0]?.image ?? ""
+    }))
+    .filter(({ missing }) => missing > 0)
+
+const canonicalSales = (report: SalesReport): string => JSON.stringify([report.orders, report.netCents, report.top])
+
+const canonicalBroken = (report: BrokenReport): string =>
+  JSON.stringify(report.map((row) => `${row.namespace}/${row.deployment} ${row.missing} ${row.image}`).toSorted())
+
 const canonicalMonth = (report: MonthReport): string =>
   JSON.stringify([report.total, Object.entries(report.tags).toSorted(), report.top.toSorted()])
 
@@ -116,7 +184,7 @@ const grader =
 const monthAnswer = 'End with one JSON line: {"total":0,"tags":{"name":0},"top":[0]}'
 
 export interface Task {
-  readonly tool: "github" | "fjel"
+  readonly tool: "github" | "postgres" | "kubernetes" | "fjel"
   readonly ask: string
   /** Works out the right answer, then grades answers against it. */
   readonly grader: () => (answer: string) => boolean
@@ -130,6 +198,23 @@ export const tasks = {
       "open or closed. Report the total, the 5 most common labels with their counts, and the numbers of the 3 issues " +
       `with the most comments. Be exact, do not sample. ${monthAnswer}`,
     grader: grader(MonthReport, canonicalMonth, githubMonth)
+  },
+  "postgres-month": {
+    tool: "postgres",
+    ask:
+      "Our shop runs on a Postgres database. Look at the orders placed from 2026-10-01 to 2026-10-31 inclusive (UTC) " +
+      "that were not cancelled. Report how many there are, what they brought in net in cents (their lines minus every " +
+      "refund on them), and the ids of the 3 customers with the highest net, highest first. Be exact. " +
+      'End with one JSON line: {"orders":0,"netCents":0,"top":[0]}',
+    grader: grader(SalesReport, canonicalSales, postgresMonth)
+  },
+  "kubernetes-broken": {
+    tool: "kubernetes",
+    ask:
+      "Find every deployment in our Kubernetes cluster, in any namespace, that has fewer ready replicas than it asks " +
+      "for. For each, report its namespace, name, how many replicas are missing, and its container image. Be exact. " +
+      'End with one JSON line: [{"namespace":"","deployment":"","missing":0,"image":""}]',
+    grader: grader(BrokenReport, canonicalBroken, kubernetesBroken)
   },
   "fjel-month": {
     tool: "fjel",
@@ -149,7 +234,7 @@ export const tasks = {
   }
 } satisfies Record<TaskId, Task>
 
-const command = { github: "gh", fjel: "fjel" } as const
+const command = { github: "gh", postgres: "psql", kubernetes: "kubectl", fjel: "fjel" } as const
 
 export const promptFor = (task: Task, mode: Mode): string => {
   switch (mode) {
@@ -161,5 +246,8 @@ export const promptFor = (task: Task, mode: Mode): string => {
       return `${task.ask} Get the data only through the ${command[task.tool]} command line tool.`
     case "gateway":
       return `${task.ask} Get the data only through the ${task.tool} integration, with the i command line tool.`
+    case "gateway-search":
+    case "gateway-code":
+      return `${task.ask} Get the data only through the ${task.tool} integration, with the integrations MCP server's tools.`
   }
 }

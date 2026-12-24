@@ -21,27 +21,37 @@ Changes are stored in `~/.local/share/fjel/fjel.sqlite`, or in the file `FJEL_DB
 
 ## Benchmark
 
-`bench/` gives Claude Code the same task five ways and splits what each run spent into learning the tool, using it, and
+`bench/` gives Claude Code the same task seven ways and splits what each run spent into learning the tool, using it, and
 answering.
 
-| Mode      | What the agent gets                                          |
-| --------- | ------------------------------------------------------------ |
-| `native`  | MCP tools, every definition in the context from the start    |
-| `search`  | MCP tools behind tool search, Claude Code's default          |
-| `cli`     | `gh` or `fjel` in a shell                                    |
-| `code`    | MCP tools called from scripts, Claude Code's Code Mode       |
-| `gateway` | `i` in a shell, with the MCP server connected to the gateway |
+| Mode             | What the agent gets                                          |
+| ---------------- | ------------------------------------------------------------ |
+| `native`         | MCP tools, every definition in the context from the start    |
+| `search`         | MCP tools behind tool search, Claude Code's default          |
+| `code`           | MCP tools called from scripts, Claude Code's Code Mode       |
+| `cli`            | `gh`, `psql`, `kubectl` or `fjel` in a shell                 |
+| `gateway`        | `i` in a shell, with the MCP server connected to the gateway |
+| `gateway-search` | the gateway as one MCP server, its tools behind tool search  |
+| `gateway-code`   | the gateway as one MCP server, its tools called from scripts |
 
-`github-month` and `fjel-month` ask the same question of the same number of records with the same tags: once about
-GitHub issues through tools the model knows, once about snags through tools it does not. `fjel-brakes` joins three kinds
-of records.
+| Task                | CLI       | MCP server                                                                   |
+| ------------------- | --------- | ---------------------------------------------------------------------------- |
+| `github-month`      | `gh`      | GitHub's                                                                     |
+| `postgres-month`    | `psql`    | [DBHub](https://github.com/bytebase/dbhub)                                   |
+| `kubernetes-broken` | `kubectl` | [kubernetes-mcp-server](https://github.com/containers/kubernetes-mcp-server) |
+| `fjel-month`        | `fjel`    | `bun run mcp`                                                                |
+| `fjel-brakes`       | `fjel`    | `bun run mcp`                                                                |
+
+Models know the first three CLIs by heart. `github-month` and `fjel-month` ask the same question of the same number of
+records with the same tags, so what lies between them is that knowledge.
 
 ```bash
 bun run build
 bun run --cwd ../.. install:local                       # compiles the `i` the gateway runs use
 bun run mcp &
-bun run ../../scripts/test-env.ts up --no-seed          # then connect both MCP servers as github and fjel
-bun run bench/run.ts --out <dir> --gateway-home <home> --task fjel-month --task fjel-brakes
+bun run bench/services.ts &                             # Postgres and a pretend Kubernetes cluster in docker
+bun run ../../scripts/test-env.ts up --no-seed          # then connect the MCP servers as github, postgres, kubernetes and fjel
+bun run bench/run.ts --out <dir> --gateway-home <home> --task fjel-month --task postgres-month
 bun run bench/run.ts --out <dir> --gateway-home <home> --task github-month --concurrency 1
 bun run bench/analyze.ts <dir>                          # --trace shows how each request was classified
 ```
