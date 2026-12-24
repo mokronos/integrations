@@ -37,6 +37,20 @@ export const FallbackGroup = HttpApiGroup.make("fallback")
       .annotate(RequiredAccess, "public")
   )
   .add(
+    HttpApiEndpoint.make("PUT")("unmatchedPut", "/*", {
+      success: Schema.Never.pipe(HttpApiSchema.status(404))
+    })
+      .annotate(Unmetered, true)
+      .annotate(RequiredAccess, "public")
+  )
+  .add(
+    HttpApiEndpoint.make("PATCH")("unmatchedPatch", "/*", {
+      success: Schema.Never.pipe(HttpApiSchema.status(404))
+    })
+      .annotate(Unmetered, true)
+      .annotate(RequiredAccess, "public")
+  )
+  .add(
     HttpApiEndpoint.make("DELETE")("unmatchedDelete", "/*", {
       success: Schema.Never.pipe(HttpApiSchema.status(404))
     })
