@@ -16,6 +16,17 @@ import {
 } from "./http-support.ts"
 
 describe("gateway http surface", () => {
+  it.effect("tells a wrong method on a known path from an unknown path, whatever the method", () =>
+    Effect.gen(function* () {
+      const { call } = yield* setup()
+
+      for (const method of ["PUT", "PATCH"]) {
+        expect([method, (yield* call(method, "/v1/profiles")).status]).toEqual([method, 405])
+        expect([method, (yield* call(method, "/v1/nope")).status]).toEqual([method, 404])
+      }
+    }).pipe(Effect.provide(testServices))
+  )
+
   it.effect("creates a profile from selected tools, refusing tools the catalog does not offer", () =>
     Effect.gen(function* () {
       const { call, store, profile } = yield* setup({

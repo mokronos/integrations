@@ -27,6 +27,10 @@ const saysLast = (page: Json): boolean =>
 const isPastTheEnd = (result: Json, previous: Json | undefined): boolean =>
   lists(result).every((items) => items.length === 0) || JSON.stringify(result) === JSON.stringify(previous)
 
+/** A caller reads the cursor off what `i` prints, where `result` is a field of its own. */
+const pathInResult = (path: ReadonlyArray<string>, result: Json): ReadonlyArray<string> =>
+  path[0] === "result" && property(result, "result") === null ? path.slice(1) : path
+
 /** The arguments of the page after `result`; none when that was the last one. */
 export const nextPage = (
   paging: Paging,
@@ -37,7 +41,7 @@ export const nextPage = (
   if (!isJsonObject(arguments_)) return Option.none()
   const [argument = "", source] = paging.split("=")
   if (source !== undefined) {
-    const path = source.split(".")
+    const path = pathInResult(source.split("."), result)
     if (saysLast(path.slice(0, -1).reduce(property, result))) return Option.none()
     return decodeCursor(path.reduce(property, result)).pipe(
       Option.filter((cursor) => cursor !== arguments_[argument]),
