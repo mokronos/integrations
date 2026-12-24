@@ -106,6 +106,12 @@ export const publishingStore = (store: GatewayStore, events: EventBus): GatewayS
     collectApproval: (tenantId, id) => touched(store.collectApproval(tenantId, id), tenantId, id),
     claimApproval: (input) => touched(store.claimApproval(input), input.tenantId, input.id),
     settleApproval: (input) => touched(store.settleApproval(input), input.tenantId, input.id),
+    resumeApproval: (input) =>
+      Effect.tap(store.resumeApproval(input), (resumed) =>
+        resumed === undefined
+          ? Effect.void
+          : events.publish({ tenantId: input.tenantId, resource: "approvals", ids: [input.id] })
+      ),
     cancelApprovalsForProfile: (profileId) => settled(store.cancelApprovalsForProfile(profileId)),
     expireApprovals: (now) => settled(store.expireApprovals(now)),
     settleInterruptedApprovals: (claimedBefore, error) =>

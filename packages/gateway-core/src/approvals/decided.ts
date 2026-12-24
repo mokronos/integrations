@@ -1,16 +1,21 @@
 import { Effect } from "effect"
 import type { InvocationOutcome } from "@integragents/contracts"
 import { whenPresent, whenTrue } from "@integragents/contracts"
+import { unrelayableInputMessage } from "@integragents/integrations"
 import type { ApprovalId, PendingApproval, ProfileId, TenantId } from "../domain.ts"
 import type { GatewayStore, SettledApproval } from "../store/index.ts"
 
-/** What a decided call came to: its result, its failure, or why it never ran. */
-export type ApprovalOutcome = Extract<InvocationOutcome, { readonly status: "succeeded" | "failed" | "denied" }>
+/** What a decided call came to: its result, its failure, what it asks its caller first, or why it never ran. */
+export type ApprovalOutcome = Extract<
+  InvocationOutcome,
+  { readonly status: "succeeded" | "failed" | "denied" | "input-required" }
+>
 
 /** The outcome a decided call hands its caller; nothing while it still waits or runs. */
 export const approvalOutcome = (approval: PendingApproval): ApprovalOutcome | undefined => {
   switch (approval.status) {
     case "approved":
+      if (approval.question !== null) return { status: "input-required", ...approval.question }
       return approval.error === null
         ? {
             status: "succeeded",
@@ -34,6 +39,12 @@ export const approvalOutcome = (approval: PendingApproval): ApprovalOutcome | un
   }
 }
 
+/** An outcome for a caller that may have nobody to put a tool's question to. */
+export const outcomeFor = (outcome: ApprovalOutcome, caller: { readonly relay: boolean }): ApprovalOutcome =>
+  outcome.status === "input-required" && !caller.relay
+    ? { status: "failed", message: unrelayableInputMessage(outcome.inputRequests) }
+    : outcome
+
 /** A call that stopped waiting: approved and run, denied, or expired. */
 export interface ApprovalDecided {
   readonly tenantId: TenantId
@@ -50,6 +61,7 @@ export interface ApprovalDecided {
  * dashboard, over the API, in an MCP client, by a reviewer, by expiry, by a
  * revoked profile, or by an interrupted execution being settled. It runs after
  * the decision is stored; a failure is logged and never undoes the decision.
+ * A call approved but `input-required` is told again once an answer finished it.
  * A process that stops between the two misses the call, so a host that must
  * not miss one also reads `listApprovals` when it starts.
  */

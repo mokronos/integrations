@@ -328,6 +328,8 @@ export const gatewayPendingApproval = sqliteTable(
     error: text("error"),
     /** The typed failure behind an approved call's `error`, sealed like its result. */
     failure: text("failure"),
+    /** What the approved call asked its caller, sealed like its result, until the answer comes. */
+    question: text("question"),
     collectedAt: integer("collected_at")
   },
   (table) => [

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react"
+import { Option, Schema } from "effect"
 import { Check, CheckCheck, ChevronRight, X } from "lucide-react"
 import { Link } from "react-router"
 import { toast } from "sonner"
@@ -28,6 +29,16 @@ import {
 } from "@integragents/contracts"
 import { toastError } from "@/lib/errors"
 
+const askedMessage = Schema.decodeUnknownOption(Schema.Struct({ params: Schema.Struct({ message: Schema.String }) }))
+
+/** What an approved call asks whoever made it, in the tool's words. */
+const askedBy = (approval: ListedApproval): string | undefined =>
+  approval.question === null
+    ? undefined
+    : Object.values(approval.question.inputRequests)
+        .flatMap((request) => Option.toArray(Option.map(askedMessage(request), ({ params }) => params.message)))
+        .join(" · ")
+
 const statusVariant = {
   pending: "default",
   executing: "secondary",
@@ -51,9 +62,13 @@ function useDecision(onDecided?: () => void) {
       onDecided?.()
       const refused = results.filter((result) => result.status === "refused")
       const failed = results.filter((result) => result.status === "decided" && result.approval.error !== null)
-      const done = results.length - refused.length - failed.length
+      const asking = results.filter((result) => result.status === "decided" && result.approval.question !== null)
+      const done = results.length - refused.length - failed.length - asking.length
       const summary = [
-        `${verdict === "approve" ? "Approved and performed" : "Denied"} ${pluralise(done, "call")}`,
+        done === 0 && asking.length > 0
+          ? undefined
+          : `${verdict === "approve" ? "Approved and performed" : "Denied"} ${pluralise(done, "call")}`,
+        asking.length === 0 ? undefined : `${pluralise(asking.length, "approved call")} waiting for an answer`,
         rule === undefined ? undefined : "matching calls will be approved from now on"
       ]
         .filter((part) => part !== undefined)
@@ -151,6 +166,7 @@ function ApprovalCard({
   readonly integrations: ReadonlyArray<IntegrationOverview>
 }) {
   const [expired, setExpired] = useState(false)
+  const asked = askedBy(approval)
 
   useEffect(() => {
     if (approval.status !== "pending" || approval.expiresAt === null) return
@@ -203,6 +219,11 @@ function ApprovalCard({
         <Deliveries approvals={[approval]} />
         {approval.result === null ? null : <JsonView value={approval.result} label="result" />}
         {approval.error === null ? null : <p className="text-destructive text-sm">{approval.error}</p>}
+        {asked === undefined ? null : (
+          <p role="status" className="text-muted-foreground text-sm">
+            The tool asked its caller first: “{asked}” It finishes once they answer.
+          </p>
+        )}
 
         {approval.status === "pending" ? (
           <div className="flex flex-wrap gap-2">
@@ -270,7 +291,9 @@ function ApprovalGroupCard({
         : earliest,
     undefined
   )
-  const showOutcome = approvals.some((approval) => approval.result !== null || approval.error !== null)
+  const showOutcome = approvals.some(
+    (approval) => approval.result !== null || approval.error !== null || approval.question !== null
+  )
 
   const decide = useDecision(() => setExcluded(new Set()))
 
@@ -392,6 +415,8 @@ function ApprovalGroupCard({
                           <TableCell className="max-w-64 text-xs">
                             {approval.error !== null ? (
                               <span className="text-destructive">{approval.error}</span>
+                            ) : approval.question !== null ? (
+                              <span className="text-muted-foreground">Waiting for an answer: {askedBy(approval)}</span>
                             ) : approval.result === null ? null : (
                               <JsonView value={approval.result} label="result" />
                             )}

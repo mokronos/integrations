@@ -1,7 +1,7 @@
 import { Clock, Effect, Option, Schema } from "effect"
 import type { Integrations } from "@integragents/integrations"
 import { ApprovalConflict, argumentPattern, NotFound, whenPresent } from "@integragents/contracts"
-import type { InvalidInput, Json } from "@integragents/contracts"
+import type { InvalidInput, InvocationOutcome, Json } from "@integragents/contracts"
 import {
   aliasForConnection,
   ApprovalId,
@@ -103,6 +103,27 @@ export const denyApproval = Effect.fn("Approvals.deny")(function* (
   return { approval }
 })
 
+/** Stores on an approval what running its call came to: a result, a failure, or a question for its caller. */
+export const settleApproved = (
+  store: ApprovalStore,
+  decision: typeof ApprovalDecision.Type,
+  outcome: Extract<InvocationOutcome, { status: "succeeded" | "failed" | "input-required" }>
+) =>
+  store.settleApproval({
+    ...decision,
+    status: "approved",
+    result: outcome.status === "succeeded" ? outcome.result : null,
+    ...whenPresent("attachments", outcome.status === "succeeded" ? outcome.attachments : undefined),
+    error: outcome.status === "failed" ? outcome.message : null,
+    ...whenPresent("failure", outcome.status === "failed" ? outcome.error : undefined),
+    ...whenPresent(
+      "question",
+      outcome.status === "input-required"
+        ? { inputRequests: outcome.inputRequests, requestState: outcome.requestState }
+        : undefined
+    )
+  })
+
 export const approveApproval = Effect.fn("Approvals.approve")(function* (
   dependencies: {
     readonly store: ApprovalStore & AuditStore & ProfileStore & SealedStateStore
@@ -116,7 +137,8 @@ export const approveApproval = Effect.fn("Approvals.approve")(function* (
     readonly reason?: string
   },
   approval: Extract<AuditApproval, "approved" | "approved_always"> = "approved",
-  relay = false
+  /** The caller, when it waits for this decision. Otherwise what the tool asks is kept until the caller collects it. */
+  waiting?: { readonly relay: boolean }
 ) {
   const { store } = dependencies
   const { tenantId, id, decidedBy } = input
@@ -166,21 +188,13 @@ export const approveApproval = Effect.fn("Approvals.approve")(function* (
       {
         approved: { approval, message },
         approvalId: id,
-        relay,
+        relay: waiting?.relay ?? true,
+        ...whenPresent("calledWith", edited === undefined ? undefined : frozen.arguments),
         ...whenPresent("idempotencyKey", frozen.idempotencyKey)
       }
     )
-    yield* store.settleApproval({
-      tenantId,
-      id,
-      status: "approved",
-      decidedBy,
-      result: outcome.status === "succeeded" ? outcome.result : null,
-      ...whenPresent("attachments", outcome.status === "succeeded" ? outcome.attachments : undefined),
-      error: outcome.status === "failed" ? outcome.message : null,
-      ...whenPresent("failure", outcome.status === "failed" ? outcome.error : undefined)
-    })
-    if (outcome.status === "input-required") yield* store.collectApproval(tenantId, id)
+    yield* settleApproved(store, { tenantId, id, decidedBy }, outcome)
+    if (outcome.status === "input-required" && waiting !== undefined) yield* store.collectApproval(tenantId, id)
     const settled = yield* store.getApproval(tenantId, id)
     if (settled === undefined) return yield* new NotFound({ resource: "approval", id })
     return { approval: settled, outcome }
@@ -225,8 +239,7 @@ const rememberApproval = Effect.fn("Approvals.remember")(function* (
 /**
  * A decision by the human the call is waiting on, recorded the way the
  * dashboard records one. An approved call runs here; when it asks for input
- * the caller can relay, the round comes back for the caller instead of being
- * stored for collection.
+ * the caller can relay, the round comes back for the caller at once.
  */
 export const decideWaitingApproval = Effect.fn("Approvals.decideWaiting")(function* (
   dependencies: Parameters<typeof approveApproval>[0],
@@ -255,7 +268,7 @@ export const decideWaitingApproval = Effect.fn("Approvals.decideWaiting")(functi
     dependencies,
     decision,
     rule === undefined ? "approved" : "approved_always",
-    input.relay
+    { relay: input.relay }
   )
   return outcome
 })

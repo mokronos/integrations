@@ -2,7 +2,6 @@ import {
   CLIENT_CAPABILITIES_META_KEY,
   CLIENT_INFO_META_KEY,
   createMcpHandler,
-  fromJsonSchema,
   inputRequired,
   inputResponse,
   McpServer,
@@ -12,7 +11,6 @@ import {
 } from "@modelcontextprotocol/server"
 import type {
   CallToolResult,
-  InputRequest,
   InputRequiredResult,
   McpHttpHandler,
   McpRequestContext,
@@ -28,7 +26,6 @@ import {
   GatewayError,
   GatewayFailure,
   gatewayVersion,
-  InputResponses,
   isJsonObject,
   mcpAppMimeType,
   mcpAppsExtension,
@@ -65,6 +62,7 @@ import {
   invokeTool
 } from "./mcp-tools.ts"
 import { outcomeResult, valueResult } from "./mcp-results.ts"
+import { relayedAnswers, relayedRequests } from "./mcp-rounds.ts"
 import { instructionsFor } from "./mcp-instructions.ts"
 import { serveResources } from "./mcp-resources.ts"
 import { serveSkills } from "./mcp-skills.ts"
@@ -233,7 +231,6 @@ const approvalPromptOf = (context: ServerContext): ApprovalPrompt => {
 /** An upstream server's input requests ride under their own prefix, apart from the gateway's own keys. */
 const upstreamInputPrefix = "upstream/"
 
-const decodeInputResponses = Schema.decodeUnknownOption(InputResponses)
 const decodeRequestState = Schema.decodeUnknownOption(Schema.String)
 
 /**
@@ -246,66 +243,15 @@ const interactionOf = (context: ServerContext): Interaction => {
   const relay = elicitation.form || elicitation.url
   const requestState = Option.getOrUndefined(decodeRequestState(context.mcpReq.requestState()))
   if (requestState === undefined) return { relay }
-  const responses = Option.getOrElse(decodeInputResponses(context.mcpReq.inputResponses), (): InputResponses => ({}))
-  const upstream = Object.fromEntries(
-    Object.entries(responses).flatMap(([key, value]) =>
-      key.startsWith(upstreamInputPrefix) ? [[key.slice(upstreamInputPrefix.length), value]] : []
-    )
-  )
+  const upstream = relayedAnswers(context.mcpReq.inputResponses, upstreamInputPrefix)
   return { relay, answer: { inputResponses: upstream, requestState } }
 }
 
-const UpstreamFormElicitation = Schema.Struct({
-  method: Schema.Literal("elicitation/create"),
-  params: Schema.Struct({
-    mode: Schema.optional(Schema.Literal("form")),
-    message: Schema.String,
-    requestedSchema: Schema.Record(Schema.String, Schema.Json)
+const relayedRound = (inputRequests: InputRequests, requestState: string, elicitation: McpCaller["elicitation"]) =>
+  Option.match(relayedRequests(inputRequests, elicitation, upstreamInputPrefix), {
+    onNone: () => contentOf(unrelayableInputMessage(inputRequests), true),
+    onSome: (relayed) => inputRequired({ inputRequests: relayed, requestState })
   })
-})
-const UpstreamUrlElicitation = Schema.Struct({
-  method: Schema.Literal("elicitation/create"),
-  params: Schema.Struct({ mode: Schema.Literal("url"), message: Schema.String, url: Schema.String })
-})
-const decodeUpstreamForm = Schema.decodeUnknownOption(UpstreamFormElicitation)
-const decodeUpstreamUrl = Schema.decodeUnknownOption(UpstreamUrlElicitation)
-
-/**
- * An upstream's request goes to the human only in a mode their client said it
- * can show. The SDK re-checks a form against what elicitation may ask.
- */
-const relayedRequest = (request: Json, elicitation: McpCaller["elicitation"]): Option.Option<InputRequest> =>
-  Option.orElse(
-    Option.flatMap(
-      Option.filter(decodeUpstreamForm(request), () => elicitation.form),
-      ({ params }) =>
-        Option.liftThrowable(() =>
-          inputRequired.elicit({
-            message: params.message,
-            requestedSchema: fromJsonSchema<Record<string, Json>>(params.requestedSchema)
-          })
-        )()
-    ),
-    () =>
-      Option.map(
-        Option.filter(decodeUpstreamUrl(request), () => elicitation.url),
-        ({ params }) => inputRequired.elicitUrl({ message: params.message, url: params.url })
-      )
-  )
-
-const relayedRound = (requests: InputRequests, requestState: string, elicitation: McpCaller["elicitation"]) => {
-  const relayed = Object.entries(requests).map(
-    ([key, request]) => [`${upstreamInputPrefix}${key}`, relayedRequest(request, elicitation)] as const
-  )
-  return relayed.every(([, request]) => Option.isSome(request))
-    ? inputRequired({
-        inputRequests: Object.fromEntries(
-          relayed.flatMap(([key, request]) => (Option.isSome(request) ? [[key, request.value]] : []))
-        ),
-        requestState
-      })
-    : contentOf(unrelayableInputMessage(requests), true)
-}
 
 type ToolReply = CallToolResult | InputRequiredResult
 

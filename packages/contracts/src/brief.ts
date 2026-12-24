@@ -161,5 +161,6 @@ export const briefApproval = (approval: PendingApproval) => ({
   ...whenTrue(approval.attachments.length > 0, () => ({ attachments: approval.attachments })),
   ...whenPresentMap("error", approval.failure, encodeFailure),
   ...whenTrue(approval.failure === null && approval.error !== null, () => ({ error: approval.error })),
+  ...whenPresentMap("question", approval.question, ({ inputRequests }) => inputRequests),
   ...whenTrue(approval.status === "pending", () => ({ expiresAt: approval.expiresAt }))
 })

@@ -697,7 +697,8 @@ const approvalTool = agentTool({
   description:
     "Read one invocation that is waiting on a human, as the key that proposed it. An execute that " +
     "came back pending is collected here once somebody approves it. waitSeconds holds the answer until " +
-    "somebody decides, so there is no need to poll.",
+    "somebody decides, so there is no need to poll. A `question` means the approved call asks your user " +
+    "something first: call the tool again with the same arguments, and your client puts it to them.",
   input: Schema.Struct({
     approvalId: ApprovalId,
     waitSeconds: Schema.optional(

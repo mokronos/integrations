@@ -18,6 +18,10 @@ export const InputRound = Schema.Struct({
 })
 export type InputRound = typeof InputRound.Type
 
+/** What a call asks its caller before it can finish; `requestState` goes back with the answer. */
+export const InputQuestion = Schema.Struct({ inputRequests: InputRequests, requestState: Schema.String })
+export type InputQuestion = typeof InputQuestion.Type
+
 /** A round's answers, sent with the same call again. */
 export const InputAnswer = Schema.Struct({
   inputResponses: InputResponses,

@@ -293,5 +293,12 @@ export const gatewayMigrations: ReadonlyArray<Migration> = [
     statements: [
       "ALTER TABLE `gateway_pending_approval` ADD `failure` text;"
     ]
+  },
+  {
+    id: 27,
+    name: "0027_third_ultimo",
+    statements: [
+      "ALTER TABLE `gateway_pending_approval` ADD `question` text;"
+    ]
   }
 ]

@@ -35,8 +35,8 @@ export const ApprovalDecidedNotification = Schema.Struct({
   alias: Schema.String,
   tool: Schema.String,
   status: Schema.Literals(["approved", "denied", "expired"]),
-  /** What came of it: the approved call ran and succeeded or failed, or it never ran. */
-  outcome: Schema.Literals(["succeeded", "failed", "denied", "expired"]),
+  /** What came of it: the approved call succeeded, failed, or asked its caller something first; or it never ran. */
+  outcome: Schema.Literals(["succeeded", "failed", "input-required", "denied", "expired"]),
   decidedBy: Schema.NullOr(Schema.String),
   decidedAt: Schema.optional(Schema.String),
   approvalUrl: Schema.optional(Schema.String)
@@ -207,9 +207,11 @@ export const deliverDueApprovalNotifications = Effect.fn("Approval.deliverDueNot
           status: job.status,
           outcome:
             job.status === "approved"
-              ? job.failed
-                ? "failed"
-                : "succeeded"
+              ? job.asking
+                ? "input-required"
+                : job.failed
+                  ? "failed"
+                  : "succeeded"
               : job.status === "denied"
                 ? "denied"
                 : "expired",

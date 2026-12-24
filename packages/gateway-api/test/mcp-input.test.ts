@@ -4,6 +4,7 @@ import type { Scope } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client"
 import { createMcpHandler, fromJsonSchema, inputRequired, inputResponse, McpServer } from "@modelcontextprotocol/server"
+import { whenPresent } from "@integragents/contracts"
 import { BlobStore, defaultUrlPolicy, Egress, integrationLayer, temporarySqlLayer } from "@integragents/integrations"
 import { nativeConnect } from "@integragents/integrations/native-egress"
 import { gatewayStore, testEncryption, testServices } from "./fixtures.ts"
@@ -19,6 +20,7 @@ import {
   ToolName
 } from "./gateway.ts"
 import type { ConnectionRef, ProfileId } from "./gateway.ts"
+import { rawMcp } from "./http-support.ts"
 
 const JsonBody = Schema.Record(Schema.String, Schema.Json)
 const ToolText = Schema.Struct({
@@ -159,7 +161,26 @@ const setup = Effect.fnUntraced(function* (decision: "allow" | "require_approval
       )
       return { status: response.status, body: Schema.decodeUnknownSync(JsonBody)(await response.json()) }
     })
-  return { handle, store, secret, upstream, execute, tool: `${aliasForConnection(connection)}__greet` }
+  /** Decides or reads an approval: with the caller's key, or as the person signed in to the dashboard. */
+  const approvals = (
+    pathname: string,
+    init: { readonly dashboard: boolean; readonly body?: typeof Schema.Json.Type }
+  ) =>
+    Effect.promise(async () => {
+      const response = await handle(
+        new Request(`http://gateway.test/v1/approvals/${pathname}`, {
+          method: init.body === undefined ? "GET" : "POST",
+          headers: {
+            "content-type": "application/json",
+            ...whenPresent("authorization", init.dashboard ? undefined : `Bearer ${secret}`)
+          },
+          ...whenPresent("body", init.body === undefined ? undefined : JSON.stringify(init.body))
+        }),
+        init.dashboard ? { localSecret: secret } : undefined
+      )
+      return { status: response.status, body: Schema.decodeUnknownSync(JsonBody)(await response.json()) }
+    })
+  return { handle, store, secret, upstream, execute, approvals, tool: `${aliasForConnection(connection)}__greet` }
 })
 
 /**
@@ -326,6 +347,78 @@ describe("relaying an upstream server's input requests", () => {
         expect(answered.body["status"]).toBe("succeeded")
         expect(JSON.stringify(answered.body["result"])).toContain("hello Ada, from w")
         expect(upstream.runs).toEqual([{ who: "w" }, { who: "w" }])
+      })
+    ).pipe(Effect.provide(testServices))
+  )
+
+  it.effect("hands the question of a call approved in the dashboard to its caller, whose answer finishes it once", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { store, upstream, execute, approvals } = yield* setup("require_approval")
+        const frozen = yield* execute({ who: "w" })
+        expect(frozen.body["status"]).toBe("pending")
+        const id = String(frozen.body["approvalId"])
+
+        const approved = yield* approvals(`${id}/approve`, { dashboard: true, body: { arguments: { who: "edited" } } })
+        expect(approved.status).toBe(200)
+
+        const read = yield* approvals(id, { dashboard: false })
+        expect(read.body).toMatchObject({
+          status: "approved",
+          error: null,
+          question: { inputRequests: { name: { params: { message: "Your name?" } } } }
+        })
+        const collected = yield* execute({ who: "w" })
+        expect(collected.body).toMatchObject({ status: "input-required" })
+
+        const answer = {
+          inputResponses: { name: { action: "accept", content: { name: "Ada" } } },
+          requestState: String(collected.body["requestState"])
+        }
+        const answered = yield* execute({ who: "w" }, answer)
+        expect(answered.body["status"]).toBe("succeeded")
+        expect(JSON.stringify(answered.body["result"])).toContain("hello Ada, from edited")
+
+        const finished = yield* approvals(id, { dashboard: false })
+        expect(finished.body).toMatchObject({ status: "approved", question: null, result: answered.body["result"] })
+
+        const again = yield* execute({ who: "w" }, answer)
+        expect(again.body).toMatchObject({ status: "invalid", error: { field: "requestState" } })
+        expect(upstream.runs).toEqual([{ who: "edited" }, { who: "edited" }])
+        const audit = yield* store.listAudit(defaultTenantId, {})
+        expect(audit.filter((record) => record.outcome === "succeeded").map((record) => record.approval)).toEqual([
+          "approved"
+        ])
+      })
+    ).pipe(Effect.provide(testServices))
+  )
+
+  it.effect("puts the question of an approved call to a client that polls it as a task", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { handle, secret, upstream, approvals, tool } = yield* setup("require_approval")
+        const send = rawMcp(handle, secret, {
+          elicitation: { form: {} },
+          extensions: { "io.modelcontextprotocol/tasks": {} }
+        })
+        const resultOf = (reply: typeof JsonBody.Type) => Schema.decodeUnknownSync(JsonBody)(reply["result"])
+        const taskId = String(resultOf(yield* send("tools/call", { name: tool, arguments: { who: "w" } }))["taskId"])
+        yield* approvals(`${taskId}/approve`, { dashboard: true, body: {} })
+
+        const asking = resultOf(yield* send("tasks/get", { taskId }))
+        expect(asking["status"]).toBe("input_required")
+        const [key = ""] = Object.keys(Schema.decodeUnknownSync(JsonBody)(asking["inputRequests"]))
+        expect(asking["inputRequests"]).toMatchObject({ [key]: { params: { message: "Your name?" } } })
+
+        yield* send("tasks/update", {
+          taskId,
+          inputResponses: { [key]: { action: "accept", content: { name: "Ada" } } }
+        })
+
+        const done = resultOf(yield* send("tasks/get", { taskId }))
+        expect(done["status"]).toBe("completed")
+        expect(JSON.stringify(done["result"])).toContain("hello Ada, from w")
+        expect(upstream.runs).toHaveLength(2)
       })
     ).pipe(Effect.provide(testServices))
   )
