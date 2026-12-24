@@ -18,6 +18,16 @@ describe("asking a tool for its next page", () => {
     expect(nextPage(byCursor, {}, { items: [] }, undefined)).toEqual(Option.none())
   })
 
+  it("finds the cursor from the top of what `i` prints as well as from the result", () => {
+    const printed = Paging.make("cursor=result.next")
+
+    expect(nextPage(printed, {}, { next: "b" }, undefined)).toEqual(Option.some({ cursor: "b" }))
+    expect(nextPage(printed, {}, { next: "b", has_more: false }, undefined)).toEqual(Option.none())
+    expect(nextPage(printed, {}, { next: "outer", result: { next: "own" } }, undefined)).toEqual(
+      Option.some({ cursor: "own" })
+    )
+  })
+
   it("believes a result that says there is no next page, even when it still carries a cursor", () => {
     const next = (pageInfo: Record<string, string | boolean>) => nextPage(byCursor, {}, { pageInfo }, undefined)
 

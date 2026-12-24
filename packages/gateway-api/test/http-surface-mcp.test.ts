@@ -131,8 +131,7 @@ describe("gateway http surface", () => {
         { type: "text", text: '{"id":"message-1"}' },
         { type: "image", data: btoa("png bytes"), mimeType: "image/png" }
       ])
-      expect(client.getInstructions()).toContain('profile "support-agent"')
-      expect(client.getInstructions()).toContain("(user___sebastian___gmail___work)")
+      expect(client.getInstructions()).toContain("Tools are named `<connection alias>__<tool>`")
     }).pipe(Effect.provide(Layer.merge(testServices, BlobStore.temporaryLayer)))
   )
 

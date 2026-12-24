@@ -70,6 +70,8 @@ export const FallbackLayer = HttpApiBuilder.group(GatewayApi, "fallback", (handl
     return handlers
       .handle("unmatchedGet", () => unmatched(assets))
       .handle("unmatchedPost", () => unmatched(undefined))
+      .handle("unmatchedPut", () => unmatched(undefined))
+      .handle("unmatchedPatch", () => unmatched(undefined))
       .handle("unmatchedDelete", () => unmatched(undefined))
   })
 )
