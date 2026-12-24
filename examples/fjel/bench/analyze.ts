@@ -110,20 +110,23 @@ const Script = Schema.Struct({ code: Schema.String })
 
 const skillFile = /\.claude\/skills\//
 const looksThingsUp =
-  /\.claude\/skills\/|--help\b|\bhelp\b|\bi (?:tools|schema|integrations|connections|whoami|search|discover)\b/
-const usesTool = /(?:^|[\s(`$])(?:gh|fjel|i) [a-z]/
+  /\.claude\/skills\/|--help\b|\bhelp\b|\bi (?:tools|schema|integrations|connections|whoami|search|discover)\b|\\d|information_schema|\bsearch_objects\b|\bapi-resources\b/
+const usesTool = /(?:^|[\s(`$])(?:gh|fjel|i|psql|kubectl) [-a-z]/
 
 const isLearning = (call: Block): boolean => {
   if (call.name === "ToolSearch" || call.name === "Skill") return true
   if (call.name === "REPL") {
     return Option.exists(
       Schema.decodeUnknownOption(Script)(call.input),
-      ({ code }) => code.includes("searchTools") && !code.includes("mcp__")
+      ({ code }) =>
+        (code.includes("searchTools") && !code.includes("mcp__")) ||
+        (code.includes("search_objects") && !code.includes("execute_sql"))
     )
   }
   if (call.name === "Read") {
     return Option.exists(Schema.decodeUnknownOption(File)(call.input), ({ file_path }) => skillFile.test(file_path))
   }
+  if (call.name?.endsWith("search_objects") === true) return true
   if (call.name !== "Bash") return false
   return Option.exists(Schema.decodeUnknownOption(Bash)(call.input), ({ command }) => {
     const steps = command.split(/[;\n|]|&&/).filter((step) => usesTool.test(step) || looksThingsUp.test(step))
@@ -196,6 +199,8 @@ if (directory === undefined) throw new Error("name the directory the runs were w
 
 const graders = {
   "github-month": tasks["github-month"].grader(),
+  "postgres-month": tasks["postgres-month"].grader(),
+  "kubernetes-broken": tasks["kubernetes-broken"].grader(),
   "fjel-month": tasks["fjel-month"].grader(),
   "fjel-brakes": tasks["fjel-brakes"].grader()
 }
@@ -216,8 +221,9 @@ const mean = (values: ReadonlyArray<number>): number =>
   values.reduce((sum, value) => sum + value, 0) / Math.max(1, values.length)
 
 const summary = TaskId.literals.flatMap((task) =>
-  Mode.literals.map((mode) => {
+  Mode.literals.flatMap((mode) => {
     const group = runs.filter((run) => run.task === task && run.mode === mode)
+    if (group.length === 0) return []
     return {
       task,
       mode,
@@ -252,13 +258,15 @@ if (format === "--json") {
     }
   }
 } else {
-  console.log("task          mode      right  cost     time   peak    learn $   learn s  learn+failed requests")
+  console.log(
+    "task              mode            right  cost     time   peak    learn $   learn s  learn+failed requests"
+  )
   for (const row of summary) {
     const [, learn, failed] = row.phases
     console.log(
       [
-        row.task.padEnd(13),
-        row.mode.padEnd(8),
+        row.task.padEnd(17),
+        row.mode.padEnd(14),
         ` ${row.correct}/${row.runs}  `,
         `$${mean(row.totals.map((total) => total.dollars)).toFixed(3)}`,
         `${mean(row.totals.map((total) => total.seconds)).toFixed(0)}s`.padStart(6),

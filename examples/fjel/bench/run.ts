@@ -6,13 +6,15 @@
  * GitHub allows 30 searches a minute, so run github-month with --concurrency 1.
  * --checkout <dir> takes the `i` CLI and its skill from another checkout, to compare versions.
  *
- * Needs `gh` logged in, `tmux`, `bwrap`, `dist/fjel` (bun run build), the MCP server from `bun run mcp`, and a sandbox gateway
- * with both servers connected as `github` and `fjel`.
+ * Needs `gh` logged in, `psql`, `kubectl`, `tmux`, `bwrap`, `dist/fjel` (bun run build), `bun run mcp`, `bench/services.ts`, and a sandbox gateway
+ * with the servers connected as `github`, `postgres`, `kubernetes` and `fjel`.
  */
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import path from "node:path"
 import { parseArgs } from "node:util"
+import { Schema } from "effect"
+import { cluster, postgresUrl, serverUrls } from "./endpoints.ts"
 import { Mode, promptFor, TaskId, tasks } from "./tasks.ts"
 
 const { values } = parseArgs({
@@ -44,8 +46,32 @@ const servers = {
     url: "https://api.githubcopilot.com/mcp/readonly",
     headers: { Authorization: "Bearer ${GITHUB_TOKEN}" }
   },
+  postgres: { type: "http", url: serverUrls.postgres },
+  kubernetes: { type: "http", url: serverUrls.kubernetes },
   fjel: { type: "http", url: values["fjel-url"] }
 } as const
+
+const gateway = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Struct({ url: Schema.String, apiKey: Schema.String }))
+)(readFileSync(path.join(gatewayHome, "gateway.json"), "utf8"))
+const gatewayServer = {
+  type: "http",
+  url: `${gateway.url}/mcp`,
+  headers: { Authorization: "Bearer ${INTEGRATIONS_KEY}" }
+} as const
+
+/** Which MCP server a mode gives the agent: the tool's own, the gateway, or none. */
+const serverOf = {
+  native: "tool",
+  search: "tool",
+  cli: undefined,
+  code: "tool",
+  gateway: undefined,
+  "gateway-search": "gateway",
+  "gateway-code": "gateway"
+} as const satisfies Record<Mode, "tool" | "gateway" | undefined>
+
+const inCodeMode = (mode: Mode): boolean => mode === "code" || mode === "gateway-code"
 
 const installed = (name: string): string => {
   const found = Bun.which(name)
@@ -73,12 +99,15 @@ const prepare = (job: Job) => {
   const bin = path.join(directory, ".bin")
   rmSync(directory, { recursive: true, force: true })
   mkdirSync(bin, { recursive: true })
-  const usesMcp = job.mode === "native" || job.mode === "search" || job.mode === "code"
+  const server = serverOf[job.mode]
+  const mcpServers =
+    server === undefined
+      ? {}
+      : server === "gateway"
+        ? { integrations: gatewayServer }
+        : { [tool]: { ...servers[tool], alwaysLoad: job.mode === "native" } }
   const config = path.join(directory, ".mcp-bench.json")
-  writeFileSync(
-    config,
-    JSON.stringify({ mcpServers: usesMcp ? { [tool]: { ...servers[tool], alwaysLoad: job.mode === "native" } } : {} })
-  )
+  writeFileSync(config, JSON.stringify({ mcpServers }))
   if (job.mode === "cli" && tool === "fjel") symlinkSync(path.join(example, "dist/fjel"), path.join(bin, "fjel"))
   if (job.mode === "gateway") {
     const agent = path.join(checkout, "apps/cli/dist/i")
@@ -97,9 +126,32 @@ const prepare = (job: Job) => {
     ["ENABLE_TOOL_SEARCH", "true"],
     ["FJEL_DB", path.join(directory, ".fjel.sqlite")]
   ])
-  if (usesMcp && tool === "github") env.set("GITHUB_TOKEN", token)
+  if (server === "tool" && tool === "github") env.set("GITHUB_TOKEN", token)
+  if (server === "gateway") env.set("INTEGRATIONS_KEY", gateway.apiKey)
+  if (job.mode === "cli" && tool === "postgres") {
+    const { hostname, port, username, password, pathname } = new URL(postgresUrl)
+    for (const [name, value] of Object.entries({
+      PGHOST: hostname,
+      PGPORT: port,
+      PGUSER: username,
+      PGPASSWORD: password,
+      PGDATABASE: pathname.slice(1)
+    })) {
+      env.set(name, value)
+    }
+  }
+  if (job.mode === "cli" && tool === "kubernetes") {
+    const kubeconfig = path.join(directory, ".kubeconfig")
+    const configure = (...rest: ReadonlyArray<string>) =>
+      Bun.spawnSync(["kubectl", "config", "--kubeconfig", kubeconfig, ...rest])
+    configure("set-cluster", "company", `--server=${cluster}`)
+    configure("set-context", "company", "--cluster=company")
+    configure("use-context", "company")
+    copyFileSync(installed("kubectl"), path.join(bin, "kubectl"))
+    env.set("KUBECONFIG", kubeconfig)
+  }
   if (job.mode === "gateway") env.set("INTEGRATIONS_HOME", gatewayHome)
-  if (job.mode === "code") env.set("CLAUDE_CODE_EXPERIMENTAL_CODE_MODE", "1")
+  if (inCodeMode(job.mode)) env.set("CLAUDE_CODE_EXPERIMENTAL_CODE_MODE", "1")
   const session = crypto.randomUUID()
   const args = [
     `--model=${values.model}`,
@@ -107,7 +159,7 @@ const prepare = (job: Job) => {
     "--strict-mcp-config",
     `--mcp-config=${config}`,
     "--setting-sources=project",
-    `--allowedTools=Bash,Read,Write,Skill,mcp__${tool}__*`
+    `--allowedTools=Bash,Read,Write,Skill,mcp__${server === "gateway" ? "integrations" : tool}__*`
   ]
   const transcript = path.join(
     homedir(),
@@ -217,7 +269,7 @@ const worker = async (): Promise<void> => {
   for (let job = queue.shift(); job !== undefined; job = queue.shift()) {
     const { id, mode } = job
     const prepared = prepare(job)
-    const failure = await (mode === "code" ? interactive(job, prepared) : headless(prepared)).then(
+    const failure = await (inCodeMode(mode) ? interactive(job, prepared) : headless(prepared)).then(
       () => copyFileSync(prepared.transcript, path.join(out, `${id}.jsonl`)),
       (cause: Error) => cause
     )
