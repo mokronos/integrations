@@ -22,13 +22,7 @@ import { keys, useInvalidate, useMcpUrl, useMutation } from "@/lib/queries"
 import { toastError } from "@/lib/errors"
 
 /** Issues one app its own key, named after the app, so its calls are attributed and it can be cut off alone. */
-export function AddAppButton({
-  profile,
-  variant = "default"
-}: {
-  readonly profile: Profile
-  readonly variant?: "default" | "outline"
-}) {
+export function AddAppButton({ profile }: { readonly profile: Profile }) {
   const invalidate = useInvalidate()
   const mcpUrl = useMcpUrl().data
   const [open, setOpen] = useState(false)
@@ -49,15 +43,17 @@ export function AddAppButton({
 
   return (
     <Dialog open={open} onOpenChange={changeOpen}>
-      <DialogTrigger render={<Button size="sm" variant={variant} disabled={profile.revokedAt !== null} />}>
-        <KeyRound className="size-4" /> Add an app
+      <DialogTrigger render={<Button size="sm" variant="outline" disabled={profile.revokedAt !== null} />}>
+        <KeyRound className="size-4" /> Create a key
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{secret === undefined ? "Add an app with an API key" : "Copy this key now"}</DialogTitle>
+          <DialogTitle>
+            {secret === undefined ? "Create a key for an app without a browser" : "Copy this key now"}
+          </DialogTitle>
           <DialogDescription>
             {secret === undefined
-              ? "Each app gets its own key. Its calls show up under this name, and revoking it cuts off only this app."
+              ? "For servers, CI and scripts. Its calls show up under this name, and revoking it cuts off only this app."
               : "The gateway stores only its hash. The key cannot be shown again."}
           </DialogDescription>
         </DialogHeader>
@@ -74,7 +70,7 @@ export function AddAppButton({
               id="app-name"
               value={name}
               onChange={(event) => setName(event.target.value)}
-              placeholder="e.g. Claude Code"
+              placeholder="e.g. Nightly report"
               autoFocus
             />
           </form>

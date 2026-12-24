@@ -19,7 +19,6 @@ import type {
   ToolAnnotations
 } from "@modelcontextprotocol/server"
 import {
-  Alias,
   ApprovalId,
   asJson,
   describeError,
@@ -35,7 +34,8 @@ import {
   ToolName,
   Unauthorized,
   webCryptoLayer,
-  whenPresent
+  whenPresent,
+  whenPresentMap
 } from "@integragents/contracts"
 import type { InputRequests, Json, Profile, SubjectId, TenantId, ToolDecision } from "@integragents/contracts"
 import { Integrations, unrelayableInputMessage } from "@integragents/integrations"
@@ -54,13 +54,14 @@ import { Cause, Context, Effect, Exit, Fiber, Layer, ManagedRuntime, Option, Sch
 import { Headers, HttpTraceContext } from "effect/http"
 import type { HttpClient } from "effect/http"
 import {
-  agentTools,
+  agentToolsFor,
   approvalDescription,
   approvalForm,
   approvalInputKey,
   decodeApprovalAnswer,
   invokeTool
 } from "./mcp-tools.ts"
+import { qualifiedName } from "./agent-services.ts"
 import { outcomeResult, valueResult } from "./mcp-results.ts"
 import { relayedAnswers, relayedRequests } from "./mcp-rounds.ts"
 import { instructionsFor } from "./mcp-instructions.ts"
@@ -142,8 +143,6 @@ const outputSchemaOf = (schema: Json | undefined): StandardSchemaWithJSON<Json> 
   schema !== undefined && isJsonObject(schema) && schema["type"] === "object"
     ? declaredBySource(objectEntries(schema))
     : undefined
-
-const toolName = (alias: Alias, name: ToolName): string => `${alias}__${name}`
 
 /** The approval decision belongs in the description: the model reads that. */
 const describeEffectiveTool = (tool: {
@@ -228,6 +227,15 @@ const approvalPromptOf = (context: ServerContext): ApprovalPrompt => {
   })
 }
 
+/** What the human did with each question a retried request answers. */
+const answersOf = (context: ServerContext): McpCaller["answered"] =>
+  new Map(
+    Object.keys(context.mcpReq.inputResponses ?? {}).flatMap((key) => {
+      const answer = inputResponse(context.mcpReq.inputResponses, key)
+      return answer.kind === "elicit" ? [[key, answer.action] as const] : []
+    })
+  )
+
 /** An upstream server's input requests ride under their own prefix, apart from the gateway's own keys. */
 const upstreamInputPrefix = "upstream/"
 
@@ -286,8 +294,7 @@ const replyOf = (
     case "ask-url":
       return Effect.succeed(
         inputRequired({
-          inputRequests: { [output.key]: inputRequired.elicitUrl({ message: output.message, url: output.url }) },
-          ...whenPresent("requestState", output.requestState)
+          inputRequests: { [output.key]: inputRequired.elicitUrl({ message: output.message, url: output.url }) }
         })
       )
     case "input-required":
@@ -405,8 +412,7 @@ const callerFor = (principal: McpPrincipal, context: ServerContext): McpCaller =
     approvalPrompt: approvalPromptOf(context),
     interaction: interactionOf(context),
     elicitation: elicitationOf(context),
-    answered: new Set(Object.keys(context.mcpReq.inputResponses ?? {})),
-    requestState: Option.getOrUndefined(decodeRequestState(context.mcpReq.requestState())),
+    answered: answersOf(context),
     tasks: declaresExtension(context, tasksExtension)
   }
 }
@@ -417,7 +423,9 @@ const registerAgentTool = (server: McpServer, runtime: McpRuntime, principal: Mc
     {
       title: tool.title,
       description: tool.description,
-      inputSchema: checkedByGateway(tool.inputSchema)
+      annotations: tool.annotations,
+      inputSchema: checkedByGateway(tool.inputSchema),
+      ...whenPresentMap("outputSchema", tool.outputSchema, declaredBySource)
     },
     async (arguments_, context) => {
       const caller = callerFor(principal, context)
@@ -522,14 +530,8 @@ const serverFor = async (
   serveSkills(server, protocolRun(runtime), connections)
   serveTasks(server, protocolRun(runtime), (context) => callerFor(principal, context))
 
-  if (profile.mcpSurface === "discovery") {
-    for (const tool of agentTools) {
-      if (tool.capability === undefined || profile.capabilities.includes(tool.capability)) {
-        registerAgentTool(server, runtime, principal, tool)
-      }
-    }
-    return server
-  }
+  for (const tool of agentToolsFor(profile)) registerAgentTool(server, runtime, principal, tool)
+  if (profile.mcpSurface === "discovery") return server
 
   for (const tool of effective.filter((candidate) => listedFor(candidate, apps))) {
     const name = ToolName.make(tool.tool)
@@ -538,7 +540,7 @@ const serverFor = async (
         ? objectEntries(tool.inputSchema)
         : defaultInputSchema
     server.registerTool(
-      toolName(tool.alias, name),
+      qualifiedName(tool),
       {
         title: `${tool.title ?? tool.tool} (${tool.connection.integration} / ${tool.connection.name})`,
         ...whenPresent("description", describeEffectiveTool(tool)),
@@ -558,7 +560,7 @@ const serverFor = async (
         const caller = callerFor(principal, context)
         return resultOf(
           runtime,
-          { tool: toolName(tool.alias, name), caller, context },
+          { tool: qualifiedName(tool), caller, context },
           invokeTool(caller, {
             alias: tool.alias,
             tool: name,

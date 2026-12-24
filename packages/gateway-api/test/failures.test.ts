@@ -86,6 +86,7 @@ const setup = Effect.fnUntraced(function* (
       authorizeByState: () => Effect.sync((): undefined => undefined),
       captureTools: (session) => Effect.succeed(session),
       completeByState: () => Effect.sync((): undefined => undefined),
+      latest: () => Effect.succeed(undefined),
       stop: () => Effect.void
     }
   })

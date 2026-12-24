@@ -32,6 +32,7 @@ import {
 import type { Access, Principal } from "./identity.ts"
 
 export {
+  callerProfileId,
   currentSession,
   decidedBy,
   Forbidden,

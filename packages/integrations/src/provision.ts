@@ -10,6 +10,7 @@ type ClassifyServices = McpClient | SpecCache
 import { Integrations } from "./integrations.ts"
 import { AuthTemplateSlug } from "./catalog/ids.ts"
 import type { IntegrationFailure } from "./integrations.ts"
+import type { StorageError } from "./errors.ts"
 import {
   ConnectionName,
   EndpointClassification,
@@ -71,6 +72,20 @@ const named = (
   ...whenPresent("slug", options.slug)
 })
 
+/** The classification under its own slug, or a numbered one when another endpoint holds that. */
+const underFreeSlug = Effect.fn("Integrations.underFreeSlug")(function* (
+  classification: EndpointClassification
+): Effect.fn.Return<EndpointClassification, StorageError, Integrations> {
+  const host = yield* Integrations
+  const holders = new Map((yield* host.listIntegrations()).map((held) => [String(held.slug), held.displayUrl]))
+  const usable = (slug: string) =>
+    !holders.has(slug) || (holders.get(slug) ?? classification.endpoint) === classification.endpoint
+  if (usable(classification.slug)) return classification
+  let suffix = 2
+  while (!usable(`${classification.slug}_${suffix}`)) suffix += 1
+  return { ...classification, slug: `${classification.slug}_${suffix}` }
+})
+
 const ensureConnection = Effect.fn("Integrations.ensureConnection")(function* (
   integration: Integration,
   connectionName: ConnectionName
@@ -96,7 +111,8 @@ export const provisionIntegration = Effect.fn("Integrations.provision")(function
   options: DiscoverIntegrationsOptions = {}
 ): Effect.fn.Return<IntegrationDiscovery, IntegrationFailure | DiscoveryFailed, Integrations | ClassifyServices> {
   const host = yield* Integrations
-  const classification = named(yield* classify(url), options)
+  const described = named(yield* classify(url), options)
+  const classification = options.slug === undefined ? yield* underFreeSlug(described) : described
   const integration = yield* installClassified(classification)
   const connectionName = ConnectionName.make(options.connection ?? "default")
   const connected = yield* ensureConnection(integration, connectionName)

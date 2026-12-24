@@ -1,4 +1,12 @@
-import { AuthMethod, OAuthSessionState, SubjectId, TenantId, userOwner, whenPresent } from "@integragents/contracts"
+import {
+  AuthMethod,
+  OAuthSessionState,
+  ProfileId,
+  SubjectId,
+  TenantId,
+  userOwner,
+  whenPresent
+} from "@integragents/contracts"
 
 import { Clock, Context, Deferred, Effect, Exit, Schema, Scope } from "effect"
 import type { SqlClient } from "effect/sql"
@@ -20,6 +28,8 @@ export const OAuthSessionRequest = Schema.Struct({
   authMethod: AuthMethod,
   timeoutMs: Schema.optional(Schema.Number),
   bindingTenant: Schema.optional(TenantId),
+  /** The profile whose app asked for the connection; a new connection's tools join it. */
+  requestedBy: Schema.optional(ProfileId),
   /** The person this flow connects for. Set at start, so a leaked URL can only ever finish their connection. */
   subject: Schema.optional(SubjectId),
   /** The connection did not exist when the flow started; re-authorizing one leaves profiles as they are. */
@@ -59,9 +69,25 @@ const failedState = (failure: FlowFailure, integration: string): Effect.Effect<O
   return Effect.succeed({ status: "failed", message: error.message, error })
 }
 
+/** A connection some profile's app asked for. */
+export interface RequestedConnection {
+  readonly requestedBy: ProfileId
+  readonly integration: string
+  readonly connection: string
+}
+
+const asksFor =
+  (wanted: RequestedConnection) =>
+  (session: OAuthSession): boolean =>
+    session.request.requestedBy === wanted.requestedBy &&
+    session.integration === wanted.integration &&
+    session.connection === wanted.connection
+
 export interface OAuthSessionStore {
   put(session: OAuthSession): Effect.Effect<void, OAuthSessionError>
   get(id: string): Effect.Effect<OAuthSession | undefined, OAuthSessionError>
+  /** The latest session a profile's app started for this connection. */
+  latest(wanted: RequestedConnection): Effect.Effect<OAuthSession | undefined, OAuthSessionError>
   putState(state: string, sessionId: string): Effect.Effect<void, OAuthSessionError>
   findState(state: string): Effect.Effect<string | undefined, OAuthSessionError>
   deleteState(state: string): Effect.Effect<void, OAuthSessionError>
@@ -81,6 +107,16 @@ const decodeStoredSessions = Schema.decodeUnknownEffect(Schema.Array(StoredSessi
 const StateOwnerRow = Schema.Struct({ session_id: Schema.String, created_at: Schema.Number })
 const decodeStateOwners = Schema.decodeUnknownEffect(Schema.Array(StateOwnerRow))
 const encodeRequestJson = Schema.encodeSync(Schema.fromJsonString(OAuthSessionRequest))
+
+const sessionOf = (row: typeof StoredSessionRow.Type): OAuthSession => ({
+  id: row.id,
+  integration: row.integration,
+  connection: row.connection_name,
+  request: row.request_json,
+  ...whenPresent("bindingTenant", row.request_json.bindingTenant),
+  ...whenPresent("subject", row.request_json.subject),
+  state: row.status_json
+})
 
 /**
  * Sessions in the gateway's own tables, so a flow started on one instance
@@ -132,15 +168,23 @@ export const sqlOAuthSessionStore = (sql: SqlClient.SqlClient): OAuthSessionStor
           const row = rows[0]
           if (row === undefined) return undefined
           if ((yield* Clock.currentTimeMillis) - row.created_at > sessionTtlMs) return undefined
-          return {
-            id: row.id,
-            integration: row.integration,
-            connection: row.connection_name,
-            request: row.request_json,
-            ...whenPresent("bindingTenant", row.request_json.bindingTenant),
-            ...whenPresent("subject", row.request_json.subject),
-            state: row.status_json
-          } satisfies OAuthSession
+          return sessionOf(row)
+        })
+      ),
+
+    latest: (wanted) =>
+      operation(
+        "latest",
+        Effect.gen(function* () {
+          const rows = yield* decodeStoredSessions(
+            yield* sql.unsafe(
+              `SELECT id, integration, connection_name, status_json, request_json, created_at
+         FROM gateway_oauth_session WHERE integration = ? AND connection_name = ? AND created_at > ?
+         ORDER BY created_at DESC`,
+              [wanted.integration, wanted.connection, (yield* Clock.currentTimeMillis) - sessionTtlMs]
+            )
+          )
+          return rows.map(sessionOf).find(asksFor(wanted))
         })
       ),
 
@@ -187,6 +231,8 @@ export interface OAuthSessions {
     client: { readonly clientId: string; readonly clientSecret?: string }
   ): Effect.Effect<OAuthSession | undefined, OAuthSessionError | OAuthFlowError>
   get(id: string): Effect.Effect<OAuthSession | undefined, OAuthSessionError>
+  /** The latest session a profile's app started for this connection. */
+  latest(wanted: RequestedConnection): Effect.Effect<OAuthSession | undefined, OAuthSessionError>
   /**
    * Authorizes the connection `state` belongs to with every parameter its callback carried. A session that comes back
    * `connected` has no tools yet: `captureTools` reads them, for which nobody has to wait.
@@ -225,6 +271,7 @@ const inMemoryStore = (): OAuthSessionStore & { clear(): void } => {
         sessions.set(session.id, session)
       }),
     get: (id) => Effect.sync(() => sessions.get(id)),
+    latest: (wanted) => Effect.sync(() => [...sessions.values()].findLast(asksFor(wanted))),
     putState: (state, sessionId) =>
       Effect.sync(() => {
         flowsByState.set(state, sessionId)
@@ -438,6 +485,7 @@ export const createOAuthSessions = (
           authMethod: input.authMethod,
           ...whenPresent("timeoutMs", input.timeoutMs),
           ...whenPresent("bindingTenant", input.bindingTenant),
+          ...whenPresent("requestedBy", input.requestedBy),
           ...whenPresent("subject", input.subject),
           ...whenPresent("newConnection", input.newConnection)
         },
@@ -458,6 +506,7 @@ export const createOAuthSessions = (
     }),
 
     get: (id) => store.get(id),
+    latest: (wanted) => store.latest(wanted),
 
     authorizeByState,
     captureTools,

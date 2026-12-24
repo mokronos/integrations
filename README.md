@@ -403,23 +403,27 @@ An application that wants the gateway inside its own process embeds
 
 MCP clients connect to the Streamable HTTP endpoint at `/mcp` and send their
 gateway API key as a bearer token, or authorize through MCP OAuth and pick a
-profile. What the server advertises depends on the profile's MCP surface, set
-in the dashboard. Calls are attributed to the key or OAuth application and to
+profile. What the server advertises depends on the profile's settings, made in
+the dashboard. Calls are attributed to the key or OAuth application and to
 the name the MCP client reports about itself.
 
-With the `tools` surface the server exposes that profile's tools under
+**Finding tools.** By default the server lists that profile's tools under
 `<connection-alias>__<tool-name>`, so tools from multiple enabled connections
-remain distinct. A connection alias spells out the whole reference —
-`org___github___work`, or `user___sebastian___github___work` for a connection
-held on one person's behalf — so no two connections can share one.
+remain distinct, and leaves searching them and composing them in code to the
+app. A connection alias spells out the whole reference — `org___github___work`,
+or `user___sebastian___github___work` for a connection held on one person's
+behalf — so no two connections can share one. For an app that loads every tool
+into the conversation, a profile can serve `search_tools`, `describe_tools`,
+`call_tool`, and `check_approval` instead.
 
-With the `discovery` surface it instead offers the `i` CLI's own commands as
-tools: `search`, `discover`, `integrations`, `connect`, `oauth_status`,
-`connections`, `disconnect`, `tools`, `schema`, `execute`, `validate`, and
-`approval`. An agent that speaks MCP can therefore find an integration,
-authorize it, and call it without a terminal. The provisioning ones appear only
-for keys that hold `provision_connections`. Each runs the same gateway operation
-the matching HTTP route runs, so the two surfaces cannot drift apart.
+**Connecting services.** Either way, a profile that holds `provision_connections`
+also gets `search_services` and `connect_service`. An agent that lacks a service
+finds it, asks to connect it, and its user signs in through the browser; the
+agent is then told which tools it gained, and can call them right away with
+`call_tool` when its app does not refresh its tool list. The agent never carries
+a credential: a service that takes a key sends the user to the dashboard to enter
+it. A connection some other profile made is not the agent's to take either; its
+user has to allow it there.
 
 Two things stay CLI-only for now: a tool result carrying a blob handle comes
 back as the handle rather than the bytes, and local file arguments are refused

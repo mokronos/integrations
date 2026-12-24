@@ -148,7 +148,7 @@ export const createProfile = async (input: {
   readonly name: string
   readonly copyFrom?: ProfileId
   readonly tools?: ReadonlyArray<ProfileToolInput>
-  readonly includeNewTools?: boolean
+  readonly capabilities?: ReadonlyArray<ProfileCapability>
 }) => await run(endpoints.administrative.createProfile({ payload: input }))
 
 export const renameProfile = async (id: ProfileId, name: string) =>

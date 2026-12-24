@@ -12,7 +12,7 @@ import {
 import type { Attachment, BlobHandle, BlobId, JsonEncodable } from "@integragents/contracts"
 import { BlobStore } from "@integragents/integrations"
 
-import { sessionLink } from "./mcp-tools.ts"
+import { sessionLink } from "./agent-services.ts"
 import type { CallOutcome } from "./mcp-tools.ts"
 
 /** Media up to this size travels inline, where the model sees it; larger bytes are linked. */

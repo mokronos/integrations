@@ -1,0 +1,358 @@
+import { describe, expect, it } from "@effect/vitest"
+import { Effect, Layer, Schema } from "effect"
+import { FetchHttpClient } from "effect/http"
+import path from "node:path"
+import { createMcpHandler, fromJsonSchema, McpServer } from "@modelcontextprotocol/server"
+import { BlobStore, defaultUrlPolicy, Egress } from "@integragents/integrations"
+import type { IntegrationServices } from "@integragents/integrations"
+import { nativeConnect } from "@integragents/integrations/native-egress"
+import { temporaryDirectory, testEncryption, testServices } from "./fixtures.ts"
+import {
+  createGatewayHandler,
+  defaultTenantId,
+  gatewayCoreLayer,
+  GatewayEvents,
+  GatewayStoreService,
+  generateApiKey,
+  libsqlLayer,
+  newProfileId,
+  OAuthFlowSessions
+} from "./gateway.ts"
+import { mcpClient, mcpJson } from "./http-support.ts"
+
+const publicUrl = "http://gateway.test"
+
+/** How a service lets callers in: anyone, whoever signs in, or whoever holds its key. */
+type Entry = "open" | "oauth" | "key"
+
+const signedIn = "Bearer signed-in"
+const keyed = "Bearer service-key"
+
+const metadataOf = (origin: string, pathname: string): Response | undefined => {
+  switch (pathname) {
+    case "/resource":
+      return Response.json({ resource: `${origin}/mcp`, authorization_servers: [origin] })
+    case "/.well-known/oauth-authorization-server":
+      return Response.json({
+        issuer: origin,
+        authorization_endpoint: `${origin}/authorize`,
+        token_endpoint: `${origin}/token`,
+        registration_endpoint: `${origin}/register`,
+        response_types_supported: ["code"],
+        code_challenge_methods_supported: ["S256"],
+        token_endpoint_auth_methods_supported: ["none"]
+      })
+    case "/register":
+      return Response.json(
+        { client_id: "client", redirect_uris: [], token_endpoint_auth_method: "none" },
+        { status: 201 }
+      )
+    case "/token":
+      return Response.json({ access_token: "signed-in", token_type: "Bearer" })
+    default:
+      return undefined
+  }
+}
+
+/** An outside service: an MCP server with one tool that reads and one that writes. */
+const service = (entry: Entry) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const mcp = createMcpHandler(() => {
+        const server = new McpServer({ name: "Notes", version: "1" })
+        const inputSchema = fromJsonSchema<Record<string, never>>({ type: "object", properties: {} })
+        server.registerTool(
+          "list_notes",
+          { description: "Lists the notes", inputSchema, annotations: { readOnlyHint: true } },
+          async () => ({ content: [{ type: "text", text: "milk" }] })
+        )
+        server.registerTool("add_note", { description: "Adds a note", inputSchema }, async () => ({
+          content: [{ type: "text", text: "added" }]
+        }))
+        return server
+      })
+      return Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch: (request) => {
+          const { origin, pathname } = new URL(request.url)
+          const wanted = entry === "oauth" ? signedIn : keyed
+          if (pathname === "/mcp" && entry !== "open" && request.headers.get("authorization") !== wanted) {
+            const challenge = entry === "oauth" ? `Bearer resource_metadata="${origin}/resource"` : "Bearer"
+            return new Response(null, { status: 401, headers: { "www-authenticate": challenge } })
+          }
+          if (pathname === "/mcp") return mcp.fetch(request)
+          const metadata = entry === "oauth" ? metadataOf(origin, pathname) : undefined
+          return metadata ?? new Response("Not found", { status: 404 })
+        }
+      })
+    }),
+    (server) => Effect.promise(() => server.stop(true))
+  ).pipe(Effect.map((server) => `http://127.0.0.1:${server.port}/mcp`))
+
+const core = Layer.unwrap(
+  Effect.map(temporaryDirectory("gateway-connect-"), (directory) =>
+    gatewayCoreLayer({
+      encryption: testEncryption,
+      blobs: BlobStore.sqlLayer,
+      maintenance: false,
+      publicUrlOf: () => publicUrl
+    }).pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          libsqlLayer(path.join(directory, "gateway.sqlite")),
+          Egress.layer(defaultUrlPolicy, nativeConnect(defaultUrlPolicy))
+        )
+      )
+    )
+  )
+).pipe(Layer.provideMerge(testServices))
+
+/** A registry that lists one service, by a name its URL does not hint at. */
+const registry = (url: string) =>
+  Effect.acquireRelease(
+    Effect.sync(() =>
+      Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch: () =>
+          Response.json({
+            results: [
+              {
+                name: "Shared Lists",
+                domain: "sharedlists.example",
+                description: "Lists for a team.",
+                surfaces: [{ kind: "mcp", slug: "sharedlists", url }]
+              }
+            ]
+          })
+      })
+    ),
+    (server) => Effect.promise(() => server.stop(true))
+  ).pipe(Effect.map((server) => `http://127.0.0.1:${server.port}`))
+
+const unreachable = "http://127.0.0.1:1"
+
+const gateway = Effect.fnUntraced(function* (registryUrl: string = unreachable) {
+  const store = yield* GatewayStoreService
+  const integrationServices = yield* Effect.context<IntegrationServices>()
+  const { handle } = createGatewayHandler({
+    events: yield* GatewayEvents,
+    httpClient: FetchHttpClient.layer,
+    store,
+    integrationServices,
+    retentionDays: 30,
+    oauth: yield* OAuthFlowSessions,
+    dashboardUrl: () => publicUrl,
+    registryUrl
+  })
+  /** A profile whose agent may connect services, and takes no tools it did not ask for. */
+  const agent = Effect.fnUntraced(function* (name: string) {
+    const profile = yield* store.createProfile({
+      id: yield* newProfileId,
+      tenantId: defaultTenantId,
+      name,
+      capabilities: ["provision_connections"],
+      tools: []
+    })
+    const key = yield* generateApiKey
+    yield* store.addApiKey({ id: key.id, profileId: profile.id, name, hash: key.hash })
+    return { profile, secret: key.secret }
+  })
+  /** The user, at the provider: approves, and follows the redirect back to the gateway. */
+  const signIn = async (link: string): Promise<void> => {
+    const state = new URL(link).searchParams.get("state") ?? ""
+    const callback = new URL("/v1/oauth/callback", publicUrl)
+    callback.searchParams.set("state", state)
+    callback.searchParams.set("code", "approved")
+    const landed = await handle(new Request(callback))
+    expect(landed.status).toBe(200)
+  }
+  return { store, handle, agent, signIn }
+})
+
+const Connection = Schema.Struct({
+  status: Schema.String,
+  service: Schema.String,
+  url: Schema.optional(Schema.String),
+  tools: Schema.optional(Schema.Array(Schema.Struct({ name: Schema.String, needsApproval: Schema.Boolean })))
+})
+const decodeConnection = Schema.decodeUnknownSync(Connection)
+
+const decodeSearch = Schema.decodeUnknownSync(
+  Schema.Struct({
+    known: Schema.Array(Schema.Struct({ service: Schema.String, description: Schema.String })),
+    found: Schema.Array(Schema.Struct({ url: Schema.String }))
+  })
+)
+
+const toolsOn = (alias: string) => [
+  { name: `${alias}__add_note`, needsApproval: true },
+  { name: `${alias}__list_notes`, needsApproval: false }
+]
+
+const sorted = (connection: typeof Connection.Type) =>
+  [...(connection.tools ?? [])].toSorted((left, right) => left.name.localeCompare(right.name))
+
+describe("an agent connecting a service", () => {
+  it.effect("signs its user in through the browser and calls the new tools without reconnecting", () =>
+    Effect.gen(function* () {
+      const url = yield* service("oauth")
+      const { agent, handle, signIn } = yield* gateway()
+      const { secret } = yield* agent("coder")
+      const asked: Array<string> = []
+      const client = yield* mcpClient(handle, secret, {
+        action: "accept",
+        asked,
+        modes: { form: false, url: true },
+        open: signIn
+      })
+
+      const connected = decodeConnection(yield* mcpJson(client, "connect_service", { service: url }))
+
+      expect(asked).toHaveLength(1)
+      expect(connected.status).toBe("connected")
+      const alias = sorted(connected)[0]?.name.replace("__add_note", "") ?? ""
+      expect(sorted(connected)).toEqual(toolsOn(alias))
+      const read = yield* Effect.promise(() =>
+        client.callTool({ name: "call_tool", arguments: { name: `${alias}__list_notes` } })
+      )
+      expect(read.content).toMatchObject([{ type: "text", text: expect.stringContaining("milk") }])
+      const listed = (yield* Effect.promise(() => client.listTools())).tools.map((tool) => tool.name)
+      expect(listed).toContain(`${alias}__list_notes`)
+    }).pipe(Effect.provide(core))
+  )
+
+  it.effect("hands an app that cannot show links the link, and waits for the user when called again", () =>
+    Effect.gen(function* () {
+      const url = yield* service("oauth")
+      const { agent, handle, signIn } = yield* gateway()
+      const { secret } = yield* agent("coder")
+      const client = yield* mcpClient(handle, secret)
+
+      const waiting = decodeConnection(yield* mcpJson(client, "connect_service", { service: url }))
+      expect(waiting).toMatchObject({ status: "waiting_for_user", url: expect.stringContaining("/authorize?") })
+
+      const [connected] = yield* Effect.all(
+        [
+          mcpJson(client, "connect_service", { service: waiting.service, wait: true }),
+          Effect.promise(() => signIn(waiting.url ?? ""))
+        ],
+        { concurrency: "unbounded" }
+      )
+      expect(decodeConnection(connected).status).toBe("connected")
+      expect(sorted(decodeConnection(connected))).toHaveLength(2)
+    }).pipe(Effect.provide(core))
+  )
+
+  it.effect("connects a service without a login at once, for the profile that asked and no other", () =>
+    Effect.gen(function* () {
+      const url = yield* service("open")
+      const { agent, handle, store } = yield* gateway()
+      const asking = yield* agent("coder")
+      const other = yield* agent("bystander")
+      const client = yield* mcpClient(handle, asking.secret)
+
+      const connected = decodeConnection(yield* mcpJson(client, "connect_service", { service: url }))
+
+      expect(connected.status).toBe("connected")
+      expect(yield* store.listProfileTools(asking.profile.id)).toHaveLength(2)
+      expect(yield* store.listProfileTools(other.profile.id)).toEqual([])
+    }).pipe(Effect.provide(core))
+  )
+
+  it.effect("finds a service it already has by the name the registry gives it", () =>
+    Effect.gen(function* () {
+      const url = yield* service("open")
+      const { agent, handle } = yield* gateway(yield* registry(url))
+      const { secret } = yield* agent("coder")
+      const client = yield* mcpClient(handle, secret)
+      const search = Effect.map(mcpJson(client, "search_services", { query: "shared lists" }), decodeSearch)
+
+      const before = yield* search
+      const connected = decodeConnection(yield* mcpJson(client, "connect_service", { service: url }))
+      const after = yield* search
+
+      expect(before).toEqual({ known: [], found: [{ url }] })
+      expect(after).toEqual({ known: [{ service: connected.service, description: "Lists for a team." }], found: [] })
+    }).pipe(Effect.provide(core))
+  )
+
+  it.effect("tells two services on one host apart, and finds each again by its URL", () =>
+    Effect.gen(function* () {
+      const [first, second] = yield* Effect.all([service("open"), service("open")])
+      const { agent, handle } = yield* gateway()
+      const { secret } = yield* agent("coder")
+      const client = yield* mcpClient(handle, secret)
+      const connect = (url: string) =>
+        Effect.map(mcpJson(client, "connect_service", { service: url }), (result) => decodeConnection(result).service)
+
+      const one = yield* connect(first)
+      const two = yield* connect(second)
+
+      expect(two).not.toBe(one)
+      expect([yield* connect(first), yield* connect(second)]).toEqual([one, two])
+    }).pipe(Effect.provide(core))
+  )
+
+  it.effect("sends the user to allow a connection the profile did not make, instead of taking it", () =>
+    Effect.gen(function* () {
+      const url = yield* service("oauth")
+      const { agent, handle, signIn, store } = yield* gateway()
+      const owner = yield* agent("owner")
+      const other = yield* agent("bystander")
+      const ownerClient = yield* mcpClient(handle, owner.secret, {
+        action: "accept",
+        asked: [],
+        modes: { form: false, url: true },
+        open: signIn
+      })
+      const { service: slug } = decodeConnection(yield* mcpJson(ownerClient, "connect_service", { service: url }))
+
+      const client = yield* mcpClient(handle, other.secret)
+      const known = yield* mcpJson(client, "search_services", { query: slug })
+      expect(known["known"]).toMatchObject([
+        { service: slug, accounts: [{ account: "default", status: "not_allowed" }] }
+      ])
+      const refused = decodeConnection(yield* mcpJson(client, "connect_service", { service: slug }))
+
+      expect(refused).toMatchObject({
+        status: "waiting_for_user",
+        url: `${publicUrl}/integrations/${slug}?allow=${other.profile.id}&account=default`
+      })
+      expect(yield* store.listProfileTools(other.profile.id)).toEqual([])
+    }).pipe(Effect.provide(core))
+  )
+
+  it.effect("sends the user to the dashboard for a service that takes a key, and takes none itself", () =>
+    Effect.gen(function* () {
+      const url = yield* service("key")
+      const { agent, handle } = yield* gateway()
+      const { secret, profile } = yield* agent("coder")
+      const client = yield* mcpClient(handle, secret)
+
+      const waiting = decodeConnection(yield* mcpJson(client, "connect_service", { service: url }))
+
+      expect(waiting).toMatchObject({
+        status: "waiting_for_user",
+        url: `${publicUrl}/integrations/${waiting.service}?allow=${profile.id}&account=default`
+      })
+    }).pipe(Effect.provide(core))
+  )
+
+  it.effect("starts nothing once the user declined", () =>
+    Effect.gen(function* () {
+      const url = yield* service("oauth")
+      const { agent, handle, store } = yield* gateway()
+      const { secret, profile } = yield* agent("coder")
+      const asked: Array<string> = []
+      const client = yield* mcpClient(handle, secret, { action: "decline", asked, modes: { form: false, url: true } })
+
+      const declined = decodeConnection(yield* mcpJson(client, "connect_service", { service: url }))
+
+      expect(declined.status).toBe("declined")
+      expect(asked).toHaveLength(1)
+      expect(yield* store.listProfileTools(profile.id)).toEqual([])
+    }).pipe(Effect.provide(core))
+  )
+})

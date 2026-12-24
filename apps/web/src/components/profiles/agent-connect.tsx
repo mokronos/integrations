@@ -66,7 +66,7 @@ function SnippetField({ snippet }: { readonly snippet: Snippet }) {
   return <CopyField value={snippet.value} label={snippet.label} multiline={snippet.value.includes("\n")} />
 }
 
-function ApiKeyAlternative({ snippet }: { readonly snippet: Snippet }) {
+export function ApiKeyAlternative({ snippet }: { readonly snippet: Snippet }) {
   return (
     <details className="group pt-1">
       <summary className="text-muted-foreground hover:text-foreground flex w-fit cursor-pointer list-none items-center gap-1 text-xs [&::-webkit-details-marker]:hidden">

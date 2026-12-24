@@ -257,6 +257,7 @@ export const setup = Effect.fnUntraced(function* (
     /** Grant the tool on the delegation template instead of sebastian's connection. */
     readonly template?: boolean
     readonly oauthStart?: OAuthSessions["start"]
+    readonly oauthLatest?: OAuthSessions["latest"]
     readonly oauthIntegrations?: ReadonlyArray<string>
     readonly reviewer?: ApprovalReviewer["Service"]
     readonly execution?: ToolExecution
@@ -312,6 +313,7 @@ export const setup = Effect.fnUntraced(function* (
       start: options.oauthStart ?? (() => Effect.die(new Error("not used"))),
       provideClient: () => Effect.sync((): undefined => undefined),
       get: () => Effect.sync((): undefined => undefined),
+      latest: options.oauthLatest ?? (() => Effect.succeed(undefined)),
       authorizeByState: () => Effect.sync((): undefined => undefined),
       captureTools: (session) => Effect.succeed(session),
       completeByState: () => Effect.sync((): undefined => undefined),
@@ -431,6 +433,8 @@ export const mcpClient = Effect.fnUntraced(function* (
     readonly modes?: { readonly form: boolean; readonly url: boolean }
     /** The links URL elicitations asked the human to open. */
     readonly opened?: Array<string>
+    /** What the human does with such a link, while the client's call is already being answered. */
+    readonly open?: (url: string) => Promise<void>
   }
 ) {
   const transport = new StreamableHTTPClientTransport(new URL("http://gateway.test/mcp"), {
@@ -456,7 +460,10 @@ export const mcpClient = Effect.fnUntraced(function* (
       if (elicitation !== undefined) {
         client.setRequestHandler("elicitation/create", async (request) => {
           elicitation.asked.push(request.params.message)
-          if (request.params.mode === "url") elicitation.opened?.push(request.params.url)
+          if (request.params.mode === "url") {
+            elicitation.opened?.push(request.params.url)
+            void elicitation.open?.(request.params.url)
+          }
           return elicitation.action === "accept"
             ? { action: "accept", content: elicitation.content ?? {} }
             : { action: elicitation.action }

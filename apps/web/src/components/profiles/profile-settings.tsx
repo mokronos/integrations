@@ -7,8 +7,8 @@ import {
   ApprovalMethod,
   McpSurface,
   type ApprovalDestinationId,
-  type Profile,
-  type ProfileCapability
+  ProfileCapability,
+  type Profile
 } from "@integragents/contracts"
 
 import { Button } from "@/components/ui/button"
@@ -40,14 +40,15 @@ const mcpSurfaceOptions: ReadonlyArray<{
 }> = [
   {
     value: "tools",
-    label: "Tools",
-    description: "Every enabled tool appears as its own MCP tool. Best for agents that just need to do work."
+    label: "Every tool in the app's list",
+    description:
+      "Right for apps that search their own tools or write code against them, such as Claude Code, Codex and OpenCode."
   },
   {
     value: "discovery",
-    label: "Discovery",
+    label: "Through the gateway's search",
     description:
-      "The CLI's commands as MCP tools: search, connect, tools, schema, execute, approval. Best for agents that set up integrations themselves."
+      "The app sees four tools to search, describe and call the rest. For apps that load every tool into the conversation, when this profile has many."
   }
 ]
 
@@ -74,22 +75,29 @@ const approvalMethodOptions: ReadonlyArray<{
   }
 ]
 
-const capabilityOptions: ReadonlyArray<{
-  readonly value: ProfileCapability
+function Toggle({
+  label,
+  description,
+  checked,
+  disabled,
+  onChange
+}: {
   readonly label: string
   readonly description: string
-}> = [
-  {
-    value: "provision_connections",
-    label: "Connect services",
-    description: "Its apps may discover integrations and add or remove connections."
-  },
-  {
-    value: "administer_gateway",
-    label: "Administer the gateway",
-    description: "Its apps may manage profiles, keys, approvals, and the activity log."
-  }
-]
+  readonly checked: boolean
+  readonly disabled: boolean
+  readonly onChange: (checked: boolean) => void
+}) {
+  return (
+    <label className="flex items-start gap-3">
+      <Switch checked={checked} onCheckedChange={onChange} disabled={disabled} />
+      <span className="text-sm">
+        {label}
+        <span className="text-muted-foreground block text-xs">{description}</span>
+      </span>
+    </label>
+  )
+}
 
 function Setting({
   title,
@@ -161,10 +169,18 @@ function SettingsForm({
   const groupWindowMinutes = decodeGroupWindow(groupWindow)
   const disabled = profile.revokedAt !== null
 
+  const setCapability = (capability: ProfileCapability, held: boolean) =>
+    setCapabilities((current) => {
+      const next = new Set(current)
+      if (held) next.add(capability)
+      else next.delete(capability)
+      return next
+    })
+
   const save = useMutation({
     mutationFn: async () => {
       await gateway.updateProfileSettings(profile.id, {
-        capabilities: capabilityOptions.map((option) => option.value).filter((value) => capabilities.has(value)),
+        capabilities: ProfileCapability.literals.filter((value) => capabilities.has(value)),
         approvalMethod,
         mcpSurface,
         approvalGroupWindowMinutes: groupWindowMinutes ?? profile.approvalGroupWindowMinutes,
@@ -186,16 +202,35 @@ function SettingsForm({
         <CardDescription>Shared by every app that uses this profile.</CardDescription>
       </CardHeader>
       <CardContent>
-        <Setting title="New services" description="What happens to the tools of a service connected later.">
-          <label className="flex items-start gap-3">
-            <Switch checked={includeNewTools} onCheckedChange={setIncludeNewTools} disabled={disabled} />
-            <span className="text-sm">
-              Turn them on with their defaults
-              <span className="text-muted-foreground block text-xs">
-                Read-only tools run immediately, the rest ask. Off means you turn each tool on yourself.
-              </span>
-            </span>
-          </label>
+        <Setting title="New services" description="How this profile gets tools it does not have yet.">
+          <Toggle
+            label="Agents can connect services"
+            description="An agent that lacks a service finds it and asks you to sign in. What it connects joins this profile: tools that only read run directly, the rest ask."
+            checked={capabilities.has("provision_connections")}
+            disabled={disabled}
+            onChange={(checked) => setCapability("provision_connections", checked)}
+          />
+          <Toggle
+            label="Also take services connected elsewhere"
+            description="Turns on what you or another profile connects later, with the same defaults."
+            checked={includeNewTools}
+            disabled={disabled}
+            onChange={setIncludeNewTools}
+          />
+        </Setting>
+        <Setting title="Finding tools" description="What an MCP app sees when it connects.">
+          <Select
+            className="w-full sm:w-72"
+            value={mcpSurface}
+            onValueChange={(next) => {
+              if (next !== null) setMcpSurface(Schema.decodeUnknownSync(McpSurface)(next))
+            }}
+            items={mcpSurfaceOptions}
+            disabled={disabled}
+          />
+          <p className="text-muted-foreground text-xs">
+            {mcpSurfaceOptions.find((option) => option.value === mcpSurface)?.description}
+          </p>
         </Setting>
         <Setting title="Approvals" description="How a call that asks reaches you.">
           <Select
@@ -268,41 +303,14 @@ function SettingsForm({
             ))
           )}
         </Setting>
-        <Setting title="MCP surface" description="What an MCP app sees when it connects.">
-          <Select
-            className="w-full sm:w-72"
-            value={mcpSurface}
-            onValueChange={(next) => {
-              if (next !== null) setMcpSurface(Schema.decodeUnknownSync(McpSurface)(next))
-            }}
-            items={mcpSurfaceOptions}
+        <Setting title="Administration" description="Beyond calling tools.">
+          <Toggle
+            label="Administer the gateway"
+            description="Its apps may manage profiles, keys, approvals, and the activity log over the HTTP API and ii, never over MCP."
+            checked={capabilities.has("administer_gateway")}
             disabled={disabled}
+            onChange={(checked) => setCapability("administer_gateway", checked)}
           />
-          <p className="text-muted-foreground text-xs">
-            {mcpSurfaceOptions.find((option) => option.value === mcpSurface)?.description}
-          </p>
-        </Setting>
-        <Setting title="Gateway access" description="Beyond calling tools.">
-          {capabilityOptions.map((option) => (
-            <label key={option.value} className="flex items-start gap-3">
-              <Switch
-                checked={capabilities.has(option.value)}
-                disabled={disabled}
-                onCheckedChange={(checked) =>
-                  setCapabilities((current) => {
-                    const next = new Set(current)
-                    if (checked) next.add(option.value)
-                    else next.delete(option.value)
-                    return next
-                  })
-                }
-              />
-              <span className="text-sm">
-                {option.label}
-                <span className="text-muted-foreground block text-xs">{option.description}</span>
-              </span>
-            </label>
-          ))}
         </Setting>
       </CardContent>
       <CardFooter className="justify-end">

@@ -191,65 +191,62 @@ describe("gateway http surface", () => {
     }).pipe(Effect.provide(testServices))
   )
 
-  it.effect("offers the agent CLI's commands as MCP tools", () =>
+  it.effect("lets an agent search a profile's tools, read how to call one, and call it by name", () =>
     Effect.gen(function* () {
-      const { handle, key, calls, removed } = yield* setup({
+      const { handle, key, calls } = yield* setup({
+        capabilities: [],
         mcpSurface: "discovery",
         connections: [{ integration: "gmail", name: "work" }]
       })
       const client = yield* mcpClient(handle, key.secret)
+      const name = "user___sebastian___gmail___work__sendEmail"
 
-      const listed = yield* Effect.promise(() => client.listTools())
-      expect(listed.tools.map((tool) => tool.name)).toEqual(
-        expect.arrayContaining([
-          "search",
-          "discover",
-          "integrations",
-          "connect",
-          "oauth_status",
-          "connections",
-          "disconnect",
-          "tools",
-          "schema",
-          "execute",
-          "validate",
-          "approval"
-        ])
-      )
+      const listed = (yield* Effect.promise(() => client.listTools())).tools.map((tool) => tool.name)
+      expect(listed).toEqual(["search_tools", "describe_tools", "call_tool", "check_approval"])
 
-      const tools = yield* mcpJson(client, "tools", { integration: "gmail" })
-      expect(tools["connections"]).toEqual([
-        { alias: "user___sebastian___gmail___work", connection: "work", tools: { sendEmail: "Send an email" } }
-      ])
-
-      const schema = yield* mcpJson(client, "schema", { alias: "user___sebastian___gmail___work", tool: "sendEmail" })
-      expect(schema["inputSchema"]).toMatchObject({ type: "object" })
-
-      const executed = yield* mcpJson(client, "execute", {
-        alias: "user___sebastian___gmail___work",
-        tool: "sendEmail",
-        arguments: { to: "a@b.c" }
+      expect(yield* mcpJson(client, "search_tools", { query: "send an email" })).toEqual({
+        tools: [{ name, description: "Send an email", needsApproval: false }],
+        total: 1
       })
-      expect(executed).toEqual({ ok: true })
+      expect(yield* mcpJson(client, "search_tools", { query: "calendar" })).toEqual({ tools: [], total: 0 })
+
+      const described = yield* mcpJson(client, "describe_tools", { names: [name] })
+      expect(described["tools"]).toMatchObject([{ name, inputSchema: { required: ["to"] } }])
+
+      expect(yield* mcpJson(client, "call_tool", { name, arguments: { to: "a@b.c" } })).toEqual({ ok: true })
       expect(calls).toEqual([{ address: "tools.gmail.user:sebastian.work.sendEmail", input: { to: "a@b.c" } }])
-
-      const connections = yield* mcpJson(client, "connections", {})
-      expect(connections["connections"]).toMatchObject([{ integration: "gmail", name: "work" }])
-
-      yield* mcpJson(client, "disconnect", { integration: "gmail", connection: "work" })
-      expect(removed).toEqual([{ integration: "gmail", name: "work" }])
     }).pipe(Effect.provide(testServices))
   )
 
-  it.effect("keeps provisioning tools off keys that may not provision", () =>
+  it.effect("offers connecting services beside the tools it lists, only to a profile that may", () =>
     Effect.gen(function* () {
-      const { handle, key } = yield* setup({ capabilities: [], mcpSurface: "discovery" })
+      const listedFor = (capabilities: ReadonlyArray<"provision_connections">) =>
+        Effect.gen(function* () {
+          const { handle, key } = yield* setup({ capabilities })
+          const client = yield* mcpClient(handle, key.secret)
+          return (yield* Effect.promise(() => client.listTools())).tools.map((tool) => tool.name)
+        })
+      expect(yield* listedFor([])).toEqual(["user___sebastian___gmail___work__sendEmail"])
+      expect(yield* listedFor(["provision_connections"])).toEqual([
+        "search_services",
+        "connect_service",
+        "describe_tools",
+        "call_tool",
+        "user___sebastian___gmail___work__sendEmail"
+      ])
+    }).pipe(Effect.provide(testServices))
+  )
+
+  it.effect("points an agent whose tool search came up empty to connecting the service", () =>
+    Effect.gen(function* () {
+      const { handle, key } = yield* setup({ capabilities: ["provision_connections"], mcpSurface: "discovery" })
       const client = yield* mcpClient(handle, key.secret)
 
-      const names = (yield* Effect.promise(() => client.listTools())).tools.map((tool) => tool.name)
-      expect(names).toEqual(expect.arrayContaining(["tools", "schema", "execute", "approval"]))
-      expect(names).not.toContain("connect")
-      expect(names).not.toContain("discover")
+      expect(yield* mcpJson(client, "search_tools", { query: "calendar" })).toMatchObject({
+        tools: [],
+        next: expect.stringContaining("search_services")
+      })
+      expect(yield* mcpJson(client, "search_tools", { query: "email" })).not.toHaveProperty("next")
     }).pipe(Effect.provide(testServices))
   )
 
@@ -530,7 +527,7 @@ describe("gateway http surface", () => {
 
   it.effect("tells a listening client when the profile's tools change", () =>
     Effect.gen(function* () {
-      const { handle, key, store, profile } = yield* setup()
+      const { handle, key, store, profile } = yield* setup({ capabilities: [] })
       const client = yield* mcpClient(handle, key.secret, { action: "accept", asked: [] })
       const changed = Promise.withResolvers<void>()
       client.setNotificationHandler("notifications/tools/list_changed", () => changed.resolve())
@@ -631,6 +628,7 @@ describe("gateway http surface", () => {
       ) =>
         Effect.gen(function* () {
           const { handle, key } = yield* setup({
+            capabilities: [],
             described: {
               meta: {
                 ui: {
@@ -679,7 +677,9 @@ describe("gateway http surface", () => {
       const { handle, key } = yield* setup({ mcpSurface: "discovery", storageFails: true })
       const client = yield* mcpClient(handle, key.secret)
 
-      const failed = yield* Effect.promise(() => client.callTool({ name: "connections", arguments: {} }))
+      const failed = yield* Effect.promise(() =>
+        client.callTool({ name: "search_services", arguments: { query: "linear" } })
+      )
 
       expect(failed.isError).toBe(true)
       expect(mcpText(failed)).toContain("The gateway could not complete this request")
@@ -694,18 +694,18 @@ describe("gateway http surface", () => {
       const client = yield* mcpClient(handle, key.secret)
 
       const refused = yield* Effect.promise(() =>
-        client.callTool({ name: "connect", arguments: { integration: "linear" } })
+        client.callTool({ name: "connect_service", arguments: { service: "linear" } })
       )
 
       expect(refused.isError).toBe(true)
       expect(mcpText(refused)).toContain("Unknown integration linear")
-      expect(mcpText(refused)).toContain("Next: Search the registry for it, or register it by URL with discover")
+      expect(mcpText(refused)).toContain("Next: Search for the service and add it by the URL the search gives")
       expect(structuredErrorOf(refused)).toEqual({
         _tag: "NotFound",
         resource: "integration",
         id: "linear",
         message: "Unknown integration linear",
-        hint: "Search the registry for it, or register it by URL with discover",
+        hint: "Search for the service and add it by the URL the search gives",
         retryable: false
       })
     }).pipe(Effect.provide(testServices))

@@ -2,7 +2,6 @@ import { Plus } from "lucide-react"
 import { useState } from "react"
 import { useNavigate } from "react-router"
 import { toast } from "sonner"
-import { whenPresent } from "@integragents/contracts"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -17,6 +16,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select } from "@/components/ui/select"
+import { Switch } from "@/components/ui/switch"
 import * as gateway from "@/lib/gateway"
 import { keys, useInvalidate, useMutation, useProfiles } from "@/lib/queries"
 import { toastError } from "@/lib/errors"
@@ -30,9 +30,14 @@ export function NewProfileDialog() {
   const [open, setOpen] = useState(false)
   const [name, setName] = useState("")
   const [source, setSource] = useState<string>(EMPTY)
+  const [connects, setConnects] = useState(true)
   const copyFrom = profiles.find((entry) => entry.profile.id === source)?.profile.id
   const create = useMutation({
-    mutationFn: () => gateway.createProfile({ name: name.trim(), ...whenPresent("copyFrom", copyFrom) }),
+    mutationFn: () =>
+      gateway.createProfile({
+        name: name.trim(),
+        ...(copyFrom === undefined ? { capabilities: connects ? ["provision_connections"] : [] } : { copyFrom })
+      }),
     onSuccess: (profile) => {
       invalidate(keys.profiles, keys.overview)
       setOpen(false)
@@ -80,7 +85,7 @@ export function NewProfileDialog() {
               value={source}
               onValueChange={(next) => setSource(next ?? EMPTY)}
               items={[
-                { value: EMPTY, label: "Nothing, I'll choose tools" },
+                { value: EMPTY, label: "No tools yet" },
                 ...profiles.map((entry) => ({ value: entry.profile.id, label: `A copy of ${entry.profile.name}` }))
               ]}
             />
@@ -88,6 +93,17 @@ export function NewProfileDialog() {
               A copy is independent: changing one never changes the other.
             </p>
           </div>
+          {copyFrom !== undefined ? null : (
+            <label className="flex items-start gap-3">
+              <Switch checked={connects} onCheckedChange={setConnects} />
+              <span className="text-sm">
+                Agents can connect services
+                <span className="text-muted-foreground block text-xs">
+                  They ask when they need one, and you sign in to it yourself.
+                </span>
+              </span>
+            </label>
+          )}
         </form>
         <DialogFooter>
           <Button disabled={name.trim().length === 0 || create.isPending} onClick={() => create.mutate()}>
