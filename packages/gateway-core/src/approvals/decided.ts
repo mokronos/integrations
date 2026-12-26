@@ -80,6 +80,8 @@ export const notifyingDecisions = (store: GatewayStore, onApprovalDecided: OnApp
         return decided === undefined
           ? Effect.void
           : onApprovalDecided(decided).pipe(
+              // What follows from a decision is traced, also when the sweep that found it is not.
+              Effect.withTracerEnabled(true),
               Effect.catchCause((cause) =>
                 Effect.logWarning("onApprovalDecided failed", cause).pipe(
                   Effect.annotateLogs({ "approval.id": decided.approvalId })

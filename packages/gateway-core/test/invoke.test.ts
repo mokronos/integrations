@@ -118,7 +118,7 @@ const harness = Effect.fnUntraced(function* (
   const store = notifyingDecisions(yield* gatewayStore("gateway-invoke-"), (event) =>
     Effect.sync(() => {
       decided.push(event)
-    })
+    }).pipe(Effect.withSpan("telling the host"))
   )
   const integrations = yield* Integrations
   yield* integrations.registerHostIntegration(definition)
@@ -481,7 +481,7 @@ describe("a call whose execution was interrupted", () => {
 })
 
 describe("a maintenance sweep", () => {
-  it.effect("is one span that says what it found", () => {
+  it.effect("is one span that says what it found, and what follows from that is traced", () => {
     const spans: Array<Tracer.Span> = []
     const tracer = Tracer.make({
       span(options) {
@@ -499,7 +499,7 @@ describe("a maintenance sweep", () => {
 
       yield* runMaintenance(store, unusedBlobs, undefined, { executionLease: "1 hour" }).pipe(Effect.withTracer(tracer))
 
-      expect(spans.map((span) => span.name)).toEqual(["Maintenance.run"])
+      expect(spans.map((span) => span.name)).toEqual(["Maintenance.run", "telling the host"])
       expect(spans[0]?.attributes.get("interruptedApprovals")).toBe(1)
     }).pipe(Effect.provide(hostLayer([])))
   })
