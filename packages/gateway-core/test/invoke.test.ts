@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Clock, Effect, Fiber, Layer, Predicate } from "effect"
+import { Clock, Effect, Fiber, Layer, Predicate, Tracer } from "effect"
 import { TestClock } from "effect/testing"
 import { IdempotencyKey, whenPresent, whenPresentMap } from "@integragents/contracts"
 import {
@@ -477,6 +477,31 @@ describe("a call whose execution was interrupted", () => {
       expect(retried.status === "failed" ? retried.message : retried.status).toContain("outcome unknown")
       expect(seen).toEqual([])
     }).pipe(Effect.provide(hostLayer(seen)))
+  })
+})
+
+describe("a maintenance sweep", () => {
+  it.effect("is one span that says what it found", () => {
+    const spans: Array<Tracer.Span> = []
+    const tracer = Tracer.make({
+      span(options) {
+        const span = Tracer.nativeTracer.span(options)
+        spans.push(span)
+        return span
+      }
+    })
+    return Effect.gen(function* () {
+      const { store, invoke } = yield* harness({ decision: "require_approval" })
+      const crashed = yield* invoke("migrate the database")
+      if (crashed.status !== "pending") return yield* Effect.die("expected pending")
+      yield* store.claimApproval({ tenantId: defaultTenantId, id: crashed.approvalId, decidedBy: "ann" })
+      yield* TestClock.adjust("70 minutes")
+
+      yield* runMaintenance(store, unusedBlobs, undefined, { executionLease: "1 hour" }).pipe(Effect.withTracer(tracer))
+
+      expect(spans.map((span) => span.name)).toEqual(["Maintenance.run"])
+      expect(spans[0]?.attributes.get("interruptedApprovals")).toBe(1)
+    }).pipe(Effect.provide(hostLayer([])))
   })
 })
 
