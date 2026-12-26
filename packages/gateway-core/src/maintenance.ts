@@ -78,23 +78,28 @@ export const runMaintenance = Effect.fn("Maintenance.run")(function* (
 ): Effect.fn.Return<MaintenanceResult, GatewayStoreError | StorageError, CryptoServices> {
   const at = cutoff ?? new Date(yield* Clock.currentTimeMillis)
   const lease = Duration.toMillis(Duration.fromInputUnsafe(options.executionLease ?? defaultExecutionLease))
-  return {
-    expiredApprovals: (yield* store.expireApprovals(at)).length,
-    interruptedApprovals: yield* settleInterrupted(store, new Date(at.getTime() - lease)),
-    interruptedInvocations: yield* store.settleInterruptedInvocationKeys(new Date(at.getTime() - lease), {
-      status: "failed",
-      message: interruptedExecutionMessage
-    }),
-    expiredInvocationKeys: yield* store.expireInvocationKeys(
-      new Date(at.getTime() - Duration.toMillis(invocationKeyRetention))
-    ),
-    expiredAuditArguments: yield* store.expireAuditArguments(at),
-    deletedSessions: yield* store.deleteExpiredSessions(at),
-    expiredIdentityFlows: yield* store.deleteExpiredIdentityFlows(at),
-    expiredOAuthState: yield* store.deleteExpiredOAuthState(at),
-    expiredBlobs: yield* blobs.expire(new Date(at.getTime() - Duration.toMillis(blobRetention))),
-    expiredAppSessions: yield* store.expireAppSessions(at)
-  }
+  // Every minute, and nearly always for nothing: one span with the counts, not one per step and statement.
+  const swept = yield* Effect.gen(function* () {
+    return {
+      expiredApprovals: (yield* store.expireApprovals(at)).length,
+      interruptedApprovals: yield* settleInterrupted(store, new Date(at.getTime() - lease)),
+      interruptedInvocations: yield* store.settleInterruptedInvocationKeys(new Date(at.getTime() - lease), {
+        status: "failed",
+        message: interruptedExecutionMessage
+      }),
+      expiredInvocationKeys: yield* store.expireInvocationKeys(
+        new Date(at.getTime() - Duration.toMillis(invocationKeyRetention))
+      ),
+      expiredAuditArguments: yield* store.expireAuditArguments(at),
+      deletedSessions: yield* store.deleteExpiredSessions(at),
+      expiredIdentityFlows: yield* store.deleteExpiredIdentityFlows(at),
+      expiredOAuthState: yield* store.deleteExpiredOAuthState(at),
+      expiredBlobs: yield* blobs.expire(new Date(at.getTime() - Duration.toMillis(blobRetention))),
+      expiredAppSessions: yield* store.expireAppSessions(at)
+    }
+  }).pipe(Effect.withTracerEnabled(false))
+  yield* Effect.annotateCurrentSpan(swept)
+  return swept
 })
 
 /** Sweeps forever on the interval; a failed sweep is logged and the next one still runs. */

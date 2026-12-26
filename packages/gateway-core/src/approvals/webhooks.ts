@@ -90,6 +90,9 @@ const approvalLink = (dashboardUrl: string | undefined, approvalId: string): str
     ? undefined
     : `${dashboardUrl.replace(/\/+$/, "")}/approvals?approval=${encodeURIComponent(approvalId)}`
 
+/** The look for due work, made every minute, leaves no spans; what it finds is sent with them. */
+const untraced = Effect.withTracerEnabled(false)
+
 /**
  * Sends the webhook notifications that are due: `approval.pending` for calls
  * that wait for a human, and `approval.decided` for calls that were approved,
@@ -162,7 +165,7 @@ export const deliverDueApprovalNotifications = Effect.fn("Approval.deliverDueNot
       })
     )
 
-  const pending = yield* input.store.claimDueApprovalDeliveries(at, limit)
+  const pending = yield* untraced(input.store.claimDueApprovalDeliveries(at, limit))
   yield* Effect.forEach(
     pending,
     (job) => {
@@ -188,7 +191,7 @@ export const deliverDueApprovalNotifications = Effect.fn("Approval.deliverDueNot
     { concurrency: 5, discard: true }
   )
 
-  const decided = yield* input.store.claimDueApprovalDecisionDeliveries(at, limit)
+  const decided = yield* untraced(input.store.claimDueApprovalDecisionDeliveries(at, limit))
   yield* Effect.forEach(
     decided,
     (job) => {

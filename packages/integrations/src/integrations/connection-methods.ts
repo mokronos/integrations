@@ -224,7 +224,8 @@ export const connectionMethods = (access: ConnectionAccess) =>
      */
     const refreshDueConnections = Effect.fn("Integrations.refreshDueConnections")(function* () {
       const now = yield* Clock.currentTimeMillis
-      const due = yield* store.connectionsDueForRefresh(now)
+      // Asked every minute, so the look itself is no span.
+      const due = yield* store.connectionsDueForRefresh(now).pipe(Effect.withTracerEnabled(false))
       const outcomes = yield* Effect.forEach(
         due,
         (reference) =>
