@@ -446,30 +446,34 @@ export const gatewayApprovalDecisionDelivery = sqliteTable(
   ]
 )
 
-export const gatewayAudit = sqliteTable("gateway_audit", {
-  id: text("id").primaryKey(),
-  tenantId: text("tenant_id")
-    .notNull()
-    .references(() => gatewayTenant.id, { onDelete: "cascade" }),
-  profileId: text("profile_id"),
-  apiKeyId: text("api_key_id"),
-  oauthGrantId: text("oauth_grant_id"),
-  oauthApplicationId: text("oauth_application_id"),
-  credentialName: text("credential_name"),
-  agent: text("agent"),
-  authorizedBySubjectId: text("authorized_by_subject_id"),
-  alias: text("alias"),
-  tool: text("tool"),
-  owner: text("owner"),
-  subject: text("subject"),
-  integration: text("integration"),
-  connectionName: text("connection_name"),
-  decision: text("decision"),
-  approval: text("approval"),
-  outcome: text("outcome").notNull(),
-  message: text("message"),
-  createdAt: createdAt()
-})
+export const gatewayAudit = sqliteTable(
+  "gateway_audit",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => gatewayTenant.id, { onDelete: "cascade" }),
+    profileId: text("profile_id"),
+    apiKeyId: text("api_key_id"),
+    oauthGrantId: text("oauth_grant_id"),
+    oauthApplicationId: text("oauth_application_id"),
+    credentialName: text("credential_name"),
+    agent: text("agent"),
+    authorizedBySubjectId: text("authorized_by_subject_id"),
+    alias: text("alias"),
+    tool: text("tool"),
+    owner: text("owner"),
+    subject: text("subject"),
+    integration: text("integration"),
+    connectionName: text("connection_name"),
+    decision: text("decision"),
+    approval: text("approval"),
+    outcome: text("outcome").notNull(),
+    message: text("message"),
+    createdAt: createdAt()
+  },
+  (table) => [index("gateway_audit_tenant_created").on(table.tenantId, table.createdAt)]
+)
 
 export const gatewayAuditArguments = sqliteTable("gateway_audit_arguments", {
   auditId: text("audit_id")

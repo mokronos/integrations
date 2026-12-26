@@ -1,0 +1,1 @@
+CREATE INDEX `gateway_audit_tenant_created` ON `gateway_audit` (`tenant_id`,`created_at`);
