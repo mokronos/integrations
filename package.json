@@ -77,7 +77,7 @@
     "install:local": "bun run apps/cli/install-local.ts",
     "release:build": "bun run scripts/build-release.ts",
     "refresh": "bun run build:gateway && bun run scripts/refresh.ts",
-    "db:generate": "bun run --cwd packages/gateway-core db:generate",
+    "db:generate": "bun run --cwd packages/gateway-core db:generate && bun run --cwd packages/integrations db:generate && bun run --cwd apps/platform-demo db:generate",
     "db:reset": "bun run scripts/db-reset.ts",
     "with:local": "op run --env-file=.env.local.op --",
     "with:deploy": "op run --env-file=.env.deploy.op --",
