@@ -8,14 +8,14 @@ import type {
   Json
 } from "@integragents/contracts"
 import { exitCodes, ReportedFailure } from "../failure.ts"
-import type { GatewayTransport } from "@integragents/client"
-import { Effect, Option, Schema } from "effect"
+import type { GatewayCallFailure, GatewayTransport } from "@integragents/client"
+import { Effect, FileSystem, Option, Schema } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { IdempotencyKey, InvocationOutcome, whenPresent, whenTrue } from "@integragents/contracts"
 import type { IntegrationsCliError } from "../connection.ts"
 import { cliError, thrownMessage } from "../connection.ts"
 import { jsonOutput, withNext, writeStdoutLine } from "../output.ts"
-import { resolveFileArguments, saveFiles } from "../blobs.ts"
+import { requireSaved, resolveFileArguments, saveFiles } from "../blobs.ts"
 import {
   acceptedResponses,
   answerTemplate,
@@ -73,21 +73,22 @@ const readJsonArgument = Effect.fn("Cli.readJsonArgument")(function* (
 
 const looksLikeAddress = (value: string): boolean => value.startsWith("tools.")
 
+type Settled = { readonly outcome: InvocationOutcome; readonly unsaved: ReadonlyArray<string> }
+
 /** Files a call returned are fetched onto local disk before the agent ever sees them. */
 const settleOutcome = (
   client: GatewayTransport,
   outcome: InvocationOutcome,
   out: string | undefined
-): Effect.Effect<InvocationOutcome, IntegrationsCliError> =>
+): Effect.Effect<Settled, never, FileSystem.FileSystem> =>
   outcome.status === "succeeded"
     ? saveFiles(client, { result: outcome.result, attachments: outcome.attachments ?? [] }, out).pipe(
-        Effect.map(({ result, attachments }) => ({
-          ...outcome,
-          result,
-          ...whenTrue(attachments.length > 0, () => ({ attachments }))
+        Effect.map(({ result, attachments, unsaved }) => ({
+          outcome: { ...outcome, result, ...whenTrue(attachments.length > 0, () => ({ attachments })) },
+          unsaved
         }))
       )
-    : Effect.succeed(outcome)
+    : Effect.succeed({ outcome, unsaved: [] })
 
 const idempotencyKeyFlag = () =>
   Flag.String("idempotency-key").pipe(
@@ -134,14 +135,16 @@ type Prepared = Pick<Call, "alias" | "tool" | "arguments"> & {
 
 const report = (
   payload: Prepared,
-  outcome: InvocationOutcome,
+  { outcome, unsaved }: Settled,
   verbose: boolean
 ): Effect.Effect<void, GatewayError | IntegrationsCliError | ReportedFailure> =>
-  outcome.status === "input-required" ? reportQuestions(payload, outcome, verbose) : reportOutcome(outcome, verbose)
+  outcome.status === "input-required"
+    ? reportQuestions(payload, outcome, verbose)
+    : Effect.andThen(reportOutcome(outcome, verbose), requireSaved(unsaved))
 
 /** Makes a call and reports what became of it; one that asks its user something is kept for `i answer`. */
 const invoke = (
-  prepare: (client: GatewayTransport) => Effect.Effect<Prepared, IntegrationsCliError | GatewayError>,
+  prepare: (client: GatewayTransport) => Effect.Effect<Prepared, IntegrationsCliError | GatewayCallFailure>,
   options: {
     readonly out: Option.Option<string>
     readonly verbose: boolean
@@ -157,22 +160,23 @@ const invoke = (
             settleOutcome(client, outcome, Option.getOrUndefined(options.out))
           )
         let payload = yield* prepare(client)
-        let outcome = yield* call(payload)
+        let settled = yield* call(payload)
         const { pages } = options
-        if (pages === undefined) return report(payload, outcome, options.verbose)
+        if (pages === undefined) return report(payload, settled, options.verbose)
         let previous: Json | undefined
-        for (let page = 1; outcome.status === "succeeded"; page += 1) {
+        for (let page = 1; settled.outcome.status === "succeeded"; page += 1) {
+          const { outcome, unsaved } = settled
           const next = nextPage(pages.paging, payload.arguments, outcome.result, previous)
-          if (Option.isNone(next)) return report(payload, outcome, options.verbose)
+          if (Option.isNone(next) || unsaved.length > 0) return report(payload, settled, options.verbose)
           yield* writeStdoutLine(jsonOutput(encodeOutcome(outcome), options.verbose))
           if (page === pages.most) {
             return cliError(`Stopped after ${page} pages, and there are more. Raise --max-pages to read them.`)
           }
           previous = outcome.result
           payload = { ...payload, arguments: next.value }
-          outcome = yield* call(payload)
+          settled = yield* call(payload)
         }
-        return report(payload, outcome, options.verbose)
+        return report(payload, settled, options.verbose)
       })
     )
   )

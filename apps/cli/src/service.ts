@@ -3,9 +3,10 @@ import { mkdir, readlink, rm, writeFile } from "node:fs/promises"
 import { homedir, userInfo } from "node:os"
 import path from "node:path"
 import { Data, Duration, Effect, Result, Schedule } from "effect"
-import { HttpClient } from "effect/http"
+import { HttpClient, HttpClientResponse } from "effect/http"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
-import { defaultGatewayPort, integrationsHome, readGatewayConfig } from "@integragents/client"
+import { CredentialIdentity } from "@integragents/contracts"
+import { defaultGatewayPort, gatewayConfigPath, integrationsHome, readGatewayConfig } from "@integragents/client"
 
 export class ServiceError extends Data.TaggedError("ServiceError")<{
   readonly message: string
@@ -258,6 +259,15 @@ const responds = Effect.fn("Service.responds")((base: string) =>
   HttpClient.get(base).pipe(Effect.timeout(1_000), Effect.match({ onFailure: () => false, onSuccess: () => true }))
 )
 
+/** Whether the gateway that wrote this key is the one answering; any other program or gateway refuses it. */
+const acceptsKey = Effect.fn("Service.acceptsKey")((base: string, apiKey: string) =>
+  HttpClient.get(`${base}/v1/whoami`, { headers: { authorization: `Bearer ${apiKey}` } }).pipe(
+    Effect.flatMap(HttpClientResponse.schemaBodyJson(CredentialIdentity)),
+    Effect.timeout(Duration.seconds(5)),
+    Effect.isSuccess
+  )
+)
+
 const isReady = Effect.fn("Service.isReady")(function* (
   home: string,
   base: string,
@@ -465,6 +475,12 @@ export const stopGateway = Effect.fn("Service.stopGateway")(function* (): Effect
   const { port, url: base } = config
   if (!(yield* responds(base))) return undefined
 
+  if (!(yield* acceptsKey(base, config.apiKey))) {
+    return yield* new ServiceError({
+      message: `Refusing to stop what answers at ${base}: it does not accept the key in ${gatewayConfigPath(home)}, so it is not known to be this gateway. If it is another program, delete that file and run this again.`
+    })
+  }
+
   const recorded = config.pid
   const pid = recorded !== undefined && isAlive(recorded) ? recorded : yield* listeningPid(port)
   if (pid === undefined) {
@@ -473,7 +489,7 @@ export const stopGateway = Effect.fn("Service.stopGateway")(function* (): Effect
     })
   }
   const command = yield* processCommand(pid)
-  if (command !== undefined && !command.includes("serve")) {
+  if (command !== undefined && !command.split(/\s+/).includes("serve")) {
     return yield* new ServiceError({
       message: `Refusing to stop pid ${pid}: its command line is not a gateway (${command}).`
     })

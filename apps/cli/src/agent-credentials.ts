@@ -7,7 +7,7 @@ import * as oauth from "oauth4webapi"
 import { Clock, Duration, Effect, Option, Schedule, Schema } from "effect"
 import type { HttpClient } from "effect/http"
 import type { ClientConnection, GatewayTransport } from "@integragents/client"
-import { whenPresent } from "@integragents/contracts"
+import { GatewayUnavailable, whenPresent } from "@integragents/contracts"
 import type { CredentialIdentity } from "@integragents/contracts"
 import { integrationsHome } from "@integragents/contracts/gateway-config"
 import { cliError, IntegrationsCliError, thrownMessage } from "./connection.ts"
@@ -111,22 +111,22 @@ const oauthStep = <A>(work: () => Promise<A>): Effect.Effect<A, IntegrationsCliE
     )
   )
 
-const authorizationServer = (issuer: URL) =>
-  oauthStep(async () =>
-    oauth.processDiscoveryResponse(
-      issuer,
-      await oauth.discoveryRequest(issuer, {
-        algorithm: "oauth2",
-        ...transport(issuer)
-      })
-    )
-  ).pipe(
+const authorizationServer = Effect.fn("AgentLogin.authorizationServer")(function* (issuer: URL) {
+  const response = yield* Effect.tryPromise({
+    try: () => oauth.discoveryRequest(issuer, { algorithm: "oauth2", ...transport(issuer) }),
+    catch: (cause) => new GatewayUnavailable({ url: issuer.origin, detail: thrownMessage(cause) })
+  })
+  if (response.status >= 500) {
+    return yield* new GatewayUnavailable({ url: issuer.origin, detail: `it answered HTTP ${response.status}` })
+  }
+  return yield* oauthStep(() => oauth.processDiscoveryResponse(issuer, response)).pipe(
     Effect.mapError(() =>
       cliError(
         `${issuer.origin} offers no login: it has no authorization server, usually because it has no public URL. Use an API key from its dashboard (INTEGRATIONS_URL and INTEGRATIONS_API_KEY) instead.`
       )
     )
   )
+})
 
 const register = (server: oauth.AuthorizationServer, issuer: URL) =>
   oauthStep(async () =>
@@ -414,7 +414,7 @@ const loggedIn = Effect.fn("AgentLogin.connection")(function* () {
  */
 export const connectToGateway = Effect.fn("Cli.connectToGateway")(function* (): Effect.fn.Return<
   GatewayTransport,
-  IntegrationsCliError,
+  IntegrationsCliError | GatewayUnavailable,
   HttpClient.HttpClient
 > {
   const url = process.env["INTEGRATIONS_URL"]

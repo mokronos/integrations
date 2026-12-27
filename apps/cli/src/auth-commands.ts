@@ -1,7 +1,7 @@
 import { Effect, Option, Redacted } from "effect"
 import { Argument, Command, Flag, Prompt } from "effect/cli"
 import { whenPresent } from "@integragents/contracts"
-import { cliError, thrownMessage, IntegrationsCliError } from "./connection.ts"
+import { cliError } from "./connection.ts"
 import { jsonOutput, writeStdoutLine } from "./output.ts"
 import {
   connectToControlPlane,
@@ -25,9 +25,6 @@ const password = (provided: Option.Option<Redacted.Redacted<string>>, message = 
     onSome: (value) => Effect.succeed(Redacted.value(value))
   })
 
-const authTask = <A, E, R>(task: Effect.Effect<A, E, R>): Effect.Effect<A, IntegrationsCliError, R> =>
-  Effect.mapError(task, (cause) => cliError(thrownMessage(cause)))
-
 export const loginCommand = Command.make(
   "login",
   {
@@ -48,19 +45,17 @@ export const loginCommand = Command.make(
       const context = yield* Effect.context()
       const session =
         explicitEmail === undefined
-          ? yield* authTask(
-              loginOperatorInBrowser({
-                noOpen,
-                timeoutSeconds: timeout,
-                onAuthorization: (url) =>
-                  Effect.runPromiseWith(context)(
-                    writeStdoutLine(`${noOpen ? "Open" : "If the browser does not open, visit"}: ${url}`)
-                  )
-              })
-            )
+          ? yield* loginOperatorInBrowser({
+              noOpen,
+              timeoutSeconds: timeout,
+              onAuthorization: (url) =>
+                Effect.runPromiseWith(context)(
+                  writeStdoutLine(`${noOpen ? "Open" : "If the browser does not open, visit"}: ${url}`)
+                )
+            })
           : yield* Effect.gen(function* () {
               const secret = yield* password(provided)
-              return yield* authTask(loginOperator({ email: explicitEmail, password: secret }))
+              return yield* loginOperator({ email: explicitEmail, password: secret })
             })
       yield* writeStdoutLine(jsonOutput({ authenticated: true, email: session.email }, false))
     })
@@ -79,30 +74,26 @@ export const signupCommand = Command.make(
   ({ email, password: provided, tenant }) =>
     Effect.gen(function* () {
       const secret = yield* password(provided, "Choose a password")
-      const session = yield* authTask(
-        signupOperator({
-          email,
-          password: secret,
-          ...whenPresent("tenantName", Option.getOrUndefined(tenant))
-        })
-      )
+      const session = yield* signupOperator({
+        email,
+        password: secret,
+        ...whenPresent("tenantName", Option.getOrUndefined(tenant))
+      })
       yield* writeStdoutLine(jsonOutput({ authenticated: true, email: session.email }, false))
     })
 ).pipe(Command.withDescription("Claim an unconfigured gateway and sign in"))
 
 export const logoutCommand = Command.make("logout", {}, () =>
-  authTask(logoutOperator()).pipe(Effect.flatMap(() => writeStdoutLine(jsonOutput({ authenticated: false }, false))))
+  logoutOperator().pipe(Effect.flatMap(() => writeStdoutLine(jsonOutput({ authenticated: false }, false))))
 ).pipe(Command.withDescription("Revoke and forget the saved human session"))
 
 export const whoamiCommand = Command.make("whoami", {}, () =>
-  authTask(
-    Effect.gen(function* () {
-      const saved = yield* readOperatorSession()
-      if (saved === undefined) return { authenticated: false }
-      const client = yield* connectToControlPlane()
-      return yield* client.request("GET", "/v1/auth/me")
-    })
-  ).pipe(Effect.flatMap((result) => writeStdoutLine(jsonOutput(result, false))))
+  Effect.gen(function* () {
+    const saved = yield* readOperatorSession()
+    if (saved === undefined) return { authenticated: false }
+    const client = yield* connectToControlPlane()
+    return yield* client.request("GET", "/v1/auth/me")
+  }).pipe(Effect.flatMap((result) => writeStdoutLine(jsonOutput(result, false))))
 ).pipe(Command.withDescription("Show the human identity saved for ii"))
 
 const changeEmailCommand = Command.make(
@@ -169,7 +160,7 @@ const deleteAccountCommand = Command.make(
       const result = yield* controlPlaneTask((client) =>
         client.request("POST", "/v1/auth/account/delete", { password: secret })
       )
-      yield* authTask(logoutOperator())
+      yield* logoutOperator()
       yield* writeStdoutLine(jsonOutput(result, false))
     })
   }

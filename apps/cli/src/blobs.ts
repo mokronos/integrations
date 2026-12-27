@@ -1,10 +1,18 @@
 import { AgentApi } from "@integragents/client"
 import { HttpApiClient } from "effect/http-api"
-import { createWriteStream, mkdirSync, readFileSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import path from "node:path"
-import type { GatewayTransport } from "@integragents/client"
-import { Effect, Schema, Stream } from "effect"
-import { BlobHandle, blobHandleKey, handlesIn, localFileKey, LocalFileRef } from "@integragents/contracts"
+import type { GatewayCallFailure, GatewayTransport } from "@integragents/client"
+import { Effect, FileSystem, Schema, Stream } from "effect"
+import {
+  BlobHandle,
+  blobHandleKey,
+  blobResourceUri,
+  handlesIn,
+  localFileKey,
+  LocalFileRef,
+  whenPresent
+} from "@integragents/contracts"
 import type { Attachment, Json } from "@integragents/contracts"
 import { integrationsHome } from "@integragents/contracts/gateway-config"
 import { cliError, thrownMessage, type IntegrationsCliError } from "./connection.ts"
@@ -51,8 +59,8 @@ const uploadFile = Effect.fn("Cli.uploadFile")(function* (client: GatewayTranspo
 export const resolveFileArguments = (
   client: GatewayTransport,
   arguments_: Json
-): Effect.Effect<Json, IntegrationsCliError> => {
-  const visit = (value: Json): Effect.Effect<Json, IntegrationsCliError> => {
+): Effect.Effect<Json, IntegrationsCliError | GatewayCallFailure> => {
+  const visit = (value: Json): Effect.Effect<Json, IntegrationsCliError | GatewayCallFailure> => {
     if (Array.isArray(value)) return Effect.forEach(value, visit)
 
     const record = decodeRecord(value)
@@ -61,8 +69,7 @@ export const resolveFileArguments = (
     const local = decodeLocalFile(record.value)
     if (local._tag === "Some") {
       return uploadFile(client, local.value[localFileKey]).pipe(
-        Effect.map((uploaded): Json => ({ [blobHandleKey]: uploaded[blobHandleKey] })),
-        Effect.mapError((cause) => cliError(thrownMessage(cause)))
+        Effect.map((uploaded): Json => ({ [blobHandleKey]: uploaded[blobHandleKey] }))
       )
     }
 
@@ -92,53 +99,58 @@ const fetchBlob = Effect.fn("Cli.fetchBlob")(function* (
   handle: BlobHandle,
   destination: string
 ) {
+  const fs = yield* FileSystem.FileSystem
   const content = yield* (yield* HttpApiClient.endpoint(AgentApi, { ...client, group: "delegated", endpoint: "blob" }))(
     {
       params: { id: handle[blobHandleKey] }
     }
   )
-  yield* Effect.try({
-    try: () => mkdirSync(path.dirname(destination), { recursive: true }),
-    // oxlint-disable-next-line anti-slop/no-unknown-parameters
-    catch: (cause: unknown) => cliError(thrownMessage(cause))
-  })
-  const file = createWriteStream(destination)
-  yield* Stream.runForEach(content, (chunk: Uint8Array) =>
-    Effect.callback<void>((resume) => {
-      file.write(chunk, () => resume(Effect.void))
-    })
-  ).pipe(
-    Effect.ensuring(
-      Effect.callback<void>((resume) => {
-        file.end(() => resume(Effect.void))
-      })
-    )
-  )
+  yield* fs.makeDirectory(path.dirname(destination), { recursive: true })
+  yield* Stream.run(content, fs.sink(destination))
   return destination
 })
 
 type Files = { readonly result: Json; readonly attachments: ReadonlyArray<Attachment> }
 
+/** What a call returned, naming where each of its files went, and the files that went nowhere. */
+type SavedFiles = Files & { readonly unsaved: ReadonlyArray<string> }
+
 /**
  * Downloads every file a call returned, in its result or beside it, and names
- * the path each went to. `out` is the file to write, or, for several files, the
- * directory to write them in.
+ * the path each went to. `out` is the file to write, or a directory to write
+ * in when it is one or there are several files.
  */
-export const saveFiles = (
+export const saveFiles = Effect.fn("Cli.saveFiles")(function* (
   client: GatewayTransport,
   { result, attachments }: Files,
   out: string | undefined
-): Effect.Effect<Files, IntegrationsCliError> => {
+): Effect.fn.Return<SavedFiles, never, FileSystem.FileSystem> {
+  const fs = yield* FileSystem.FileSystem
   const count = handlesIn(result).length + attachments.filter((attachment) => "blob" in attachment).length
+  const intoDirectory =
+    out !== undefined &&
+    (count > 1 ||
+      (yield* fs.stat(out).pipe(
+        Effect.map(({ type }) => type === "Directory"),
+        Effect.orElseSucceed(() => false)
+      )))
   const destinationFor = (handle: BlobHandle): string => {
     if (out === undefined) return path.join(downloadDirectory(), fileName(handle))
-    return count === 1 ? path.resolve(out) : path.join(path.resolve(out), fileName(handle))
+    return intoDirectory ? path.join(path.resolve(out), fileName(handle)) : path.resolve(out)
   }
 
-  const save = (handle: BlobHandle): Effect.Effect<string, IntegrationsCliError> =>
-    fetchBlob(client, handle, destinationFor(handle)).pipe(Effect.mapError((cause) => cliError(thrownMessage(cause))))
+  const unsaved: Array<string> = []
+  const save = (handle: BlobHandle): Effect.Effect<string | undefined, never, FileSystem.FileSystem> =>
+    fetchBlob(client, handle, destinationFor(handle)).pipe(
+      Effect.catch((cause) =>
+        Effect.sync(() => {
+          unsaved.push(`${blobResourceUri(handle[blobHandleKey])}: ${thrownMessage(cause)}`)
+          return undefined
+        })
+      )
+    )
 
-  const visit = (value: Json): Effect.Effect<Json, IntegrationsCliError> => {
+  const visit = (value: Json): Effect.Effect<Json, never, FileSystem.FileSystem> => {
     if (Array.isArray(value)) return Effect.forEach(value, visit)
 
     const record = decodeRecord(value)
@@ -146,7 +158,8 @@ export const saveFiles = (
 
     const handle = decodeHandle(record.value)
     if (handle._tag === "Some") {
-      return Effect.map(save(handle.value), (written): Json => ({ ...record.value, path: written }))
+      const { path: _claimed, ...returned } = record.value
+      return Effect.map(save(handle.value), (written): Json => ({ ...returned, ...whenPresent("path", written) }))
     }
 
     return Effect.map(
@@ -157,15 +170,26 @@ export const saveFiles = (
     )
   }
 
-  return Effect.all({
-    result: visit(result),
-    attachments: Effect.forEach(attachments, (attachment): Effect.Effect<Attachment, IntegrationsCliError> =>
-      "blob" in attachment
-        ? Effect.map(save(attachment.blob), (written) => ({
-            ...attachment,
-            blob: { ...attachment.blob, path: written }
-          }))
-        : Effect.succeed(attachment)
-    )
-  })
-}
+  return {
+    result: yield* visit(result),
+    attachments: yield* Effect.forEach(attachments, (attachment) => {
+      if (!("blob" in attachment)) return Effect.succeed(attachment)
+      const { path: _claimed, ...returned } = attachment.blob
+      return Effect.map(save(attachment.blob), (written): Attachment => ({
+        ...attachment,
+        blob: { ...returned, ...whenPresent("path", written) }
+      }))
+    }),
+    unsaved
+  }
+})
+
+/** Fails a command whose call ran but left files behind; the call must not be repeated for them. */
+export const requireSaved = (unsaved: ReadonlyArray<string>): Effect.Effect<void, IntegrationsCliError> =>
+  unsaved.length === 0
+    ? Effect.void
+    : Effect.fail(
+        cliError(
+          `The call ran, but not every file it returned could be saved. Do not repeat it; read them with \`i resource\`. ${unsaved.join("; ")}`
+        )
+      )
