@@ -22,7 +22,7 @@ const heldDestination = Effect.acquireRelease(
     })
     return { url: server.url.href, arrived: arrived.promise, release: released.resolve, server }
   }),
-  ({ server }) => Effect.promise(() => server.stop(true))
+  ({ server }) => Effect.sync(() => void server.stop(true))
 )
 
 const asking = Effect.fnUntraced(function* (options: Pick<GatewayHandlerOptions, "errorCapture"> = {}) {
