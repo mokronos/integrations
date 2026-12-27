@@ -124,31 +124,30 @@ interface ConnectionSkills {
  * live, for the dashboard to show beside its tools. A server that cannot be
  * asked is named in `error` rather than failing the rest.
  */
-export const listIntegrationSkills = (id: string) =>
-  Effect.gen(function* () {
-    const integrations = yield* Integrations
-    const { slug } = yield* requireIntegration(id)
-    const connections = yield* capture(integrations.listConnections({ integration: slug }))
-    const listed = yield* Effect.forEach(
-      connections,
-      (connection) =>
-        asCallerFailure(
-          integrations.listSkills({ owner: connection.owner, integration: slug, name: connection.name }),
-          slug
-        ).pipe(
-          Effect.map((skills): ConnectionSkills => ({
-            skills: skills.map((skill) => ({ owner: connection.owner, connection: connection.name, skill }))
-          })),
-          Effect.catch((failure) =>
-            Effect.succeed<ConnectionSkills>({ skills: [], error: `${connection.name}: ${failure.message}` })
-          )
-        ),
-      { concurrency: 4 }
-    )
-    const errors = listed.flatMap((entry) => (entry.error === undefined ? [] : [entry.error]))
-    const response: IntegrationSkillsResponse = {
-      skills: listed.flatMap((entry) => entry.skills),
-      ...whenPresent("error", errors.length === 0 ? undefined : errors.join("; "))
-    }
-    return response
-  })
+export const listIntegrationSkills = Effect.fnUntraced(function* (id: string) {
+  const integrations = yield* Integrations
+  const { slug } = yield* requireIntegration(id)
+  const connections = yield* capture(integrations.listConnections({ integration: slug }))
+  const listed = yield* Effect.forEach(
+    connections,
+    (connection) =>
+      asCallerFailure(
+        integrations.listSkills({ owner: connection.owner, integration: slug, name: connection.name }),
+        slug
+      ).pipe(
+        Effect.map((skills): ConnectionSkills => ({
+          skills: skills.map((skill) => ({ owner: connection.owner, connection: connection.name, skill }))
+        })),
+        Effect.catch((failure) =>
+          Effect.succeed<ConnectionSkills>({ skills: [], error: `${connection.name}: ${failure.message}` })
+        )
+      ),
+    { concurrency: 4 }
+  )
+  const errors = listed.flatMap((entry) => (entry.error === undefined ? [] : [entry.error]))
+  const response: IntegrationSkillsResponse = {
+    skills: listed.flatMap((entry) => entry.skills),
+    ...whenPresent("error", errors.length === 0 ? undefined : errors.join("; "))
+  }
+  return response
+})

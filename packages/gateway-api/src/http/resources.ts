@@ -30,21 +30,20 @@ export interface ProfileConnection {
  * The connections a profile has a tool on. A delegation template names no
  * person's connection until a call does, so it has no resources of its own.
  */
-export const profileConnections = (profile: Profile) =>
-  Effect.gen(function* () {
-    const store = yield* GatewayStoreService
-    const held = yield* capture(store.listHeldConnections(profile.id))
-    return held
-      .filter((connection) => !isDelegationTemplate(connection))
-      .map((connection): ProfileConnection => ({
-        alias: aliasForConnection(connection),
-        reference: {
-          owner: connectionOwner(connection),
-          integration: connection.integration,
-          name: connection.name
-        }
-      }))
-  })
+export const profileConnections = Effect.fnUntraced(function* (profile: Profile) {
+  const store = yield* GatewayStoreService
+  const held = yield* capture(store.listHeldConnections(profile.id))
+  return held
+    .filter((connection) => !isDelegationTemplate(connection))
+    .map((connection): ProfileConnection => ({
+      alias: aliasForConnection(connection),
+      reference: {
+        owner: connectionOwner(connection),
+        integration: connection.integration,
+        name: connection.name
+      }
+    }))
+})
 
 /** A skill's files keep the address its skill listing gives them; everything else goes under the connection. */
 const gatewayUriOf = (alias: Alias, uri: string): string =>

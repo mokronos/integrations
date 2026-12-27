@@ -179,17 +179,16 @@ export const approvalDeliveryStore = (db: StoreQueries): ApprovalDeliveryStore =
       (rows) => rows.map((row) => row.destination_id)
     )
 
-  const settle = (table: string, input: DeliveryOutcome) =>
-    Effect.gen(function* () {
-      yield* db.run(
-        `UPDATE ${table}
-        SET status = ?, attempts = attempts + 1, next_attempt_at = ?,
-            delivered_at = CASE WHEN ? = 'delivered' THEN ? ELSE delivered_at END,
-            last_error = ?
-      WHERE id = ?`,
-        [input.status, nullableMillis(input.nextAttemptAt), input.status, yield* now, input.error, input.id]
-      )
-    })
+  const settle = Effect.fnUntraced(function* (table: string, input: DeliveryOutcome) {
+    yield* db.run(
+      `UPDATE ${table}
+      SET status = ?, attempts = attempts + 1, next_attempt_at = ?,
+          delivered_at = CASE WHEN ? = 'delivered' THEN ? ELSE delivered_at END,
+          last_error = ?
+    WHERE id = ?`,
+      [input.status, nullableMillis(input.nextAttemptAt), input.status, yield* now, input.error, input.id]
+    )
+  })
 
   return {
     createApprovalDestination: (input) =>

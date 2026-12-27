@@ -41,19 +41,18 @@ import { GatewayConfig } from "./services.ts"
 const appSessionLifetime = Duration.hours(24)
 
 /** The tool's MCP App as this profile reaches it; nothing for a tool without one. */
-const toolUiFor = (profile: Profile, alias: string, tool: ToolName) =>
-  Effect.gen(function* () {
-    const store = yield* GatewayStoreService
-    const integrations = yield* Integrations
-    const enabled = yield* capture(listEffectiveTools(store, profile.id, { tool }))
-    const entry = enabled.find((candidate) => candidate.alias === alias && candidate.tool === tool)
-    if (entry === undefined || isDelegationTemplate(entry.connection)) return undefined
-    const described = yield* integrations.describeTool(boundToolAddress(entry.connection, tool)).pipe(Effect.option)
-    const declared = declaredUi(Option.getOrUndefined(described)?.meta)
-    return declared === undefined
-      ? undefined
-      : { ...declared, resourceUri: connectionResourceUri(alias, declared.resourceUri) }
-  })
+const toolUiFor = Effect.fnUntraced(function* (profile: Profile, alias: string, tool: ToolName) {
+  const store = yield* GatewayStoreService
+  const integrations = yield* Integrations
+  const enabled = yield* capture(listEffectiveTools(store, profile.id, { tool }))
+  const entry = enabled.find((candidate) => candidate.alias === alias && candidate.tool === tool)
+  if (entry === undefined || isDelegationTemplate(entry.connection)) return undefined
+  const described = yield* integrations.describeTool(boundToolAddress(entry.connection, tool)).pipe(Effect.option)
+  const declared = declaredUi(Option.getOrUndefined(described)?.meta)
+  return declared === undefined
+    ? undefined
+    : { ...declared, resourceUri: connectionResourceUri(alias, declared.resourceUri) }
+})
 
 const pageUrl = (id: AppSessionId) =>
   Effect.map(GatewayConfig, (config) => {
@@ -99,17 +98,16 @@ export const withAppSession = (
   }).pipe(Effect.catchDefect((defect) => Effect.as(undeclaredFailure(Cause.die(defect)), outcome)))
 
 /** A session of the tenant asking, with the profile it runs as. */
-const sessionIn = (tenantId: Profile["tenantId"], id: AppSessionId) =>
-  Effect.gen(function* () {
-    const store = yield* GatewayStoreService
-    const found = yield* capture(store.getAppSession(tenantId, id))
-    if (found === undefined) return yield* new NotFound({ resource: "app-session", id })
-    const profile = yield* capture(store.findProfileById(tenantId, found.session.profileId))
-    if (profile === undefined || profile.revokedAt !== null) {
-      return yield* new NotFound({ resource: "app-session", id })
-    }
-    return { ...found, profile }
-  })
+const sessionIn = Effect.fnUntraced(function* (tenantId: Profile["tenantId"], id: AppSessionId) {
+  const store = yield* GatewayStoreService
+  const found = yield* capture(store.getAppSession(tenantId, id))
+  if (found === undefined) return yield* new NotFound({ resource: "app-session", id })
+  const profile = yield* capture(store.findProfileById(tenantId, found.session.profileId))
+  if (profile === undefined || profile.revokedAt !== null) {
+    return yield* new NotFound({ resource: "app-session", id })
+  }
+  return { ...found, profile }
+})
 
 export const readAppSession = (tenantId: Profile["tenantId"], id: AppSessionId) =>
   Effect.map(sessionIn(tenantId, id), (found): AppSession => found.session)
@@ -138,71 +136,74 @@ const viewResult = (alias: string, outcome: InvocationOutcome) => {
  * A tool call the view made, run as the session's profile. A view reaches only
  * the connection its own tool is on, and only tools its server lets views call.
  */
-export const callFromApp = (
+export const callFromApp = Effect.fnUntraced(function* (
   tenantId: Profile["tenantId"],
   id: AppSessionId,
   person: string,
   call: { readonly name: ToolName; readonly arguments: Json }
-) =>
-  Effect.gen(function* () {
-    const { session, caller, profile } = yield* sessionIn(tenantId, id)
-    const tool = call.name
-    const ui = yield* toolUiFor(profile, session.alias, tool)
-    if (ui?.visibility !== undefined && !ui.visibility.includes("app")) {
-      return yield* new Forbidden({ code: "not-permitted" })
-    }
-    const origin: CallOrigin = {
-      caller: { ...caller, agent: `${caller.agent ?? "agent"} via its MCP App, opened by ${person}` },
-      authorizedBy: null
-    }
-    const outcome = yield* capture(
-      invokeAsProfile(yield* invokeDependencies, {
-        profile,
-        origin,
-        alias: session.alias,
-        tool,
-        arguments: call.arguments
-      })
-    )
-    return yield* viewResult(session.alias, outcome)
-  })
+) {
+  const { session, caller, profile } = yield* sessionIn(tenantId, id)
+  const tool = call.name
+  const ui = yield* toolUiFor(profile, session.alias, tool)
+  if (ui?.visibility !== undefined && !ui.visibility.includes("app")) {
+    return yield* new Forbidden({ code: "not-permitted" })
+  }
+  const origin: CallOrigin = {
+    caller: { ...caller, agent: `${caller.agent ?? "agent"} via its MCP App, opened by ${person}` },
+    authorizedBy: null
+  }
+  const outcome = yield* capture(
+    invokeAsProfile(yield* invokeDependencies, {
+      profile,
+      origin,
+      alias: session.alias,
+      tool,
+      arguments: call.arguments
+    })
+  )
+  return yield* viewResult(session.alias, outcome)
+})
 
 /** A resource the view read: a blob the gateway keeps, or what its own connection's server serves. */
-export const readFromApp = (tenantId: Profile["tenantId"], id: AppSessionId, uri: string) =>
-  Effect.gen(function* () {
-    const { session, profile } = yield* sessionIn(tenantId, id)
-    const own = (yield* profileConnections(profile)).filter((connection) => connection.alias === session.alias)
-    const contents: ReadonlyArray<ResourceContents> = yield* readProfileResource(own, uri)
-    return contents
-  })
+export const readFromApp = Effect.fnUntraced(function* (tenantId: Profile["tenantId"], id: AppSessionId, uri: string) {
+  const { session, profile } = yield* sessionIn(tenantId, id)
+  const own = (yield* profileConnections(profile)).filter((connection) => connection.alias === session.alias)
+  const contents: ReadonlyArray<ResourceContents> = yield* readProfileResource(own, uri)
+  return contents
+})
 
-export const updateAppContext = (tenantId: Profile["tenantId"], id: AppSessionId, context: AppContext) =>
-  Effect.gen(function* () {
-    yield* sessionIn(tenantId, id)
-    const store = yield* GatewayStoreService
-    yield* capture(store.setAppContext(tenantId, id, context))
-  })
+export const updateAppContext = Effect.fnUntraced(function* (
+  tenantId: Profile["tenantId"],
+  id: AppSessionId,
+  context: AppContext
+) {
+  yield* sessionIn(tenantId, id)
+  const store = yield* GatewayStoreService
+  yield* capture(store.setAppContext(tenantId, id, context))
+})
 
-export const sendAppMessage = (tenantId: Profile["tenantId"], id: AppSessionId, content: ReadonlyArray<Json>) =>
-  Effect.gen(function* () {
-    yield* sessionIn(tenantId, id)
-    const store = yield* GatewayStoreService
-    const sentAt = DateTime.toDateUtc(yield* DateTime.now)
-    yield* capture(store.addAppMessage(tenantId, id, { role: "user", content: [...content], sentAt }))
-  })
+export const sendAppMessage = Effect.fnUntraced(function* (
+  tenantId: Profile["tenantId"],
+  id: AppSessionId,
+  content: ReadonlyArray<Json>
+) {
+  yield* sessionIn(tenantId, id)
+  const store = yield* GatewayStoreService
+  const sentAt = DateTime.toDateUtc(yield* DateTime.now)
+  yield* capture(store.addAppMessage(tenantId, id, { role: "user", content: [...content], sentAt }))
+})
 
 /** What the view told the agent, for the profile that made the call. */
-export const appSessionNotes = (profile: Profile, id: AppSessionId) =>
-  Effect.gen(function* () {
-    const store = yield* GatewayStoreService
-    const found = yield* capture(store.getAppSession(profile.tenantId, id))
-    if (found === undefined || found.session.profileId !== profile.id) {
-      return yield* new NotFound({ resource: "app-session", id })
-    }
-    const notes: AppSessionNotes = {
-      session: id,
-      context: found.session.context,
-      messages: found.session.messages
-    }
-    return notes
-  })
+export const appSessionNotes = Effect.fnUntraced(function* (profile: Profile, id: AppSessionId) {
+  const store = yield* GatewayStoreService
+  const found = yield* capture(store.getAppSession(profile.tenantId, id))
+  if (found === undefined || found.session.profileId !== profile.id) {
+    return yield* new NotFound({ resource: "app-session", id })
+  }
+  const notes: AppSessionNotes = {
+    session: id,
+    context: found.session.context,
+    messages: found.session.messages
+  }
+  return notes
+})

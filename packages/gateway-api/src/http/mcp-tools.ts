@@ -221,7 +221,7 @@ export const awaitsApproval =
  * when it ran into an input round; a call decided elsewhere in the meantime
  * keeps that decision.
  */
-export const decideInClient = (
+export const decideInClient = Effect.fnUntraced(function* (
   caller: McpCaller,
   answer: {
     readonly approvalId: ApprovalId
@@ -230,53 +230,50 @@ export const decideInClient = (
     /** How the decision reached the gateway, recorded with who made it. */
     readonly how?: string
   }
-): Effect.Effect<InvocationOutcome | undefined, never, GatewayOperationServices> =>
-  Effect.gen(function* () {
-    const dependencies = yield* invokeDependencies
-    const config = yield* GatewayConfig
-    return yield* capture(
-      decideWaitingApproval(
-        { store: dependencies.store, integrations: dependencies.integrations, retentionDays: config.retentionDays },
-        {
-          tenantId: caller.profile.tenantId,
-          id: answer.approvalId,
-          verdict: answer.accepted ? "approve" : "deny",
-          decidedBy: `${caller.origin.caller.credentialName ?? caller.profile.name} (${answer.how ?? "in-client approval"})`,
-          remember: answer.remember,
-          relay: caller.interaction.relay
-        }
-      )
-    ).pipe(
-      Effect.catchTags({
-        NotFound: () => Effect.succeed(undefined),
-        ApprovalConflict: () => Effect.succeed(undefined),
-        InvalidInput: () => Effect.succeed(undefined)
-      })
+): Effect.fn.Return<InvocationOutcome | undefined, never, GatewayOperationServices> {
+  const dependencies = yield* invokeDependencies
+  const config = yield* GatewayConfig
+  return yield* capture(
+    decideWaitingApproval(
+      { store: dependencies.store, integrations: dependencies.integrations, retentionDays: config.retentionDays },
+      {
+        tenantId: caller.profile.tenantId,
+        id: answer.approvalId,
+        verdict: answer.accepted ? "approve" : "deny",
+        decidedBy: `${caller.origin.caller.credentialName ?? caller.profile.name} (${answer.how ?? "in-client approval"})`,
+        remember: answer.remember,
+        relay: caller.interaction.relay
+      }
     )
-  })
+  ).pipe(
+    Effect.catchTags({
+      NotFound: () => Effect.succeed(undefined),
+      ApprovalConflict: () => Effect.succeed(undefined),
+      InvalidInput: () => Effect.succeed(undefined)
+    })
+  )
+})
 
 /** Holds a repeat of a call that already waits for a human until they decide; false for a call held just now. */
-const awaitEarlierCall = (caller: McpCaller, id: ApprovalId, calledAt: number) =>
-  Effect.gen(function* () {
-    const approval = yield* findProfileApproval(caller.profile, id)
-    if (approval === undefined || approval.createdAt.getTime() >= calledAt) return false
-    yield* awaitProfileApproval(caller.profile, id, longestApprovalWaitSeconds)
-    return true
-  })
+const awaitEarlierCall = Effect.fnUntraced(function* (caller: McpCaller, id: ApprovalId, calledAt: number) {
+  const approval = yield* findProfileApproval(caller.profile, id)
+  if (approval === undefined || approval.createdAt.getTime() >= calledAt) return false
+  yield* awaitProfileApproval(caller.profile, id, longestApprovalWaitSeconds)
+  return true
+})
 
-const outputOf = (
+const outputOf = Effect.fnUntraced(function* (
   caller: McpCaller,
   alias: string,
   outcome: InvocationOutcome
-): Effect.Effect<ToolOutput, GatewayError> =>
-  Effect.gen(function* () {
-    if (outcome.status === "input-required") {
-      return { kind: "input-required", inputRequests: outcome.inputRequests, requestState: outcome.requestState }
-    }
-    if (outcome.status === "invalid") return yield* outcome.error
-    if (outcome.status === "failed" && outcome.error !== undefined) return yield* outcome.error
-    return askToAuthorize(caller, outcome) ?? { kind: "outcome", alias, outcome }
-  })
+): Effect.fn.Return<ToolOutput, GatewayError> {
+  if (outcome.status === "input-required") {
+    return { kind: "input-required", inputRequests: outcome.inputRequests, requestState: outcome.requestState }
+  }
+  if (outcome.status === "invalid") return yield* outcome.error
+  if (outcome.status === "failed" && outcome.error !== undefined) return yield* outcome.error
+  return askToAuthorize(caller, outcome) ?? { kind: "outcome", alias, outcome }
+})
 
 /**
  * The one path every invocation takes, whether the agent called the tool by its

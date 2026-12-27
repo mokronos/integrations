@@ -261,14 +261,13 @@ const relayedRound = (inputRequests: InputRequests, requestState: string, elicit
 type ToolReply = CallToolResult | InputRequiredResult
 
 /** A task in the shape `tools/call` answers with: the extension's `resultType`, and the content every result carries. */
-const taskReply = (caller: McpCaller, approvalId: ApprovalId) =>
-  Effect.gen(function* () {
-    const approval = yield* findProfileApproval(caller.profile, approvalId)
-    if (approval === undefined) return yield* new NotFound({ resource: "approval", id: approvalId })
-    const task = yield* taskOf(caller, approval)
-    // The SDK refuses a reply without structured content from a tool that declares an output schema.
-    return { content: [], structuredContent: {}, ...task, resultType: "task" } satisfies ToolReply
-  })
+const taskReply = Effect.fnUntraced(function* (caller: McpCaller, approvalId: ApprovalId) {
+  const approval = yield* findProfileApproval(caller.profile, approvalId)
+  if (approval === undefined) return yield* new NotFound({ resource: "approval", id: approvalId })
+  const task = yield* taskOf(caller, approval)
+  // The SDK refuses a reply without structured content from a tool that declares an output schema.
+  return { content: [], structuredContent: {}, ...task, resultType: "task" } satisfies ToolReply
+})
 
 const replyOf = (
   output: ToolOutput,
@@ -492,44 +491,41 @@ const askedBy = async (request: Request): Promise<Asked> => {
 }
 
 /** The profile's tool of that name. Aliases and tool names can both hold the `__` that joins them, so several may fit. */
-const calledTool = (profile: Profile, name: string) =>
-  Effect.gen(function* () {
-    const store = yield* GatewayStoreService
-    const integrations = yield* Integrations
-    const connections = yield* capture(store.listHeldConnections(profile.id))
-    const found = yield* Effect.forEach(connections, (connection) => {
-      const alias = aliasForConnection(connection)
-      const prefix = `${alias}__`
-      if (!name.startsWith(prefix) || name === prefix) return Effect.succeed([])
-      return capture(
-        listEffectiveTools(store, profile.id, {
-          schemas: true,
-          integrations,
-          alias,
-          tool: ToolName.make(name.slice(prefix.length))
-        })
-      )
-    })
-    return found.flat()
+const calledTool = Effect.fnUntraced(function* (profile: Profile, name: string) {
+  const store = yield* GatewayStoreService
+  const integrations = yield* Integrations
+  const connections = yield* capture(store.listHeldConnections(profile.id))
+  const found = yield* Effect.forEach(connections, (connection) => {
+    const alias = aliasForConnection(connection)
+    const prefix = `${alias}__`
+    if (!name.startsWith(prefix) || name === prefix) return Effect.succeed([])
+    return capture(
+      listEffectiveTools(store, profile.id, {
+        schemas: true,
+        integrations,
+        alias,
+        tool: ToolName.make(name.slice(prefix.length))
+      })
+    )
   })
+  return found.flat()
+})
 
-const askedTools = (profile: Profile, tools: Asked["tools"]) =>
-  Effect.gen(function* () {
-    if (tools === "none" || profile.mcpSurface === "discovery") return []
-    if (tools !== "all") return yield* calledTool(profile, tools.called)
-    const store = yield* GatewayStoreService
-    const integrations = yield* Integrations
-    return yield* capture(listEffectiveTools(store, profile.id, { schemas: true, integrations }))
-  })
+const askedTools = Effect.fnUntraced(function* (profile: Profile, tools: Asked["tools"]) {
+  if (tools === "none" || profile.mcpSurface === "discovery") return []
+  if (tools !== "all") return yield* calledTool(profile, tools.called)
+  const store = yield* GatewayStoreService
+  const integrations = yield* Integrations
+  return yield* capture(listEffectiveTools(store, profile.id, { schemas: true, integrations }))
+})
 
-const profileInstructions = (profile: Profile, subject: SubjectId | undefined) =>
-  Effect.gen(function* () {
-    const store = yield* GatewayStoreService
-    const integrations = yield* Integrations
-    const connections = yield* capture(store.listHeldConnections(profile.id))
-    const reachable = connections.filter((connection) => reachableBy(subject)({ connection }))
-    return instructionsFor(profile, reachable, yield* capture(integrations.listIntegrations()))
-  })
+const profileInstructions = Effect.fnUntraced(function* (profile: Profile, subject: SubjectId | undefined) {
+  const store = yield* GatewayStoreService
+  const integrations = yield* Integrations
+  const connections = yield* capture(store.listHeldConnections(profile.id))
+  const reachable = connections.filter((connection) => reachableBy(subject)({ connection }))
+  return instructionsFor(profile, reachable, yield* capture(integrations.listIntegrations()))
+})
 
 /**
  * A tool's metadata as this client should see it: a host that renders Apps

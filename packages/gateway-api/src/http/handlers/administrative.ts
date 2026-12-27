@@ -78,68 +78,62 @@ export const AdministrativeLayer = HttpApiBuilder.group(GatewayApi, "administrat
     const blobs = yield* BlobStore
     const config = yield* GatewayConfig
     const events = yield* GatewayEvents
-    const ownedApprovalRule = (id: ApprovalRuleId) =>
-      Effect.gen(function* () {
-        const tenantId = yield* requireTenant
-        const rule = yield* capture(store.findApprovalRule(id))
-        const profile = rule === undefined ? undefined : yield* capture(store.findProfileById(tenantId, rule.profileId))
-        if (rule === undefined || profile === undefined) return yield* new NotFound({ resource: "approval-rule", id })
-        return rule
-      })
-    const withDeliveries = (tenantId: TenantId, approvals: ReadonlyArray<PendingApproval>) =>
-      Effect.gen(function* () {
-        const deliveries = yield* capture(
-          store.listApprovalDeliveries(
-            tenantId,
-            approvals.map((approval) => approval.id)
-          )
+    const ownedApprovalRule = Effect.fnUntraced(function* (id: ApprovalRuleId) {
+      const tenantId = yield* requireTenant
+      const rule = yield* capture(store.findApprovalRule(id))
+      const profile = rule === undefined ? undefined : yield* capture(store.findProfileById(tenantId, rule.profileId))
+      if (rule === undefined || profile === undefined) return yield* new NotFound({ resource: "approval-rule", id })
+      return rule
+    })
+    const withDeliveries = Effect.fnUntraced(function* (tenantId: TenantId, approvals: ReadonlyArray<PendingApproval>) {
+      const deliveries = yield* capture(
+        store.listApprovalDeliveries(
+          tenantId,
+          approvals.map((approval) => approval.id)
         )
-        const deliveriesOf = Map.groupBy(deliveries, (delivery) => delivery.approvalId)
-        return approvals.map((approval) => ({ ...approval, deliveries: deliveriesOf.get(approval.id) ?? [] }))
-      })
-    const requireProfile = (tenantId: TenantId, id: ProfileId) =>
-      Effect.gen(function* () {
-        const profile = yield* capture(store.findProfileById(tenantId, id))
-        if (profile === undefined) return yield* new NotFound({ resource: "profile", id })
-        return profile
-      })
-    const liveProfile = (tenantId: TenantId, id: ProfileId) =>
-      Effect.gen(function* () {
-        const profile = yield* requireProfile(tenantId, id)
-        if (profile.revokedAt !== null) return yield* new ProfileRevoked({ profile: profile.name })
-        return profile
-      })
-    const freeName = (tenantId: TenantId, name: string, self?: ProfileId) =>
-      Effect.gen(function* () {
-        const trimmed = name.trim()
-        if (trimmed.length === 0) return yield* new InvalidInput({ field: "name", problem: "a profile needs a name" })
-        const taken = yield* capture(store.findProfileByName(tenantId, trimmed))
-        if (taken !== undefined && taken.id !== self) {
-          return yield* new AlreadyExists({ resource: "profile", id: trimmed })
-        }
-        return trimmed
-      })
+      )
+      const deliveriesOf = Map.groupBy(deliveries, (delivery) => delivery.approvalId)
+      return approvals.map((approval) => ({ ...approval, deliveries: deliveriesOf.get(approval.id) ?? [] }))
+    })
+    const requireProfile = Effect.fnUntraced(function* (tenantId: TenantId, id: ProfileId) {
+      const profile = yield* capture(store.findProfileById(tenantId, id))
+      if (profile === undefined) return yield* new NotFound({ resource: "profile", id })
+      return profile
+    })
+    const liveProfile = Effect.fnUntraced(function* (tenantId: TenantId, id: ProfileId) {
+      const profile = yield* requireProfile(tenantId, id)
+      if (profile.revokedAt !== null) return yield* new ProfileRevoked({ profile: profile.name })
+      return profile
+    })
+    const freeName = Effect.fnUntraced(function* (tenantId: TenantId, name: string, self?: ProfileId) {
+      const trimmed = name.trim()
+      if (trimmed.length === 0) return yield* new InvalidInput({ field: "name", problem: "a profile needs a name" })
+      const taken = yield* capture(store.findProfileByName(tenantId, trimmed))
+      if (taken !== undefined && taken.id !== self) {
+        return yield* new AlreadyExists({ resource: "profile", id: trimmed })
+      }
+      return trimmed
+    })
     /** One row per route, each naming an org tool the gateway still reaches or a delegation template. */
-    const checkedTools = (tools: ReadonlyArray<ProfileToolInput>) =>
-      Effect.gen(function* () {
-        const catalog = new Set(
-          (yield* capture(catalogProfileTools(integrations))).map(
-            (entry) => `${connectionRefKey(entry.connection)}\u0000${entry.tool}`
-          )
+    const checkedTools = Effect.fnUntraced(function* (tools: ReadonlyArray<ProfileToolInput>) {
+      const catalog = new Set(
+        (yield* capture(catalogProfileTools(integrations))).map(
+          (entry) => `${connectionRefKey(entry.connection)}\u0000${entry.tool}`
         )
-        const routes = new Map<string, ProfileToolInput>()
-        for (const entry of tools) {
-          const key = `${connectionRefKey(entry.connection)}\u0000${entry.tool}`
-          if (entry.connection.owner === "org" && !catalog.has(key)) {
-            return yield* new NotFound({
-              resource: "tool",
-              id: `${entry.connection.integration}/${entry.connection.name}/${entry.tool}`
-            })
-          }
-          routes.set(key, entry)
+      )
+      const routes = new Map<string, ProfileToolInput>()
+      for (const entry of tools) {
+        const key = `${connectionRefKey(entry.connection)}\u0000${entry.tool}`
+        if (entry.connection.owner === "org" && !catalog.has(key)) {
+          return yield* new NotFound({
+            resource: "tool",
+            id: `${entry.connection.integration}/${entry.connection.name}/${entry.tool}`
+          })
         }
-        return [...routes.values()]
-      })
+        routes.set(key, entry)
+      }
+      return [...routes.values()]
+    })
     return handlers
       .handle("events", () =>
         Effect.map(requireTenant, (tenantId) =>
