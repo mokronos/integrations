@@ -1,12 +1,13 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Option } from "effect"
 import { compileSpec, resolveServer } from "../src/openapi/compile.ts"
+import type { CompiledSpec } from "../src/openapi/compile.ts"
 import {
   convertGoogleDiscovery,
   googleDiscoveryFetchUrl,
   isGoogleDiscoveryUrl
 } from "../src/openapi/google-discovery.ts"
-import { isJsonObject, property, type Json } from "@integragents/contracts"
+import { objectEntries, property, type Json } from "@integragents/contracts"
 
 const spec = JSON.stringify({
   openapi: "3.0.3",
@@ -149,8 +150,8 @@ describe("compiling a specification", () => {
         depth: "query",
         "X-Trace": "header"
       })
-      const properties = property(list?.inputSchema ?? null, "properties")
-      expect(Object.keys(isJsonObject(properties) ? properties : {}).toSorted()).toEqual(["X-Trace", "depth", "treeId"])
+      const properties = objectEntries(property(list?.inputSchema ?? null, "properties"))
+      expect(Object.keys(properties).toSorted()).toEqual(["X-Trace", "depth", "treeId"])
     })
   )
 
@@ -158,8 +159,8 @@ describe("compiling a specification", () => {
     Effect.gen(function* () {
       const compiled = yield* compileSpec("https://example.com/openapi.json", spec)
       const add = compiled.operations.find((operation) => operation.name === "addNode")
-      const defs = property(add?.inputSchema ?? null, "$defs")
-      expect(Object.keys(isJsonObject(defs) ? defs : {})).toEqual(["Node"])
+      const defs = objectEntries(property(add?.inputSchema ?? null, "$defs"))
+      expect(Object.keys(defs)).toEqual(["Node"])
     })
   )
 
@@ -280,10 +281,8 @@ describe("an operation that declares its own server", () => {
     }
   })
 
-  const operationNamed = (
-    compiled: { operations: ReadonlyArray<{ name: string; server: Option.Option<string> }> },
-    name: string
-  ) => Option.getOrNull(compiled.operations.find((operation) => operation.name === name)!.server)
+  const operationNamed = (compiled: CompiledSpec, name: string) =>
+    Option.getOrNull(compiled.operations.find((operation) => operation.name === name)!.server)
 
   it.effect("takes the base the operation declares, not the document's", () =>
     Effect.gen(function* () {
@@ -321,7 +320,8 @@ describe("Google Discovery", () => {
       }
     },
     parameters: {
-      alt: { type: "string", location: "query", enum: ["json", "media"] }
+      alt: { type: "string", location: "query", enum: ["json", "media"] },
+      accountId: { type: "string", location: "path" }
     },
     schemas: {
       Message: {
@@ -399,8 +399,8 @@ describe("Google Discovery", () => {
       const compiled = yield* compileSpec("gmail", converted)
       const send = compiled.operations.find((operation) => operation.name === "gmail.users.messages.send")!
       expect(send.locations["body"]).toBe("body")
-      const defs: Json = property(send.inputSchema, "$defs")
-      expect(Object.keys(isJsonObject(defs) ? defs : {}).toSorted()).toEqual(["Message", "MessagePart"])
+      const defs = objectEntries(property(send.inputSchema, "$defs"))
+      expect(Object.keys(defs).toSorted()).toEqual(["Message", "MessagePart"])
       expect(property(property(property(defs, "Message"), "properties"), "id")).toEqual({ type: "string" })
       expect(Option.getOrNull(send.bodyProperty)).toBe("body")
     })
@@ -462,12 +462,12 @@ describe("Google Discovery", () => {
     })
   )
 
-  it.effect("drops a global parameter the path does not mention", () =>
+  it.effect("keeps a global query parameter and drops a path one the path does not mention", () =>
     Effect.gen(function* () {
       const converted = yield* convertGoogleDiscovery("gmail", discovery)
       const compiled = yield* compileSpec("gmail", converted)
       const send = compiled.operations.find((operation) => operation.name === "gmail.users.messages.send")!
-      expect(send.locations["alt"]).toBe("query")
+      expect(send.locations).toEqual({ alt: "query", userId: "path", body: "body" })
     })
   )
 })

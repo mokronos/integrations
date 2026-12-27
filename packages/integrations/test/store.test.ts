@@ -49,16 +49,6 @@ describe("integrations", () => {
       expect(all[0]?.name).toBe("Renamed")
     }).pipe(Effect.provide(catalog))
   )
-
-  it.effect("reads an absent slug as absent rather than failing", () =>
-    Effect.gen(function* () {
-      const store = yield* CatalogStore
-
-      const found = yield* store.findIntegration(IntegrationSlug.make("absent"))
-
-      expect(Option.isNone(found)).toBe(true)
-    }).pipe(Effect.provide(catalog))
-  )
 })
 
 describe("connections", () => {

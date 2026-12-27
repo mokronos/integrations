@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Layer } from "effect"
+import { Effect } from "effect"
 import { FetchHttpClient, HttpClient } from "effect/http"
 import { compileSpec } from "../../../src/openapi/compile.ts"
 
@@ -19,8 +19,6 @@ const specifications = [
   }
 ] as const
 
-const services = Layer.mergeAll(FetchHttpClient.layer)
-
 remoteDescribe("current production OpenAPI specifications", () => {
   for (const specification of specifications) {
     it.live(
@@ -34,7 +32,7 @@ remoteDescribe("current production OpenAPI specifications", () => {
 
           expect(compiled.operations.length).toBeGreaterThanOrEqual(specification.minimumOperations)
           expect(new Set(compiled.operations.map((operation) => operation.name)).size).toBe(compiled.operations.length)
-        }).pipe(Effect.provide(services)),
+        }).pipe(Effect.provide(FetchHttpClient.layer)),
       120_000
     )
   }

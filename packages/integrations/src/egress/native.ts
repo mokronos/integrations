@@ -37,7 +37,6 @@ const checkedLookup =
       return options.all === true ? callback(null, addresses) : callback(null, first.address, first.family)
     })
 
-/** Statuses whose responses never carry a body. */
 const bodilessStatuses = new Set([101, 103, 204, 205, 304])
 
 /** `fetch` decodes these; a plain HTTP request does not, so the connector does. */

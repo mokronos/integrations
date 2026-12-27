@@ -55,7 +55,6 @@ export type IntegrationServices =
   | CatalogStore
   | BlobStore
 
-/** The migration set the catalog's tables come from; stamped in `integration_migration`. */
 export const integrationMigrationSet = { ledger: "integration_migration", migrations: integrationMigrations } as const
 
 export const applyIntegrationMigrations = (sql: SqlClient.SqlClient) => applyMigrations(sql, integrationMigrationSet)

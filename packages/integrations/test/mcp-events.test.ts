@@ -1,6 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Layer, Option, Schema } from "effect"
-import type { Scope } from "effect"
+import { Effect, Option } from "effect"
 import {
   isJsonObject,
   mcpEventsExtension,
@@ -11,19 +10,10 @@ import {
   whenTrue
 } from "@integragents/contracts"
 import type { Json } from "@integragents/contracts"
-import { Egress } from "../src/egress/egress.ts"
-import { defaultUrlPolicy } from "../src/egress/url-policy.ts"
+import { loopbackServer } from "@integragents/contracts/test-fixtures"
 import { McpClient } from "../src/mcp/client.ts"
-
-const JsonRpcRequest = Schema.Struct({
-  id: Schema.optional(Schema.Union([Schema.Number, Schema.String])),
-  method: Schema.String,
-  params: Schema.optional(Schema.Json)
-})
-type JsonRpcRequest = typeof JsonRpcRequest.Type
-const decodeRequest = Schema.decodeUnknownOption(Schema.fromJsonString(JsonRpcRequest))
-
-const complete = { resultType: "complete", ttlMs: 0, cacheScope: "private" }
+import { complete, decodeRequest, discovered, server, services } from "./support/mcp-server.ts"
+import type { JsonRpcRequest } from "./support/mcp-server.ts"
 
 /** One `events/*` request as the server saw it. */
 interface Seen {
@@ -70,18 +60,9 @@ const eventsServer = (offersEvents: boolean, endlessListing: boolean) => {
     const key = JSON.stringify([property(property(params, "delivery"), "url"), name, property(params, "arguments")])
     switch (request.method) {
       case "server/discover":
-        return Response.json({
-          jsonrpc: "2.0",
-          id: request.id,
-          result: {
-            ...complete,
-            supportedVersions: ["2026-07-28"],
-            capabilities: {
-              tools: { listChanged: false },
-              ...whenTrue(offersEvents, () => ({ extensions: { [mcpEventsExtension]: { listChanged: true } } }))
-            },
-            _meta: { "io.modelcontextprotocol/serverInfo": { name: "Tickets", version: "1" } }
-          }
+        return discovered(request.id, "Tickets", {
+          tools: { listChanged: false },
+          ...whenTrue(offersEvents, () => ({ extensions: { [mcpEventsExtension]: { listChanged: true } } }))
         })
       case "tools/list":
         return Response.json({ jsonrpc: "2.0", id: request.id, result: { ...complete, tools: [] } })
@@ -153,34 +134,17 @@ const eventsServer = (offersEvents: boolean, endlessListing: boolean) => {
   return { seen, answer }
 }
 
-const serve = (
-  offersEvents: boolean,
-  endlessListing = false
-): Effect.Effect<{ readonly endpoint: string; readonly seen: ReadonlyArray<Seen> }, never, Scope.Scope> =>
-  Effect.acquireRelease(
-    Effect.sync(() => {
-      const server = eventsServer(offersEvents, endlessListing)
-      const listener = Bun.serve({
-        hostname: "127.0.0.1",
-        port: 0,
-        idleTimeout: 0,
-        async fetch(request) {
-          if (request.method !== "POST") return new Response(null, { status: 405 })
-          const body = decodeRequest(await request.text())
-          return Option.match(body, {
-            onNone: () => new Response(null, { status: 400 }),
-            onSome: (message) => server.answer(message, request.headers.get("mcp-name"))
-          })
-        }
-      })
-      return { listener, seen: server.seen }
-    }),
-    ({ listener }) => Effect.promise(() => listener.stop(true))
-  ).pipe(Effect.map(({ listener, seen }) => ({ endpoint: `http://127.0.0.1:${listener.port}/mcp`, seen })))
-
-const services = McpClient.layer.pipe(Layer.provide(Egress.layer(defaultUrlPolicy)))
-
-const server = (endpoint: string) => ({ endpoint, era: Option.none() })
+const serve = Effect.fnUntraced(function* (offersEvents: boolean, endlessListing = false) {
+  const { seen, answer } = eventsServer(offersEvents, endlessListing)
+  const origin = yield* loopbackServer(async (request) => {
+    if (request.method !== "POST") return new Response(null, { status: 405 })
+    return Option.match(decodeRequest(await request.text()), {
+      onNone: () => new Response(null, { status: 400 }),
+      onSome: (message) => answer(message, request.headers.get("mcp-name"))
+    })
+  })
+  return { endpoint: `${origin}/mcp`, seen }
+})
 
 const secret = WebhookSecret.make(`${webhookSecretPrefix}${btoa("a signing secret for the MCP events tests")}`)
 const hook = "https://receiver.example.com/hooks/tickets"
@@ -326,7 +290,6 @@ describe("MCP Events client", () => {
         })
       )
       // Left out, the server picks the lifetime; null asks it for none.
-      expect(property(subscribes[1]?.params ?? null, "ttlMs")).toBeNull()
       expect(Object.keys(subscribes[1]?.params ?? {})).not.toContain("ttlMs")
       expect(property(subscribes[2]?.params ?? null, "ttlMs")).toBeNull()
       expect(Object.keys(subscribes[2]?.params ?? {})).toContain("ttlMs")

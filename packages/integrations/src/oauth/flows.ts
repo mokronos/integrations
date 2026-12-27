@@ -122,7 +122,6 @@ export class OAuthFlows extends Context.Service<
     readonly start: (
       options: StartOptions
     ) => Effect.Effect<{ readonly authorizationUrl: string; readonly state: OAuthState }, OAuthError | StorageError>
-    /** Finishes the authorization the callback's parameters belong to. */
     readonly complete: (callback: URLSearchParams) => Effect.Effect<CompletedAuthorization, OAuthError | StorageError>
     /**
      * Whether the connection still holds a usable grant, from what is stored: nothing is asked of the provider, so a

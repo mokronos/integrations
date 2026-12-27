@@ -1,95 +1,40 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Layer, Option, Schema, Scope } from "effect"
-import { Egress } from "../src/egress/egress.ts"
-import { defaultUrlPolicy } from "../src/egress/url-policy.ts"
-import { McpClient } from "../src/mcp/client.ts"
-
-const JsonRpcRequest = Schema.Struct({
-  id: Schema.optional(Schema.Union([Schema.Number, Schema.String])),
-  method: Schema.String
-})
-
-const tool = {
-  name: "list_labels",
-  description: "Lists labels.",
-  inputSchema: { type: "object", properties: {} }
-}
+import { loopbackServer } from "@integragents/contracts/test-fixtures"
+import { Effect, Option } from "effect"
+import { decodeRequest, discovered, probe, services } from "./support/mcp-server.ts"
 
 /** A stateless MCP endpoint, stopped when the test's scope ends. */
-const startServer = (options: {
-  readonly publishes: boolean
-  readonly scopes?: ReadonlyArray<string>
-}): Effect.Effect<string, never, Scope.Scope> =>
-  Effect.acquireRelease(
-    Effect.sync(() => {
-      const server: ReturnType<typeof Bun.serve> = Bun.serve({
-        port: 0,
-        hostname: "127.0.0.1",
-        async fetch(request): Promise<Response> {
-          const url = new URL(request.url)
-          const origin = `http://127.0.0.1:${server.port}`
+const startServer = (options: { readonly publishes: boolean; readonly scopes?: ReadonlyArray<string> }) =>
+  loopbackServer(async (request) => {
+    const { origin, pathname } = new URL(request.url)
 
-          if (url.pathname.startsWith("/.well-known/oauth-protected-resource")) {
-            if (!options.publishes) return new Response("not found", { status: 404 })
-            return Response.json({
-              resource: `${origin}/mcp`,
-              authorization_servers: [origin],
-              bearer_methods_supported: ["header"],
-              scopes_supported: options.scopes ?? []
-            })
-          }
-
-          if (url.pathname.startsWith("/.well-known/oauth-authorization-server")) {
-            if (!options.publishes) return new Response("not found", { status: 404 })
-            return Response.json({
-              issuer: origin,
-              authorization_endpoint: `${origin}/authorize`,
-              token_endpoint: `${origin}/token`,
-              response_types_supported: ["code"],
-              code_challenge_methods_supported: ["S256"]
-            })
-          }
-
-          if (url.pathname !== "/mcp") return new Response("not found", { status: 404 })
-          if (request.method !== "POST") return new Response(null, { status: 405 })
-
-          const decoded = Schema.decodeUnknownOption(JsonRpcRequest)(await request.json())
-          if (Option.isNone(decoded)) return new Response(null, { status: 202 })
-          const body = decoded.value
-          if (body.method === "server/discover") {
-            return Response.json({
-              jsonrpc: "2.0",
-              id: body.id,
-              result: {
-                resultType: "complete",
-                ttlMs: 0,
-                cacheScope: "private",
-                supportedVersions: ["2026-07-28"],
-                capabilities: { tools: { listChanged: false } },
-                _meta: {
-                  "io.modelcontextprotocol/serverInfo": { name: "StatelessServer", version: "1" }
-                }
-              }
-            })
-          }
-          if (body.method === "tools/list") {
-            return Response.json({
-              jsonrpc: "2.0",
-              id: body.id,
-              result: { resultType: "complete", ttlMs: 0, cacheScope: "private", tools: [tool] }
-            })
-          }
-          return new Response(null, { status: 202 })
-        }
+    if (pathname.startsWith("/.well-known/oauth-protected-resource") && options.publishes) {
+      return Response.json({
+        resource: `${origin}/mcp`,
+        authorization_servers: [origin],
+        bearer_methods_supported: ["header"],
+        scopes_supported: options.scopes ?? []
       })
-      return server
-    }),
-    (server) => Effect.promise(() => server.stop(true))
-  ).pipe(Effect.map((server) => `http://127.0.0.1:${server.port}/mcp`))
+    }
 
-const probe = (endpoint: string) => Effect.flatMap(McpClient, (mcp) => mcp.probe(endpoint))
+    if (pathname.startsWith("/.well-known/oauth-authorization-server") && options.publishes) {
+      return Response.json({
+        issuer: origin,
+        authorization_endpoint: `${origin}/authorize`,
+        token_endpoint: `${origin}/token`,
+        response_types_supported: ["code"],
+        code_challenge_methods_supported: ["S256"]
+      })
+    }
 
-const services = McpClient.layer.pipe(Layer.provide(Egress.layer(defaultUrlPolicy)))
+    if (pathname !== "/mcp") return new Response("not found", { status: 404 })
+    if (request.method !== "POST") return new Response(null, { status: 405 })
+
+    const { id, method } = Option.getOrThrow(decodeRequest(await request.text()))
+    return method === "server/discover"
+      ? discovered(id, "StatelessServer", { tools: { listChanged: false } })
+      : new Response(null, { status: 202 })
+  }).pipe(Effect.map((origin) => `${origin}/mcp`))
 
 describe("probing an MCP endpoint", () => {
   it.live("requires auth when the endpoint declares an authority, however it answers", () =>

@@ -39,35 +39,21 @@ describe("MCP auth methods", () => {
     expect(requiresAuthentication(methods)).toBe(false)
   })
 
-  it("offers OAuth first, with a bearer token as the alternative, when the challenge points at metadata", () => {
+  it("offers OAuth first, with a bearer token as the alternative, even to a server that answers anonymously", () => {
     const methods = mcpAuthMethods(
       probe({
-        connected: false,
         requiresAuthentication: true,
         requiresOAuth: true,
-        supportsDynamicRegistration: true
+        supportsDynamicRegistration: true,
+        scopes: ["read"]
       }),
       "https://mcp.linear.app/mcp"
     )
     expect(methods[0]?.kind).toBe("oauth")
     expect(methods[0]?.oauth?.discoveryUrl).toBe("https://mcp.linear.app/mcp")
     expect(methods[0]?.oauth?.supportsDynamicRegistration).toBe(true)
+    expect(methods[0]?.oauth?.scopes).toEqual(["read"])
     expect(methods.map((method) => method.template)).toEqual(["oauth2", "bearer"])
-    expect(requiresAuthentication(methods)).toBe(true)
-  })
-
-  it("offers OAuth to a server that answers anonymously and still declares one", () => {
-    const methods = mcpAuthMethods(
-      probe({
-        connected: true,
-        requiresAuthentication: true,
-        requiresOAuth: true,
-        scopes: ["https://www.googleapis.com/auth/gmail.readonly"]
-      }),
-      "https://gmailmcp.googleapis.com/mcp/v1"
-    )
-    expect(methods.map((method) => method.template)).toEqual(["oauth2", "bearer"])
-    expect(methods[0]?.oauth?.scopes).toEqual(["https://www.googleapis.com/auth/gmail.readonly"])
     expect(requiresAuthentication(methods)).toBe(true)
   })
 

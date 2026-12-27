@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
+import { loopbackServer } from "@integragents/contracts/test-fixtures"
 import { Deferred, Effect, Fiber, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import { CatalogStore } from "../src/catalog/store.ts"
@@ -28,26 +29,16 @@ const unreadableDocuments = Layer.effect(
 ).pipe(Layer.provide(CatalogStore.layer))
 
 /** A server that takes every request and never answers; `arrived` completes once a request of `method` reaches it. */
-const silentServer = (method: string) =>
-  Effect.gen(function* () {
-    const arrived = Deferred.makeUnsafe<void>()
-    const server = yield* Effect.acquireRelease(
-      Effect.sync(() =>
-        Bun.serve({
-          hostname: "127.0.0.1",
-          port: 0,
-          idleTimeout: 0,
-          fetch: (request) => {
-            if (request.method === method) Deferred.doneUnsafe(arrived, Effect.void)
-            return new Promise<Response>(() => {})
-          }
-        })
-      ),
-      // Bun never settles this promise when a request was aborted unanswered at the wrong moment.
-      (running) => Effect.sync(() => void running.stop(true))
-    )
-    return { url: `http://127.0.0.1:${server.port}`, arrived }
+const silentServer = Effect.fnUntraced(function* (method: string) {
+  const arrived = yield* Deferred.make<void>()
+  const url = yield* loopbackServer((request) => {
+    if (request.method === method) Deferred.doneUnsafe(arrived, Effect.void)
+    return new Promise<Response>(() => {})
   })
+  return { url, arrived }
+})
+
+const notFound = loopbackServer(() => new Response("no", { status: 404 }))
 
 const refusal = (url: string) => Effect.flip(Effect.catchTag(classify(url), "StorageError", Effect.die))
 
@@ -64,13 +55,8 @@ describe("detecting an integration", () => {
 
   it.live("leaves a URL's credentials out of the failure", () =>
     Effect.gen(function* () {
-      const server = yield* Effect.acquireRelease(
-        Effect.sync(() =>
-          Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("no", { status: 404 }) })
-        ),
-        (running) => Effect.sync(() => void running.stop(true))
-      )
-      const host = `127.0.0.1:${server.port}`
+      const origin = yield* notFound
+      const { host } = new URL(origin)
       const typed = [
         `http://${host}/mcp?api_key=hunter2`,
         "http://alice:hunter2@127.0.0.1:1/mcp",
@@ -98,13 +84,8 @@ describe("detecting an integration", () => {
 
   it.live("says that the database failed rather than that the document is no specification", () =>
     Effect.gen(function* () {
-      const server = yield* Effect.acquireRelease(
-        Effect.sync(() =>
-          Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("no", { status: 404 }) })
-        ),
-        (running) => Effect.sync(() => void running.stop(true))
-      )
-      const failure = yield* Effect.flip(classify(`http://127.0.0.1:${server.port}/openapi.json`))
+      const origin = yield* notFound
+      const failure = yield* Effect.flip(classify(`${origin}/openapi.json`))
       expect(failure._tag).toBe("StorageError")
     }).pipe(Effect.provide(servicesOver(unreadableDocuments)))
   )

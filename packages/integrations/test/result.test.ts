@@ -42,21 +42,20 @@ describe("normalising a tool result", () => {
         content: [{ type: "text", text: "mailbox is full" }],
         isError: true
       })
-      expect(out._tag).toBe("Failure")
-      if (out._tag === "Failure" && out.failure._tag === "InvocationError") {
-        expect(out.failure.code).toBe("tool_error")
-        expect(out.failure.detail).toBe("mailbox is full")
-      }
+      expect(out).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "InvocationError", code: "tool_error", detail: "mailbox is full" }
+      })
     })
   )
 
   it.effect("names the tool when a flagged error carries no text", () =>
     Effect.gen(function* () {
       const out = yield* normalize("send_email", { content: [], isError: true })
-      expect(out._tag).toBe("Failure")
-      if (out._tag === "Failure" && out.failure._tag === "InvocationError") {
-        expect(out.failure.detail).toContain("send_email")
-      }
+      expect(out).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "InvocationError", detail: expect.stringContaining("send_email") }
+      })
     })
   )
 

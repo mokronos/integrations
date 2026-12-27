@@ -186,7 +186,6 @@ export class SessionFailure extends Data.TaggedError("SessionFailure")<{
   readonly diagnostic: Option.Option<string>
   /** What an `insufficient_scope` challenge said the call needs. */
   readonly requiredScopes: ReadonlyArray<string>
-  /** The JSON-RPC error, when the server answered with one. */
   readonly rpc: Option.Option<RpcRefusal>
 }> {}
 

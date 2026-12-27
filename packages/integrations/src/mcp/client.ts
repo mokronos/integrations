@@ -165,13 +165,11 @@ export class McpClient extends Context.Service<
       credential: Option.Option<McpCredential>,
       uri: string
     ) => Effect.Effect<Option.Option<SkillEntry>, McpError>
-    /** One `events/poll`: what happened since `cursor`, and the cursor to poll from next. */
     readonly pollEvents: (
       server: McpServer,
       credential: Option.Option<McpCredential>,
       poll: EventPoll
     ) => Effect.Effect<EventPollResult, McpError | EventsRefused>
-    /** One `events/subscribe`: a webhook subscription, made or refreshed. */
     readonly subscribeEvents: (
       server: McpServer,
       credential: Option.Option<McpCredential>,

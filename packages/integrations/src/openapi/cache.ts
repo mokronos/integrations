@@ -9,7 +9,6 @@ import { convertGoogleDiscovery, googleDiscoveryFetchUrl, isGoogleDiscoveryUrl }
 import { compileSpec } from "./compile.ts"
 import type { CompiledSpec } from "./compile.ts"
 
-/** How many compiled specifications to hold in memory at once. */
 const capacity = 128
 
 /** How long a server may take to send a specification; one that never answers would hold its caller forever. */
@@ -59,7 +58,6 @@ export class SpecCache extends Context.Service<
       const toOpenApi = (source: string, text: string) =>
         isGoogleDiscoveryUrl(source) ? convertGoogleDiscovery(source, text) : Effect.succeed(text)
 
-      /** Reads the stored document if we have one, otherwise fetches and stores it. */
       const textOf = Effect.fn("SpecCache.textOf")(function* (source: string) {
         const stored = yield* store.findSpecDocument(source)
         return yield* Option.match(stored, {

@@ -11,8 +11,6 @@ export interface FakeAuthorizationServerOptions {
   readonly cimd?: boolean
   /** Answer dynamic registration with 200 instead of RFC 7591's 201. */
   readonly registrationStatus?: 200 | 201
-  /** Where the protected resource names its metadata; `false` publishes no challenge. */
-  readonly challenge?: boolean
   /** The resource the metadata claims to protect, relative to the server's origin. */
   readonly resourcePath?: string
   readonly scopes?: ReadonlyArray<string>
@@ -45,7 +43,7 @@ export interface FakeAuthorizationServer {
  * metadata, dynamic registration and rotating refresh tokens.
  */
 export const fakeAuthorizationServer = (
-  options: FakeAuthorizationServerOptions = {}
+  options: FakeAuthorizationServerOptions
 ): Effect.Effect<FakeAuthorizationServer, never, Scope.Scope> =>
   Effect.acquireRelease(
     Effect.sync(() => {
@@ -63,10 +61,7 @@ export const fakeAuthorizationServer = (
           if (url.pathname === "/mcp") {
             return new Response(null, {
               status: 401,
-              headers:
-                options.challenge === false
-                  ? {}
-                  : { "www-authenticate": `Bearer resource_metadata="${metadataUrl}", scope="read"` }
+              headers: { "www-authenticate": `Bearer resource_metadata="${metadataUrl}", scope="read"` }
             })
           }
           if (url.pathname === "/metadata/protected-resource") {

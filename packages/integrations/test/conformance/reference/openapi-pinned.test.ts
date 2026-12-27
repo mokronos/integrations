@@ -21,9 +21,9 @@ describe("pinned production OpenAPI specifications", () => {
   for (const fixture of fixtures) {
     it.effect(`compiles ${fixture.name}`, () =>
       Effect.gen(function* () {
-        const bytes = yield* Effect.promise(() => Bun.file(fixture.file).arrayBuffer())
+        const document = yield* Effect.promise(() => Bun.file(fixture.file).text())
 
-        const compiled = yield* compileSpec(fixture.source, new TextDecoder().decode(bytes))
+        const compiled = yield* compileSpec(fixture.source, document)
         expect(compiled.operations.length).toBeGreaterThanOrEqual(fixture.minimumOperations)
         expect(compiled.operations.every((operation) => operation.name.length > 0)).toBe(true)
         expect(new Set(compiled.operations.map((operation) => operation.name)).size).toBe(compiled.operations.length)

@@ -161,12 +161,12 @@ describe("host integrations", () => {
     }).pipe(Effect.provide(catalog))
   )
 
-  it.effect("refuses connections the host did not register and slugs another integration holds", () =>
+  it.effect("refuses connections the host did not register", () =>
     Effect.gen(function* () {
       const host = yield* Integrations
       yield* host.registerHostIntegration(definition)
 
-      const connected = yield* Effect.result(
+      const refused = yield* Effect.flip(
         host.createConnection({
           owner: "user:alice",
           integration: sandbox,
@@ -174,15 +174,50 @@ describe("host integrations", () => {
           template: AuthTemplateSlug.make("none")
         })
       )
-      const duplicated = yield* Effect.result(
+
+      expect(refused).toMatchObject({ _tag: "InvalidInput", field: "integration" })
+    }).pipe(Effect.provide(catalog))
+  )
+
+  it.effect("refuses two tools of one name", () =>
+    Effect.gen(function* () {
+      const host = yield* Integrations
+      const refused = yield* Effect.flip(
         host.registerHostIntegration({
           ...definition,
           tools: [...definition.tools, { name: ToolName.make("read_file"), description: "again" }]
         })
       )
 
-      expect(Result.isFailure(connected)).toBe(true)
-      expect(Result.isFailure(duplicated) ? duplicated.failure.message : "registered").toContain("read_file")
+      expect(refused).toMatchObject({ _tag: "InvalidInput", field: "tools" })
+      expect(refused.message).toContain("read_file")
+    }).pipe(Effect.provide(catalog))
+  )
+
+  it.effect("refuses a slug another kind of integration holds", () =>
+    Effect.gen(function* () {
+      const host = yield* Integrations
+      yield* host.addMcp({
+        endpoint: "https://sandbox.example.com/mcp",
+        name: "Sandbox",
+        slug: sandbox,
+        probe: {
+          connected: true,
+          requiresAuthentication: false,
+          requiresOAuth: false,
+          supportsDynamicRegistration: false,
+          scopes: [],
+          name: "Sandbox",
+          slug: "sandbox",
+          era: "modern",
+          serverName: null,
+          instructions: null
+        }
+      })
+
+      const refused = yield* Effect.flip(host.registerHostIntegration(definition))
+
+      expect(refused).toMatchObject({ _tag: "InvalidInput", field: "slug" })
     }).pipe(Effect.provide(catalog))
   )
 })
