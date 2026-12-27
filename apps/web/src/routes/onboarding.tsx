@@ -141,11 +141,6 @@ export function OnboardingRoute() {
                       </div>
                       <ConnectDialog integration={integration} />
                     </div>
-                    {integration.toolError ? (
-                      <p role="alert" className="text-destructive text-sm">
-                        {integration.toolError}
-                      </p>
-                    ) : null}
                     {integration.connections
                       .filter((entry) => entry.owner === "org")
                       .map((entry) => (

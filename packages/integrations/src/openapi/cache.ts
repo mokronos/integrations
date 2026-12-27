@@ -18,8 +18,8 @@ const fetchTimeout = Duration.seconds(30)
 export class SpecCache extends Context.Service<
   SpecCache,
   {
-    readonly load: (record: IntegrationRecord) => Effect.Effect<CompiledSpec, SpecError>
-    readonly compileUrl: (url: string) => Effect.Effect<CompiledSpec, SpecError>
+    readonly load: (record: IntegrationRecord) => Effect.Effect<CompiledSpec, SpecError | StorageError>
+    readonly compileUrl: (url: string) => Effect.Effect<CompiledSpec, SpecError | StorageError>
     /** Drops the stored document, so the next integration made from it reads what is published by then. */
     readonly forget: (source: string) => Effect.Effect<void, StorageError>
   }
@@ -61,16 +61,7 @@ export class SpecCache extends Context.Service<
 
       /** Reads the stored document if we have one, otherwise fetches and stores it. */
       const textOf = Effect.fn("SpecCache.textOf")(function* (source: string) {
-        const stored = yield* store.findSpecDocument(source).pipe(
-          Effect.mapError(
-            (cause) =>
-              new SpecError({
-                source,
-                detail: "Could not read the cached document",
-                cause
-              })
-          )
-        )
+        const stored = yield* store.findSpecDocument(source)
         return yield* Option.match(stored, {
           onNone: () =>
             fetchText(googleDiscoveryFetchUrl(source)).pipe(

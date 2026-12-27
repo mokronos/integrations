@@ -64,26 +64,16 @@ export function HomeRoute() {
     return <Navigate to="/onboarding" replace />
   }
 
-  const broken = (integrations.data ?? []).flatMap((integration) => [
-    ...integration.connections
+  const broken = (integrations.data ?? []).flatMap((integration) =>
+    integration.connections
       .filter((connection) => connection.status !== "connected")
       .map((connection) => ({
         key: `${integration.slug}/${connection.owner}/${connection.name}`,
         integration,
         title: `${integration.name} needs you to sign in again`,
         detail: connection.identityLabel ?? connection.name
-      })),
-    ...(integration.toolError === undefined
-      ? []
-      : [
-          {
-            key: `${integration.slug}/tools`,
-            integration,
-            title: `${integration.name} could not list its tools`,
-            detail: integration.toolError
-          }
-        ])
-  ])
+      }))
+  )
   const waiting = pending.data ?? []
   const steps =
     counts === undefined

@@ -20,8 +20,7 @@ export const IntegrationOverview = Schema.Struct({
   /** The organisation's tools, and one copy of each tool that several people's connections of one name hold. */
   tools: Schema.Array(ToolSummary),
   /** The event types (MCP Events) its connections' servers listed when their tools were captured. */
-  eventTypes: Schema.Array(EventType),
-  toolError: Schema.optional(Schema.String)
+  eventTypes: Schema.Array(EventType)
 })
 export type IntegrationOverview = typeof IntegrationOverview.Type
 
