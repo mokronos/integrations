@@ -14,8 +14,8 @@ This project is in an early stage of development.
   - Each package declares its tables once, in Drizzle: the gateway in
     `packages/gateway-core/src/db/schema.ts`, the integrations package in
     `packages/integrations/src/db/schema.ts`. Change it there and run
-    `bun run db:generate` in that package, which writes the SQL and embeds it
-    for the runtime. Never hand-edit `db/migrations/*.sql` or a `*.gen.ts`.
+    `bun run db:generate` at the repo root, which writes the SQL of every
+    package and the platform demo and embeds it for the runtime. Never hand-edit `db/migrations/*.sql` or a `*.gen.ts`.
 - Don't create any shims or backwards compatibility code
 
 ## Migrations
