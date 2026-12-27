@@ -5,7 +5,26 @@ import { Command, Flag } from "effect/cli"
 import { HttpClient } from "effect/http"
 import { defaultGatewayPort, integrationsHome, readGatewayConfig } from "@integragents/client"
 import { whenPresent } from "@integragents/contracts"
-import { controlPlaneSubcommands, operatorClientSubcommands } from "./commands.ts"
+import {
+  approvalsCommand,
+  approveCommand,
+  auditCommand,
+  denyCommand,
+  driftCommand,
+  maintenanceCommand
+} from "./commands/approvals-audit.ts"
+import { renameCommand } from "./commands/catalog.ts"
+import {
+  keyCommand,
+  keysCommand,
+  profileCommand,
+  profilesCommand,
+  profileToolCommand,
+  profileToolsCommand,
+  revokeCommand
+} from "./commands/delegation.ts"
+import { sharedSubcommands } from "./commands.ts"
+import { operatorGatewayTask } from "./control-plane.ts"
 import { authenticationSubcommands } from "./auth-commands.ts"
 import { openBrowser, thrownMessage } from "./connection.ts"
 import { writeStdoutLine } from "./output.ts"
@@ -191,8 +210,21 @@ export const rootCommand = Command.make("ii").pipe(
     `Discover, authorize, delegate, and invoke integrations through the gateway. ${exitCodeHelp}`
   ),
   Command.withSubcommands([
-    ...operatorClientSubcommands,
-    ...controlPlaneSubcommands,
+    renameCommand(operatorGatewayTask),
+    ...sharedSubcommands(operatorGatewayTask),
+    profilesCommand,
+    profileCommand,
+    profileToolsCommand,
+    profileToolCommand,
+    keyCommand,
+    keysCommand,
+    revokeCommand,
+    approvalsCommand,
+    approveCommand,
+    denyCommand,
+    auditCommand,
+    driftCommand,
+    maintenanceCommand,
     ...authenticationSubcommands,
     serveCommand,
     healthCommand,

@@ -1,4 +1,6 @@
-import { Data, Effect } from "effect"
+import { integrationsHome, readGatewayConfig } from "@integragents/client"
+import { optionalText } from "@integragents/contracts"
+import { Config, Data, Effect, Option } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 
 export class IntegrationsCliError extends Data.TaggedError("IntegrationsCliError")<{
@@ -13,6 +15,21 @@ export const thrownMessage = (thrown: unknown): string => (thrown instanceof Err
 
 export const attempt = <A>(work: () => Promise<A>): Effect.Effect<A, IntegrationsCliError> =>
   Effect.tryPromise({ try: work, catch: (cause) => cliError(thrownMessage(cause)) })
+
+const configuredUrl = optionalText("INTEGRATIONS_URL").pipe(
+  Config.map(Option.map((value) => value.replace(/\/+$/, "")))
+)
+
+export const resolveGatewayUrl = Effect.fn("Session.resolveGatewayUrl")(function* (): Effect.fn.Return<
+  string,
+  IntegrationsCliError
+> {
+  const explicit = yield* Effect.orDie(configuredUrl)
+  if (Option.isSome(explicit)) return explicit.value
+  const config = yield* attempt(() => readGatewayConfig(integrationsHome()))
+  if (config !== undefined) return config.url.replace(/\/+$/, "")
+  return yield* cliError("No gateway found. Set INTEGRATIONS_URL, or start the local gateway with `ii serve`.")
+})
 
 /** Failing to open a browser is fine, because the URL was printed either way. */
 export const openBrowser = (url: string): Effect.Effect<void, never, ChildProcessSpawner.ChildProcessSpawner> => {

@@ -1,30 +1,6 @@
-import {
-  approvalCommand,
-  approvalsCommand,
-  approveCommand,
-  auditCommand,
-  denyCommand,
-  driftCommand,
-  maintenanceCommand
-} from "./commands/approvals-audit.ts"
-import {
-  discoverCommand,
-  integrationsCommand,
-  renameCommand,
-  schemaCommand,
-  searchCommand,
-  toolsCommand
-} from "./commands/catalog.ts"
+import { approvalCommand } from "./commands/approval.ts"
+import { discoverCommand, integrationsCommand, schemaCommand, searchCommand, toolsCommand } from "./commands/catalog.ts"
 import { connectCommand, connectionsCommand, disconnectCommand } from "./commands/connections.ts"
-import {
-  keyCommand,
-  keysCommand,
-  profileCommand,
-  profilesCommand,
-  profileToolCommand,
-  profileToolsCommand,
-  revokeCommand
-} from "./commands/delegation.ts"
 import { answerCommand, executeCommand, validateCommand } from "./commands/invocation.ts"
 import { agentLoginCommand, agentLogoutCommand, whoamiCommand } from "./commands/login.ts"
 import {
@@ -35,10 +11,10 @@ import {
   resourcesCommand,
   skillsCommand
 } from "./commands/resources.ts"
-import { gatewayTask, operatorGatewayTask } from "./tasks.ts"
+import { gatewayTask } from "./tasks.ts"
 import type { GatewayTask } from "./tasks.ts"
 
-const sharedSubcommands = (task: GatewayTask) =>
+export const sharedSubcommands = (task: GatewayTask) =>
   [
     discoverCommand(task),
     searchCommand(task),
@@ -65,25 +41,4 @@ export const clientSubcommands = [
   agentLoginCommand,
   agentLogoutCommand,
   ...sharedSubcommands(gatewayTask)
-] as const
-
-export const operatorClientSubcommands = [
-  renameCommand(operatorGatewayTask),
-  ...sharedSubcommands(operatorGatewayTask)
-] as const
-
-export const controlPlaneSubcommands = [
-  profilesCommand,
-  profileCommand,
-  profileToolsCommand,
-  profileToolCommand,
-  keyCommand,
-  keysCommand,
-  revokeCommand,
-  approvalsCommand,
-  approveCommand,
-  denyCommand,
-  auditCommand,
-  driftCommand,
-  maintenanceCommand
 ] as const
