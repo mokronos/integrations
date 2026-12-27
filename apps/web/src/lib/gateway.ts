@@ -23,6 +23,7 @@ import {
   type ArgumentPattern,
   type AuditOutcome,
   type IntegrationSearchKind,
+  type ToolSummary,
   type McpSurface,
   type OAuthConsentDecision,
   type OAuthGrantId,
@@ -126,6 +127,14 @@ export const provideOAuthClient = async (
 
 export const listIntegrationSkills = async (slug: string) =>
   await run(endpoints.provisioning.integrationSkills({ params: { slug } }))
+
+export const describeTool = async (tool: Pick<ToolSummary, "integration" | "connection" | "name">) =>
+  await run(
+    endpoints.provisioning.describeTool({
+      params: { slug: tool.integration, tool: tool.name },
+      query: { connection: tool.connection }
+    })
+  )
 
 export const removeIntegration = async (slug: string) =>
   await run(endpoints.provisioning.removeIntegration({ params: { slug } }))

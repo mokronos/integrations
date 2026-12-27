@@ -1,4 +1,4 @@
-import { Schema } from "effect"
+import { Schema, Struct } from "effect"
 import {
   ConnectionName,
   HttpMethod,
@@ -64,3 +64,7 @@ export const Tool = Schema.Struct({
   capturedAt: Schema.Number
 })
 export type Tool = typeof Tool.Type
+
+/** A tool without its schemas, which can be many times larger than the rest of it. */
+export const ToolListing = Tool.mapFields(Struct.omit(["inputSchema", "outputSchema"]))
+export type ToolListing = typeof ToolListing.Type

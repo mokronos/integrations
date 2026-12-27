@@ -13,7 +13,7 @@ export const listIntegrationOverviews = Effect.fn("Integrations.listOverviews")(
 > {
   const host = yield* Integrations
   const [integrations, connections, listed, eventTypes] = yield* Effect.all(
-    [host.listIntegrations(), host.listConnections(), Effect.result(host.listTools()), host.listEventTypes()],
+    [host.listIntegrations(), host.listConnections(), Effect.result(host.toolSummaries()), host.listEventTypes()],
     { concurrency: "unbounded" }
   )
   const toolsOf = Arr.groupBy(

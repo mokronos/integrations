@@ -1,7 +1,7 @@
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useCallback, useEffect } from "react"
 import type { UseQueryResult } from "@tanstack/react-query"
-import type { ApprovalStatus, GatewayResource, ProfileId } from "@integragents/contracts"
+import type { ApprovalStatus, GatewayResource, ProfileId, ToolAddress, ToolSummary } from "@integragents/contracts"
 
 import * as gateway from "@/lib/gateway"
 import type { AuditQuery } from "@/lib/gateway"
@@ -12,6 +12,7 @@ export const keys = {
   integrations: ["integrations"] as const,
   /** Under `integrations`, so whatever refreshes the integrations asks their servers for skills again too. */
   integrationSkills: (slug: string) => ["integrations", slug, "skills"] as const,
+  tool: (address: ToolAddress) => ["integrations", "tools", address] as const,
   connections: ["connections"] as const,
   overview: ["overview"] as const,
   profiles: ["profiles"] as const,
@@ -46,6 +47,9 @@ export const useOAuthCallbackUrl = () =>
 
 export const useIntegrationSkills = (slug: string, enabled: boolean) =>
   useQuery({ queryKey: keys.integrationSkills(slug), queryFn: () => gateway.listIntegrationSkills(slug), enabled })
+
+export const useTool = (tool: ToolSummary) =>
+  useQuery({ queryKey: keys.tool(tool.address), queryFn: () => gateway.describeTool(tool) })
 
 export const useConnections = () => useQuery({ queryKey: keys.connections, queryFn: gateway.listConnections })
 

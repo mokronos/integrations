@@ -45,7 +45,7 @@ export type EffectiveTool = {
   readonly ui?: ToolUi
 }
 
-type ToolHints = Pick<ToolSummary, "readOnly" | "destructive" | "idempotent" | "openWorld" | "title">
+type ToolHints = Pick<ToolSummary, "readOnly" | "destructive" | "idempotent" | "openWorld" | "title" | "description">
 
 /** A template names no connection of its own, so any user's connection of that name speaks for its tools. */
 const hintKey = (integration: string, owner: string, connection: string, tool: string): string =>
@@ -74,15 +74,17 @@ export const listEffectiveTools = Effect.fn("Invocation.listEffectiveTools")(fun
   profileId: ProfileId,
   options: {
     readonly schemas?: boolean
-    readonly integrations?: Pick<Integrations["Service"], "toolSummaries" | "listConnections" | "describeTool">
+    readonly integrations?: Pick<Integrations["Service"], "toolSummaries" | "listConnections" | "describeTools">
     readonly integration?: IntegrationSlug
     readonly connection?: ConnectionName
+    readonly tool?: ToolName
   } = {}
 ): Effect.fn.Return<ReadonlyArray<EffectiveTool>, GatewayStoreError> {
   const enabled = (yield* store.listProfileTools(profileId)).filter(
     (profileTool) =>
       (options.integration === undefined || profileTool.connection.integration === options.integration) &&
-      (options.connection === undefined || profileTool.connection.name === options.connection)
+      (options.connection === undefined || profileTool.connection.name === options.connection) &&
+      (options.tool === undefined || profileTool.tool === options.tool)
   )
   const host = options.integrations
   const hints = new Map<string, ToolHints>()
@@ -100,6 +102,7 @@ export const listEffectiveTools = Effect.fn("Invocation.listEffectiveTools")(fun
         destructive: summary.destructive,
         idempotent: summary.idempotent,
         openWorld: summary.openWorld,
+        description: summary.description,
         ...whenPresent("title", summary.title)
       }
       hints.set(hintKey(summary.integration, summary.owner, summary.connection, summary.name), hinted)
@@ -119,7 +122,8 @@ export const listEffectiveTools = Effect.fn("Invocation.listEffectiveTools")(fun
       ...whenPresent("destructive", hinted?.destructive),
       ...whenPresent("idempotent", hinted?.idempotent),
       ...whenPresent("openWorld", hinted?.openWorld),
-      ...whenPresent("title", hinted?.title)
+      ...whenPresent("title", hinted?.title),
+      ...whenPresent("description", hinted?.description)
     }
   })
   if (options.schemas !== true || host === undefined) return base
@@ -139,44 +143,37 @@ export const listEffectiveTools = Effect.fn("Invocation.listEffectiveTools")(fun
           Effect.catch(() => Effect.succeed(Option.none<ToolAddress>()))
         )
       : Effect.succeed(Option.some(boundToolAddress(entry.connection, entry.tool)))
-  const describe = (entry: EffectiveTool, address: ToolAddress) =>
-    host.describeTool(address).pipe(
-      Effect.map((described) => ({
-        ...entry,
-        ...whenPresent("title", described.title),
-        ...whenPresent("description", described.description),
-        ...whenPresent("inputSchema", described.inputSchema),
-        ...whenPresent("outputSchema", described.outputSchema),
-        ...whenPresent("icons", described.icons),
-        ...whenPresent("meta", described.meta),
-        ...whenPresentMap("ui", declaredUi(described.meta), (ui) => ({
-          ...ui,
-          resourceUri: connectionResourceUri(entry.alias, ui.resourceUri)
-        }))
-      })),
+  const addressed = yield* Effect.forEach(base, (entry) =>
+    Effect.map(addressOf(entry), (address) => ({ entry, address: Option.getOrUndefined(address) }))
+  )
+  const described = yield* host
+    .describeTools(addressed.flatMap(({ address }) => address ?? []))
+    .pipe(
       Effect.catch((failure) =>
         Effect.as(
-          Effect.logWarning(`No schema for ${entry.alias}.${entry.tool}: ${failure.message}`).pipe(
-            Effect.annotateLogs({
-              alias: entry.alias,
-              tool: entry.tool,
-              operation: "listEffectiveTools.describe"
-            })
+          Effect.logWarning(`No tool schemas: ${failure.message}`).pipe(
+            Effect.annotateLogs({ operation: "listEffectiveTools.describe" })
           ),
-          entry
+          []
         )
       )
     )
-  return yield* Effect.forEach(
-    base,
-    (entry) =>
-      Effect.flatMap(
-        addressOf(entry),
-        Option.match({
-          onNone: () => Effect.succeed(entry),
-          onSome: (address) => describe(entry, address)
-        })
-      ),
-    { concurrency: "unbounded" }
-  )
+  const toolAt = new Map(described.map((tool) => [tool.address, tool]))
+  return addressed.map(({ entry, address }) => {
+    const found = address === undefined ? undefined : toolAt.get(address)
+    if (found === undefined) return entry
+    return {
+      ...entry,
+      ...whenPresent("title", found.title),
+      description: found.description,
+      ...whenPresent("inputSchema", found.inputSchema),
+      ...whenPresent("outputSchema", found.outputSchema),
+      ...whenPresent("icons", found.icons),
+      ...whenPresent("meta", found.meta),
+      ...whenPresentMap("ui", declaredUi(found.meta), (ui) => ({
+        ...ui,
+        resourceUri: connectionResourceUri(entry.alias, ui.resourceUri)
+      }))
+    }
+  })
 })

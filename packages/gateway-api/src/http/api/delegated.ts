@@ -8,7 +8,8 @@ import {
   ProfileEventType,
   ResourceContents,
   ResourceEntry,
-  SkillEntry
+  SkillEntry,
+  ToolName
 } from "@integragents/contracts"
 import { Effect, Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api"
@@ -79,7 +80,8 @@ export const DelegatedGroup = HttpApiGroup.make("delegated")
       query: {
         schemas: BooleanFromString.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(false))),
         integration: Schema.optional(IntegrationSlug),
-        connection: Schema.optional(ConnectionName)
+        connection: Schema.optional(ConnectionName),
+        tool: Schema.optional(ToolName)
       },
       success: Schema.Struct({ tools: Schema.Array(EffectiveTool) })
     }).annotate(RequiredAccess, "delegated")

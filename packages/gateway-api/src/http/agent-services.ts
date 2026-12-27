@@ -255,7 +255,7 @@ export const connectService = Effect.fn("Gateway.connectService")(function* (
 
   const connected = Effect.gen(function* () {
     const tools = yield* capture(
-      listEffectiveTools(store, profile.id, { schemas: true, integrations, integration: slug, connection: account })
+      listEffectiveTools(store, profile.id, { integrations, integration: slug, connection: account })
     )
     return {
       status: "connected",

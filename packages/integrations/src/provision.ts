@@ -122,6 +122,6 @@ export const provisionIntegration = Effect.fn("Integrations.provision")(function
     integration,
     requiresAuthentication: requiresAuthentication(integration.authMethods),
     authMethods: integration.authMethods,
-    tools: connected ? yield* host.listTools({ integration: integration.slug, connection: connectionName }) : []
+    tools: connected ? yield* host.toolSummaries({ integration: integration.slug, connection: connectionName }) : []
   }
 })

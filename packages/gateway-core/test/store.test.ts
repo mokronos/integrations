@@ -702,15 +702,14 @@ describe("gateway store", () => {
         integration,
         connection: ConnectionName.make("work"),
         tool: ToolName.make("sendEmail"),
-        outputSchema: null,
         syncedAt: new Date(yield* Clock.currentTimeMillis)
       }
-      yield* gateway.putToolSnapshots(defaultTenantId, [{ ...base, inputSchema: { type: "object" } }])
-      yield* gateway.putToolSnapshots(defaultTenantId, [{ ...base, inputSchema: { type: "string" } }])
+      yield* gateway.putToolSnapshots(defaultTenantId, [{ ...base, fingerprint: "before" }])
+      yield* gateway.putToolSnapshots(defaultTenantId, [{ ...base, fingerprint: "after" }])
 
       const snapshots = yield* gateway.listToolSnapshots(defaultTenantId, integration)
       expect(snapshots).toHaveLength(1)
-      expect(snapshots[0]?.inputSchema).toEqual({ type: "string" })
+      expect(snapshots[0]?.fingerprint).toBe("after")
     }).pipe(Effect.provide(testServices))
   )
 
@@ -770,8 +769,7 @@ describe("gateway store", () => {
           integration: IntegrationSlug.make("gmail"),
           connection: ConnectionName.make("work"),
           tool: ToolName.make("sendEmail"),
-          inputSchema: null,
-          outputSchema: null,
+          fingerprint: "same",
           syncedAt: new Date(yield* Clock.currentTimeMillis)
         }
       ])

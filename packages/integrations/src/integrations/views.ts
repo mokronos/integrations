@@ -4,7 +4,7 @@ import { Connection, Integration, ToolName } from "@integragents/contracts"
 import type { GatewayError, Tool, ToolSummary } from "@integragents/contracts"
 import type { ConnectionRecord, IntegrationRecord } from "../catalog/store.ts"
 import { StorageError } from "../errors.ts"
-import type { Tool as IntegrationTool } from "../tool.ts"
+import type { Tool as IntegrationTool, ToolListing } from "../tool.ts"
 
 const defaultDecision = (readOnly: boolean): "allow" | "require_approval" => (readOnly ? "allow" : "require_approval")
 
@@ -58,7 +58,7 @@ export const toConnection = (
   )
 
 /** The store has already checked the record, so describing it only picks its fields. */
-export const toToolSummary = (record: IntegrationTool): ToolSummary => ({
+export const toToolSummary = (record: ToolListing): ToolSummary => ({
   address: record.address,
   name: ToolName.make(record.name),
   ...whenPresent("title", record.title),

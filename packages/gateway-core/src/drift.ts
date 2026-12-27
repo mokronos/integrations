@@ -1,11 +1,36 @@
 import type { Integrations, StorageError } from "@integragents/integrations"
+import { isJsonObject, objectEntries } from "@integragents/contracts"
+import type { CryptoServices, Json, Tool } from "@integragents/contracts"
 import { IntegrationSlug, TenantId } from "./domain.ts"
 import type { DriftEntry, ToolSnapshot } from "./domain.ts"
 import { DateTime, Effect } from "effect"
+import { sha256Hex } from "./keys.ts"
 import type { ToolSnapshotStore, GatewayStoreError } from "./store/index.ts"
 
-const schemaFingerprint = (snapshot: Pick<ToolSnapshot, "inputSchema" | "outputSchema">): string =>
-  JSON.stringify([snapshot.inputSchema ?? null, snapshot.outputSchema ?? null])
+/** Stands for a tool's schemas. Tools of one connection share their definitions, so each is digested once. */
+const schemaFingerprints = () => {
+  const digests = new Map<Json, string>()
+  const digestOf = Effect.fnUntraced(function* (definition: Json) {
+    const known = digests.get(definition)
+    if (known !== undefined) return known
+    const digest = yield* sha256Hex(JSON.stringify(definition))
+    digests.set(definition, digest)
+    return digest
+  })
+  const outlineOf = Effect.fnUntraced(function* (schema: Json | undefined) {
+    if (schema === undefined || !isJsonObject(schema)) return schema ?? null
+    const { $defs, ...own } = schema
+    const definitions = yield* Effect.forEach(
+      Object.entries(objectEntries($defs ?? null)).toSorted(([left], [right]) => (left < right ? -1 : 1)),
+      ([name, definition]) => Effect.map(digestOf(definition), (digest) => [name, digest])
+    )
+    return [own, definitions]
+  })
+  return (tool: Pick<Tool, "inputSchema" | "outputSchema">) =>
+    Effect.all([outlineOf(tool.inputSchema), outlineOf(tool.outputSchema)]).pipe(
+      Effect.flatMap((outline) => sha256Hex(JSON.stringify(outline)))
+    )
+}
 
 export const diffSnapshots = (
   previous: ReadonlyArray<ToolSnapshot>,
@@ -28,7 +53,7 @@ export const diffSnapshots = (
       })
       continue
     }
-    if (schemaFingerprint(existing) !== schemaFingerprint(snapshot)) {
+    if (existing.fingerprint !== null && existing.fingerprint !== snapshot.fingerprint) {
       entries.push({
         kind: "changed",
         integration: snapshot.integration,
@@ -68,18 +93,20 @@ export const refreshIntegrationSnapshot = Effect.fn("Drift.refreshIntegrationSna
   },
   integration: string,
   tenantId: TenantId
-): Effect.fn.Return<DriftReport, StorageError | GatewayStoreError> {
+): Effect.fn.Return<DriftReport, StorageError | GatewayStoreError, CryptoServices> {
   const slug = IntegrationSlug.make(integration)
   const checkedAt = yield* DateTime.nowAsDate
   const tools = yield* dependencies.integrations.listTools({ integration: slug })
-  const current: ReadonlyArray<ToolSnapshot> = tools.map((tool) => ({
-    integration: slug,
-    connection: tool.connection,
-    tool: tool.name,
-    inputSchema: tool.inputSchema ?? null,
-    outputSchema: tool.outputSchema ?? null,
-    syncedAt: checkedAt
-  }))
+  const fingerprintOf = schemaFingerprints()
+  const current = yield* Effect.forEach(tools, (tool) =>
+    Effect.map(fingerprintOf(tool), (fingerprint): ToolSnapshot => ({
+      integration: slug,
+      connection: tool.connection,
+      tool: tool.name,
+      fingerprint,
+      syncedAt: checkedAt
+    }))
+  )
   const previous = yield* dependencies.store.listToolSnapshots(tenantId, slug)
   const baseline = previous.length === 0
   const entries = baseline ? [] : diffSnapshots(previous, current)

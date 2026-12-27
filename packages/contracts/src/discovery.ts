@@ -1,7 +1,7 @@
 import { Schema } from "effect"
 
 import { AuthMethod, Integration, McpProbe } from "./integration.ts"
-import { Tool } from "./tool.ts"
+import { ToolSummary } from "./tool.ts"
 
 /** Where an integration's tools come from: an MCP server, an OpenAPI document, or the embedding host itself. */
 export const IntegrationKind = Schema.Literals(["mcp", "openapi", "host"])
@@ -30,7 +30,7 @@ export const IntegrationDiscovery = Schema.Struct({
   integration: Integration,
   requiresAuthentication: Schema.Boolean,
   authMethods: Schema.Array(AuthMethod),
-  tools: Schema.Array(Tool)
+  tools: Schema.Array(ToolSummary)
 })
 export type IntegrationDiscovery = typeof IntegrationDiscovery.Type
 

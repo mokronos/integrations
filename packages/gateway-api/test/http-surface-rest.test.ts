@@ -141,7 +141,8 @@ describe("gateway http surface", () => {
           readOnly: false,
           destructive: true,
           idempotent: false,
-          openWorld: true
+          openWorld: true,
+          description: "Send an email"
         }
       ])
 

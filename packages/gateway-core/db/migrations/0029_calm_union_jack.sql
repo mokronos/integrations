@@ -1,0 +1,1 @@
+ALTER TABLE `gateway_tool_snapshot` ADD `fingerprint` text;

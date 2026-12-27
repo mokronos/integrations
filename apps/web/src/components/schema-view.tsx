@@ -194,15 +194,7 @@ function SchemaPanel({
   )
 }
 
-export function SchemaView({
-  schema,
-  definitions,
-  label
-}: {
-  readonly schema: Schema.Json | undefined
-  readonly definitions?: { readonly [key: string]: Schema.Json } | undefined
-  readonly label: string
-}) {
+export function SchemaView({ schema, label }: { readonly schema: Schema.Json | undefined; readonly label: string }) {
   if (schema === undefined || schema === null) {
     return (
       <SchemaPanel label={label}>
@@ -216,7 +208,7 @@ export function SchemaView({
       <JsonView value={schema} label="raw document" />
     </div>
   )
-  const decoded = decodeJsonSchema(schema, definitions)
+  const decoded = decodeJsonSchema(schema)
   if (Option.isNone(decoded)) return <SchemaPanel label={label}>{raw(false)}</SchemaPanel>
 
   const root = decoded.value

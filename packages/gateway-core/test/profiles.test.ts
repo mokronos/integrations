@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { NotFound, ToolAddress } from "@integragents/contracts"
-import type { Integrations, ToolTarget } from "@integragents/integrations"
+import { ToolAddress } from "@integragents/contracts"
+import type { Integrations } from "@integragents/integrations"
 import {
   Alias,
   ConnectionName,
@@ -249,8 +249,7 @@ describe("profiles", () => {
             { ...summary("mail", "own", "archive", "require_approval"), owner: "user:alice" as const, idempotent: true }
           ]),
         listConnections: () => Effect.succeed([]),
-        describeTool: (target: ToolAddress | ToolTarget) =>
-          Effect.fail(new NotFound({ resource: "tool", id: String(target) }))
+        describeTools: () => Effect.succeed([])
       }
 
       const hints = (yield* listEffectiveTools(gateway, profile.id, { integrations: host })).map((tool) => ({

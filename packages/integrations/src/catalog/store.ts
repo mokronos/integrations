@@ -13,10 +13,12 @@ import {
   ConnectionOwner,
   McpEra,
   ToolAddress,
+  connectionAddress,
   whenPresent
 } from "@integragents/contracts"
 import type { Json } from "@integragents/contracts"
-import { Tool } from "../tool.ts"
+import { completeWith, definitionPointer, shareDefinitions } from "../definitions.ts"
+import { ToolListing } from "../tool.ts"
 import type { Tool as IntegrationTool } from "../tool.ts"
 
 export const IntegrationRecord = Schema.Struct({
@@ -202,19 +204,19 @@ const parsedColumn = (row: SqlRow, column: string, of: string): Effect.Effect<Js
   })
 }
 
-const { inputSchema: _input, outputSchema: _output, ...toolColumns } = Tool.fields
-const decodeToolColumns = Schema.decodeUnknownEffect(Schema.Struct(toolColumns))
+const decodeToolListing = Schema.decodeUnknownEffect(ToolListing)
 
-const decodeToolRow = (row: SqlRow): Effect.Effect<IntegrationTool, StorageError> =>
+const listingColumns = `address, owner, integration, connection, name, title, description, read_only, destructive,
+  idempotent, open_world, icons, meta, call, captured_at`
+
+const decodeListingRow = (row: SqlRow): Effect.Effect<ToolListing, StorageError> =>
   Effect.gen(function* () {
     const address = text(row, "address")
     const call = yield* parsedColumn(row, "call", address)
-    const inputSchema = yield* parsedColumn(row, "input_schema", address)
-    const outputSchema = yield* parsedColumn(row, "output_schema", address)
     const icons = yield* parsedColumn(row, "icons", address)
     const meta = yield* parsedColumn(row, "meta", address)
     const readOnly = number(row, "read_only") === 1
-    const tool = yield* decodeToolColumns({
+    return yield* decodeToolListing({
       address,
       owner: text(row, "owner"),
       integration: text(row, "integration"),
@@ -231,7 +233,6 @@ const decodeToolRow = (row: SqlRow): Effect.Effect<IntegrationTool, StorageError
       call,
       capturedAt: number(row, "captured_at")
     }).pipe(Effect.mapError((cause) => new StorageError({ message: `Malformed tool row ${address}`, cause })))
-    return { ...tool, ...whenPresent("inputSchema", inputSchema), ...whenPresent("outputSchema", outputSchema) }
   })
 
 const sameRow = (left: SqlRow, right: SqlRow): boolean =>
@@ -242,14 +243,14 @@ const sameRow = (left: SqlRow, right: SqlRow): boolean =>
  * Decodes tool rows, keeping what a row became for as long as the row reads the same: after one integration changed, a
  * catalog of hundreds of tools is read again without decoding the others.
  */
-const makeToolDecoder = () => {
-  const decoded = new Map<string, { readonly row: SqlRow; readonly tool: IntegrationTool }>()
+const makeListingDecoder = () => {
+  const decoded = new Map<string, { readonly row: SqlRow; readonly tool: ToolListing }>()
   return {
-    decode: (row: SqlRow): Effect.Effect<IntegrationTool, StorageError> => {
+    decode: (row: SqlRow): Effect.Effect<ToolListing, StorageError> => {
       const address = text(row, "address")
       const known = decoded.get(address)
       if (known !== undefined && sameRow(known.row, row)) return Effect.succeed(known.tool)
-      return Effect.tap(decodeToolRow(row), (tool) => Effect.sync(() => decoded.set(address, { row, tool })))
+      return Effect.tap(decodeListingRow(row), (tool) => Effect.sync(() => decoded.set(address, { row, tool })))
     },
     /** Forgets the tools that are gone, given every row the filter finds. */
     keepOnly: (rows: ReadonlyArray<SqlRow>, filter: ToolFilter) => {
@@ -386,7 +387,12 @@ export class CatalogStore extends Context.Service<
     readonly takeOAuthFlow: (state: OAuthState) => Effect.Effect<Option.Option<OAuthFlowRecord>, StorageError>
 
     readonly listTools: (filter?: ToolFilter) => Effect.Effect<ReadonlyArray<IntegrationTool>, StorageError>
+    /** Tools without their schemas, which is all it takes to list, search or allow them. */
+    readonly listToolListings: (filter?: ToolFilter) => Effect.Effect<ReadonlyArray<ToolListing>, StorageError>
     readonly findTool: (address: ToolAddress) => Effect.Effect<Option.Option<IntegrationTool>, StorageError>
+    readonly findTools: (
+      addresses: ReadonlyArray<ToolAddress>
+    ) => Effect.Effect<ReadonlyArray<IntegrationTool>, StorageError>
     readonly replaceTools: (
       connection: {
         readonly owner: ConnectionOwner
@@ -412,12 +418,18 @@ export class CatalogStore extends Context.Service<
     Effect.gen(function* () {
       const database = yield* Database
       let revision = 0
+      /** What each connection's output schemas share, read once however many of its tools are described. */
+      const completions = new Map<
+        string,
+        { readonly capturedAt: number; readonly complete: ReturnType<typeof completeWith> }
+      >()
       // Also after a failed or interrupted write: whether it was committed is not known then.
       const written = <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A, E> =>
         Effect.ensuring(
           effect,
           Effect.sync(() => {
             revision += 1
+            completions.clear()
           })
         )
       /** A write of what the catalog does not show: pending flows, documents, when to look again. */
@@ -486,6 +498,7 @@ export class CatalogStore extends Context.Service<
       const removeIntegration = Effect.fn("CatalogStore.removeIntegration")((slug: IntegrationSlug) =>
         batch([
           { sql: "DELETE FROM tool WHERE integration = ?", params: [slug] },
+          { sql: "DELETE FROM output_definition WHERE integration = ?", params: [slug] },
           { sql: "DELETE FROM event_type WHERE integration = ?", params: [slug] },
           { sql: "DELETE FROM connection WHERE integration = ?", params: [slug] },
           { sql: "DELETE FROM oauth_client WHERE integration = ?", params: [slug] },
@@ -559,6 +572,10 @@ export class CatalogStore extends Context.Service<
           batch([
             {
               sql: "DELETE FROM tool WHERE owner = ? AND integration = ? AND connection = ?",
+              params: [reference.owner, reference.integration, reference.name]
+            },
+            {
+              sql: "DELETE FROM output_definition WHERE owner = ? AND integration = ? AND connection = ?",
               params: [reference.owner, reference.integration, reference.name]
             },
             {
@@ -719,9 +736,7 @@ export class CatalogStore extends Context.Service<
         return Option.some(yield* decodeOAuthFlowRow(row))
       })
 
-      const toolRows = makeToolDecoder()
-
-      const listTools = Effect.fn("CatalogStore.listTools")(function* (filter: ToolFilter = {}) {
+      const whereCaptured = (filter: ToolFilter) => {
         const clauses: Array<string> = []
         const params: Array<SqlValue> = []
         if (filter.integration !== undefined) {
@@ -736,31 +751,66 @@ export class CatalogStore extends Context.Service<
           clauses.push("connection = ?")
           params.push(filter.connection)
         }
-        const where = clauses.length === 0 ? "" : ` WHERE ${clauses.join(" AND ")}`
+        return { where: clauses.length === 0 ? "" : ` WHERE ${clauses.join(" AND ")}`, params }
+      }
+
+      const listingRows = makeListingDecoder()
+
+      const listToolListings = Effect.fn("CatalogStore.listToolListings")(function* (filter: ToolFilter = {}) {
+        const { where, params } = whereCaptured(filter)
+        const rows = yield* database.query({
+          sql: `SELECT ${listingColumns} FROM tool${where} ORDER BY integration, owner, connection, name`,
+          params
+        })
+        listingRows.keepOnly(rows, filter)
+        return yield* Effect.forEach(rows, listingRows.decode)
+      })
+
+      const completionFor = Effect.fnUntraced(function* (tool: ToolListing) {
+        const key = connectionAddress(tool)
+        const known = completions.get(key)
+        if (known?.capturedAt === tool.capturedAt) return known.complete
+        const rows = yield* database.query({
+          sql: "SELECT name, schema FROM output_definition WHERE integration = ? AND owner = ? AND connection = ?",
+          params: [tool.integration, tool.owner, tool.connection]
+        })
+        const definitions = yield* Effect.forEach(rows, (row) =>
+          Effect.map(
+            parsedColumn(row, "schema", `${key} ${text(row, "name")}`),
+            (schema) => [text(row, "name"), schema ?? null] as const
+          )
+        )
+        const complete = completeWith(Object.fromEntries(definitions))
+        completions.set(key, { capturedAt: tool.capturedAt, complete })
+        return complete
+      })
+
+      const decodeToolRow = Effect.fnUntraced(function* (row: SqlRow) {
+        const listing = yield* decodeListingRow(row)
+        const inputSchema = yield* parsedColumn(row, "input_schema", listing.address)
+        const outputSchema = yield* parsedColumn(row, "output_schema", listing.address)
+        const refers = optionalText(row, "output_schema")?.includes(definitionPointer) === true
+        return {
+          ...listing,
+          ...whenPresent("inputSchema", inputSchema),
+          ...whenPresent(
+            "outputSchema",
+            outputSchema !== undefined && refers ? (yield* completionFor(listing))(outputSchema) : outputSchema
+          )
+        }
+      })
+
+      const listTools = Effect.fn("CatalogStore.listTools")(function* (filter: ToolFilter = {}) {
+        const { where, params } = whereCaptured(filter)
         const rows = yield* database.query({
           sql: `SELECT * FROM tool${where} ORDER BY integration, owner, connection, name`,
           params
         })
-        toolRows.keepOnly(rows, filter)
-        return yield* Effect.forEach(rows, toolRows.decode)
+        return yield* Effect.forEach(rows, decodeToolRow)
       })
 
       const listEventTypes = Effect.fn("CatalogStore.listEventTypes")(function* (filter: ToolFilter = {}) {
-        const clauses: Array<string> = []
-        const params: Array<SqlValue> = []
-        if (filter.integration !== undefined) {
-          clauses.push("integration = ?")
-          params.push(filter.integration)
-        }
-        if (filter.owner !== undefined) {
-          clauses.push("owner = ?")
-          params.push(filter.owner)
-        }
-        if (filter.connection !== undefined) {
-          clauses.push("connection = ?")
-          params.push(filter.connection)
-        }
-        const where = clauses.length === 0 ? "" : ` WHERE ${clauses.join(" AND ")}`
+        const { where, params } = whereCaptured(filter)
         const rows = yield* database.query({
           sql: `SELECT * FROM event_type${where} ORDER BY integration, owner, connection, name`,
           params
@@ -794,56 +844,63 @@ export class CatalogStore extends Context.Service<
           ])
       )
 
-      const findTool = Effect.fn("CatalogStore.findTool")(function* (address: ToolAddress) {
+      const findTools = Effect.fn("CatalogStore.findTools")(function* (addresses: ReadonlyArray<ToolAddress>) {
         const rows = yield* database.query({
-          sql: "SELECT * FROM tool WHERE address = ?",
-          params: [address]
+          sql: "SELECT * FROM tool WHERE address IN (SELECT value FROM json_each(?))",
+          params: [JSON.stringify(addresses)]
         })
-        const row = rows[0]
-        if (row === undefined) return Option.none()
-        return Option.some(yield* decodeToolRow(row))
+        return yield* Effect.forEach(rows, decodeToolRow)
       })
 
-      const replaceTools = Effect.fn("CatalogStore.replaceTools")(
-        (
-          connection: {
-            readonly owner: ConnectionOwner
-            readonly integration: IntegrationSlug
-            readonly name: ConnectionName
-          },
-          tools: ReadonlyArray<IntegrationTool>
-        ) =>
-          batch([
-            {
-              sql: "DELETE FROM tool WHERE owner = ? AND integration = ? AND connection = ?",
-              params: [connection.owner, connection.integration, connection.name]
-            },
-            ...insertStatements(
-              `tool (address, owner, integration, connection, name, title, description,
+      const findTool = Effect.fn("CatalogStore.findTool")(function* (address: ToolAddress) {
+        return Option.fromNullishOr((yield* findTools([address]))[0])
+      })
+
+      const replaceTools = Effect.fn("CatalogStore.replaceTools")((
+        connection: ConnectionReference,
+        tools: ReadonlyArray<IntegrationTool>
+      ) => {
+        const outputs = shareDefinitions(tools.map((tool) => tool.outputSchema))
+        const params = [connection.owner, connection.integration, connection.name]
+        return batch([
+          { sql: "DELETE FROM tool WHERE owner = ? AND integration = ? AND connection = ?", params },
+          { sql: "DELETE FROM output_definition WHERE owner = ? AND integration = ? AND connection = ?", params },
+          ...insertStatements(
+            "output_definition (integration, owner, connection, name, schema)",
+            Object.entries(outputs.definitions).map(([name, schema]) => [
+              connection.integration,
+              connection.owner,
+              connection.name,
+              name,
+              JSON.stringify(schema)
+            ])
+          ),
+          ...insertStatements(
+            `tool (address, owner, integration, connection, name, title, description,
                      read_only, destructive, idempotent, open_world, icons, meta,
                      input_schema, output_schema, call, captured_at)`,
-              tools.map((tool) => [
-                tool.address,
-                tool.owner,
-                tool.integration,
-                tool.connection,
-                tool.name,
-                nullable(tool.title),
-                tool.description,
-                tool.readOnly ? 1 : 0,
-                tool.destructive ? 1 : 0,
-                tool.idempotent ? 1 : 0,
-                tool.openWorld ? 1 : 0,
-                nullable(tool.icons === undefined ? undefined : JSON.stringify(tool.icons)),
-                nullable(tool.meta === undefined ? undefined : JSON.stringify(tool.meta)),
-                nullable(tool.inputSchema === undefined ? undefined : JSON.stringify(tool.inputSchema)),
-                nullable(tool.outputSchema === undefined ? undefined : JSON.stringify(tool.outputSchema)),
-                JSON.stringify(tool.call),
-                tool.capturedAt
-              ])
-            )
-          ])
-      )
+            tools.map((tool, index) => [
+              tool.address,
+              tool.owner,
+              tool.integration,
+              tool.connection,
+              tool.name,
+              nullable(tool.title),
+              tool.description,
+              tool.readOnly ? 1 : 0,
+              tool.destructive ? 1 : 0,
+              tool.idempotent ? 1 : 0,
+              tool.openWorld ? 1 : 0,
+              nullable(tool.icons === undefined ? undefined : JSON.stringify(tool.icons)),
+              nullable(tool.meta === undefined ? undefined : JSON.stringify(tool.meta)),
+              nullable(tool.inputSchema === undefined ? undefined : JSON.stringify(tool.inputSchema)),
+              nullable(outputs.schemas[index] === undefined ? undefined : JSON.stringify(outputs.schemas[index])),
+              JSON.stringify(tool.call),
+              tool.capturedAt
+            ])
+          )
+        ])
+      })
 
       const findSpecDocument = Effect.fn("CatalogStore.findSpecDocument")(function* (source: string) {
         const rows = yield* database.query({
@@ -886,7 +943,9 @@ export class CatalogStore extends Context.Service<
         putOAuthFlow,
         takeOAuthFlow,
         listTools,
+        listToolListings,
         findTool,
+        findTools,
         replaceTools,
         listEventTypes,
         replaceEventTypes,

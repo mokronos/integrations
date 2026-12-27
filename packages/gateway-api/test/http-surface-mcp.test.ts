@@ -134,6 +134,22 @@ describe("gateway http surface", () => {
     }).pipe(Effect.provide(Layer.merge(testServices, BlobStore.temporaryLayer)))
   )
 
+  it.effect("leaves an output schema out of the tool list when it is too long for a client to read", () =>
+    Effect.gen(function* () {
+      const { handle, key } = yield* setup({
+        tools: [{ address: "tools.gmail.user:sebastian.work.sendEmail", name: "sendEmail" }],
+        described: { outputSchema: { type: "object", description: "x".repeat(100_000) } }
+      })
+      const client = yield* mcpClient(handle, key.secret)
+
+      const listed = (yield* Effect.promise(() => client.listTools())).tools.find(
+        (tool) => tool.name === "user___sebastian___gmail___work__sendEmail"
+      )
+      expect(listed?.inputSchema.required).toEqual(["to"])
+      expect(listed?.outputSchema).toBeUndefined()
+    }).pipe(Effect.provide(testServices))
+  )
+
   it.effect("cancels the call when the client abandons it, and records that it may have run", () =>
     Effect.gen(function* () {
       const started = Promise.withResolvers<void>()
@@ -195,7 +211,8 @@ describe("gateway http surface", () => {
       const { handle, key, calls } = yield* setup({
         capabilities: [],
         mcpSurface: "discovery",
-        connections: [{ integration: "gmail", name: "work" }]
+        connections: [{ integration: "gmail", name: "work" }],
+        tools: [{ address: "tools.gmail.user:sebastian.work.sendEmail", name: "sendEmail" }]
       })
       const client = yield* mcpClient(handle, key.secret)
       const name = "user___sebastian___gmail___work__sendEmail"

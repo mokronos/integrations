@@ -10,6 +10,7 @@ import {
   locateTool,
   NotFound,
   PositiveInt,
+  ToolName,
   whenPresent
 } from "@integragents/contracts"
 import { Effect, Option, Schema, Struct } from "effect"
@@ -247,7 +248,7 @@ export const toolsCommand = (runGateway: GatewayTask) =>
           })
           return yield* listTools({
             query: {
-              schemas: true,
+              schemas: false,
               integration: slug,
               ...whenPresent("connection", Option.getOrUndefined(connection))
             }
@@ -309,12 +310,25 @@ export const schemaCommand = (runGateway: GatewayTask) =>
     },
     ({ alias, tool, verbose }) =>
       runGateway((client) =>
-        Effect.flatMap(
-          HttpApiClient.endpoint(AgentApi, { ...client, group: "delegated", endpoint: "listTools" }),
-          (listTools) => listTools({ query: { schemas: true } })
-        )
+        Effect.gen(function* () {
+          const listTools = yield* HttpApiClient.endpoint(AgentApi, {
+            ...client,
+            group: "delegated",
+            endpoint: "listTools"
+          })
+          const listed = yield* listTools({ query: { schemas: false } })
+          const { connection, tool: name } = yield* locateTool(listed.tools, { alias, tool })
+          const described = yield* listTools({
+            query: {
+              schemas: true,
+              integration: connection.integration,
+              connection: connection.name,
+              tool: ToolName.make(name)
+            }
+          })
+          return yield* locateTool(described.tools, { alias, tool })
+        })
       ).pipe(
-        Effect.flatMap(({ tools }) => locateTool(tools, { alias, tool })),
         Effect.flatMap((found) => {
           const complete = Struct.omit(found, ["icons"])
           return writeStdoutLine(

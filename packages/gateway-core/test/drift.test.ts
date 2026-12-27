@@ -28,12 +28,11 @@ const maintain = (gateway: GatewayStore) =>
     Effect.flatMap((context) => runMaintenance(gateway, Context.get(context, BlobStore)))
   )
 
-const snapshot = (tool: string, input: ToolSnapshot["inputSchema"]): ToolSnapshot => ({
+const snapshot = (tool: string, fingerprint: string | null): ToolSnapshot => ({
   integration: IntegrationSlug.make("tickets"),
   connection: ConnectionName.make("default"),
   tool: ToolName.make(tool),
-  inputSchema: input,
-  outputSchema: null,
+  fingerprint,
   syncedAt: new Date()
 })
 
@@ -61,7 +60,7 @@ const integrationsWithTools = (
 
 describe("catalog drift", () => {
   it("reports a rename as one removal and one addition", () => {
-    const entries = diffSnapshots([snapshot("send_email", null)], [snapshot("sendEmail", null)])
+    const entries = diffSnapshots([snapshot("send_email", "a")], [snapshot("sendEmail", "a")])
 
     expect(entries.map((entry) => `${entry.kind} ${entry.tool}`).sort()).toEqual([
       "added sendEmail",
@@ -69,18 +68,37 @@ describe("catalog drift", () => {
     ])
   })
 
-  it("reports a reshaped schema under the same name", () => {
-    const entries = diffSnapshots([snapshot("create", { type: "object" })], [snapshot("create", { type: "string" })])
-
-    expect(entries).toEqual([
-      {
-        kind: "changed",
-        integration: IntegrationSlug.make("tickets"),
-        connection: ConnectionName.make("default"),
-        tool: ToolName.make("create")
-      }
-    ])
+  it("does not call a tool changed when nothing was kept to compare it with", () => {
+    expect(diffSnapshots([snapshot("create", null)], [snapshot("create", "a")])).toEqual([])
   })
+
+  it.effect("reports a tool whose schema, or a definition it refers to, was reshaped", () =>
+    Effect.gen(function* () {
+      const gateway = yield* store
+      const ticket = (id: string) => ({
+        $ref: "#/$defs/Ticket",
+        $defs: { Ticket: { properties: { id: { type: id } } } }
+      })
+      const refresh = (create: Tool["inputSchema"], update: Tool["inputSchema"]) =>
+        refreshIntegrationSnapshot(
+          {
+            store: gateway,
+            integrations: integrationsWithTools([
+              { name: "create", input: create },
+              { name: "update", input: update },
+              { name: "delete", input: { type: "object" } }
+            ])
+          },
+          "tickets",
+          defaultTenantId
+        )
+      yield* refresh({ type: "object" }, ticket("string"))
+      expect((yield* refresh({ type: "object" }, ticket("string"))).entries).toEqual([])
+
+      const { entries } = yield* refresh({ type: "string" }, ticket("number"))
+      expect(entries.map(({ kind, tool }) => `${kind} ${tool}`)).toEqual(["changed create", "changed update"])
+    }).pipe(Effect.provide(testServices))
+  )
 
   it.effect("surfaces new tools, which profiles otherwise leave invisible", () =>
     Effect.gen(function* () {

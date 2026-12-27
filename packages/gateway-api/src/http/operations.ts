@@ -375,7 +375,7 @@ const validateGatewayNode = Effect.fn("Gateway.validateGatewayNode")(function* (
         message: `${source.alias}.${source.tool} resolves to ${accessTool.connection.integration}/${accessTool.connection.name}`
       })
       const address = boundToolAddress(accessTool.connection, ToolName.make(source.tool))
-      const tools = yield* capture(integrations.listTools())
+      const tools = yield* capture(integrations.toolSummaries())
       findings.push(
         tools.some((candidate) => candidate.address === address)
           ? { severity: "info", check: "catalog", message: `${source.tool} is available` }

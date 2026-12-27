@@ -70,7 +70,7 @@ const stubTool = (tool: {
 }): Tool => ({
   address: ToolAddress.make(tool.address),
   name: ToolName.make(tool.name),
-  description: "",
+  description: "Send an email",
   integration: IntegrationSlug.make("gmail"),
   owner: tool.owner ?? "user:sebastian",
   connection: ConnectionName.make("work"),
@@ -117,6 +117,15 @@ const stubIntegrations = (
     readonly blobs?: BlobStore["Service"]
   } = {}
 ) => {
+  const describedTool = (address: string): Tool => ({
+    ...stubTool({ address, name: address.split(".").at(-1) ?? "tool" }),
+    inputSchema: {
+      type: "object",
+      properties: { to: { type: "string" } },
+      required: ["to"]
+    },
+    ...behaviour.described
+  })
   const calls: Array<ExecutedCall> = []
   const removed: Array<{ readonly integration: string; readonly name: string }> = []
   const forgotten: Array<string> = []
@@ -169,20 +178,8 @@ const stubIntegrations = (
         Effect.succeed(Option.fromNullishOr((behaviour.skills ?? []).find((skill) => skill.uri === uri))),
       toolSummaries: () => Effect.succeed((behaviour.tools ?? []).map(stubTool)),
       listTools: () => Effect.succeed((behaviour.tools ?? []).map(stubTool)),
-      describeTool: (target) =>
-        Effect.succeed({
-          ...stubTool({
-            address: String(target),
-            name: String(target).split(".").at(-1) ?? "tool"
-          }),
-          description: "Send an email",
-          inputSchema: {
-            type: "object",
-            properties: { to: { type: "string" } },
-            required: ["to"]
-          },
-          ...behaviour.described
-        }),
+      describeTool: (target) => Effect.succeed(describedTool(String(target))),
+      describeTools: (addresses) => Effect.succeed(addresses.map(describedTool)),
       listConnections: () =>
         behaviour.storageFails === true
           ? Effect.fail(new StorageError({ message: "listConnections" }))

@@ -7,6 +7,7 @@ import { describeCause, SpecError } from "../errors.ts"
 import { HttpMethod } from "@integragents/contracts"
 import type { HttpMethod as HttpMethodType, ParameterLocation as ParameterLocationType } from "@integragents/contracts"
 import { OpenApiPreview } from "@integragents/contracts"
+import { completeWith, definitionPointer, referenceReader } from "../definitions.ts"
 import type { CallParameter } from "../tool.ts"
 import { adaptInputs, type AdaptationContext } from "./adaptations/index.ts"
 import {
@@ -110,7 +111,6 @@ const withoutDefinitions = (schema: Json): Json => {
 }
 
 const componentPointer = "#/components/schemas/"
-const definitionPointer = "#/$defs/"
 
 const rewriteDefinitionRefs = (value: Json): Json => {
   if (Array.isArray(value)) return value.map(rewriteDefinitionRefs)
@@ -124,53 +124,6 @@ const rewriteDefinitionRefs = (value: Json): Json => {
     result[key] = rewriteDefinitionRefs(entry)
   }
   return result
-}
-
-const collectReferencedNames = (pointer: string, value: Json, into: Set<string>): void => {
-  if (Array.isArray(value)) {
-    for (const entry of value) collectReferencedNames(pointer, entry, into)
-    return
-  }
-  if (!isJsonObject(value)) return
-  for (const [key, entry] of Object.entries(value)) {
-    if (key === "$ref" && isJsonString(entry) && entry.startsWith(pointer)) {
-      into.add(entry.slice(pointer.length))
-      continue
-    }
-    collectReferencedNames(pointer, entry, into)
-  }
-}
-
-/** Reads the names a schema refers to under a pointer, each schema only once. */
-const referenceReader = (pointer: string) => {
-  const known = new Map<Json, ReadonlySet<string>>()
-  return (schema: Json): ReadonlySet<string> => {
-    const read = known.get(schema)
-    if (read !== undefined) return read
-    const names = new Set<string>()
-    collectReferencedNames(pointer, schema, names)
-    known.set(schema, names)
-    return names
-  }
-}
-
-/** Puts beside a schema every one of these definitions that it reaches. */
-const completeWith = (definitions: Record<string, Json>) => {
-  const referencesOf = referenceReader(definitionPointer)
-  return (schema: Json): Json => {
-    if (!isJsonObject(schema)) return schema
-    const reachable: Record<string, Json> = {}
-    const pending = [...referencesOf(schema)]
-    while (pending.length > 0) {
-      const name = pending.pop()
-      if (name === undefined || name in reachable) continue
-      const definition = definitions[name]
-      if (definition === undefined) continue
-      reachable[name] = definition
-      for (const next of referencesOf(definition)) if (!(next in reachable)) pending.push(next)
-    }
-    return Object.keys(reachable).length === 0 ? schema : { ...schema, $defs: reachable }
-  }
 }
 
 const projectSchema = (schema: Json): Json => rewriteDefinitionRefs(normalizeSchema(withoutDefinitions(schema)))

@@ -135,6 +135,8 @@ export class Integrations extends Context.Service<
     readonly toolSummaries: (filter?: ToolFilter) => Effect.Effect<ReadonlyArray<ToolSummary>, StorageError>
     readonly listTools: (filter?: ToolFilter) => Effect.Effect<ReadonlyArray<Tool>, StorageError>
     readonly describeTool: (target: ToolAddress | ToolTarget) => Effect.Effect<Tool, StorageError | NotFound>
+    /** Those of these tools the catalog holds. */
+    readonly describeTools: (addresses: ReadonlyArray<ToolAddress>) => Effect.Effect<ReadonlyArray<Tool>, StorageError>
     /**
      * One round of a call; `answer` continues a round an earlier call ended
      * with. `context` says who the call is made for, which host tools receive.

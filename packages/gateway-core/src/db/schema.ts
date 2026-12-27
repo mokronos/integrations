@@ -528,6 +528,7 @@ export const gatewayToolSnapshot = sqliteTable(
     tool: text("tool").notNull(),
     inputSchema: text("input_schema"),
     outputSchema: text("output_schema"),
+    fingerprint: text("fingerprint"),
     syncedAt: integer("synced_at").notNull()
   },
   (table) => [
