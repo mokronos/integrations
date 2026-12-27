@@ -149,6 +149,35 @@ function ConnectionRow({
   )
 }
 
+type DriftReport = Awaited<ReturnType<typeof gateway.refreshDrift>>[number]
+
+/** What the last check found. The gateway keeps no copy: the tools it read are what the next check compares with. */
+function DriftSummary({ report }: { readonly report: DriftReport }) {
+  if (report.baseline || report.entries.length === 0) {
+    return (
+      <p role="status" className="text-muted-foreground text-sm">
+        {report.baseline
+          ? "First check: the current tools are recorded, and the next check compares with them."
+          : "No tool changes since the last check."}
+      </p>
+    )
+  }
+  return (
+    <div role="status" className="space-y-2">
+      <p className="text-sm">{pluralise(report.entries.length, "tool change")} since the last check</p>
+      <ul className="max-h-60 space-y-1 overflow-auto text-xs">
+        {report.entries.map((entry) => (
+          <li key={`${entry.connection} ${entry.tool}`} className="flex items-center gap-2">
+            <Badge variant={entry.kind === "removed" ? "destructive" : "outline"}>{entry.kind}</Badge>
+            <span className="min-w-0 truncate font-mono">{entry.tool}</span>
+            <span className="text-muted-foreground shrink-0">{entry.connection}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 export function IntegrationDetail({ integration }: { readonly integration: IntegrationOverview }) {
   const invalidate = useInvalidate()
 
@@ -161,14 +190,10 @@ export function IntegrationDetail({ integration }: { readonly integration: Integ
   })
   const drift = useMutation({
     mutationFn: () => gateway.refreshDrift(integration.slug),
-    onSuccess: (reports) => {
-      const changes = reports.reduce((total, report) => total + report.entries.length, 0)
-      toast.success(changes === 0 ? "No tool changes since the last check" : `${changes} tool change(s) found`, {
-        description: changes === 0 ? undefined : "Run `ii drift` for the full report."
-      })
-    },
     onError: (error: Error) => toastError("Could not check for changes", error)
   })
+
+  const checked = drift.data?.find((report) => report.integration === integration.slug)
 
   return (
     <div className="min-w-0 space-y-4">
@@ -198,6 +223,7 @@ export function IntegrationDetail({ integration }: { readonly integration: Integ
           )}
         </CardHeader>
         <CardContent className="space-y-4">
+          {checked === undefined ? null : <DriftSummary report={checked} />}
           <div className="space-y-2">
             <p className="text-xs font-medium uppercase tracking-wide">Connections</p>
             {integration.connections.length === 0 ? (
