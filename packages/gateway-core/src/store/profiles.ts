@@ -1,6 +1,19 @@
 import { insertStatements } from "@integragents/integrations"
 import { Effect, Schema, SchemaTransformation } from "effect"
 import {
+  ApiKey,
+  Profile,
+  ProfileCapability,
+  ProfileId,
+  ProfileSubjects,
+  SubjectId,
+  ToolDecision,
+  ToolName,
+  defaultApprovalExpiryMinutes,
+  defaultApprovalGroupWindowMinutes,
+  defaultApprovalMethod
+} from "../domain.ts"
+import type {
   ApiKeyHash,
   ApiKeyId,
   ApprovalDestinationId,
@@ -8,18 +21,11 @@ import {
   ApprovalGroupWindowMinutes,
   ApprovalMethod,
   McpSurface,
-  ProfileCapability,
-  ProfileId,
-  ProfileSubjects,
-  SubjectId,
   TenantId,
-  ToolDecision,
-  ToolName,
-  defaultApprovalExpiryMinutes,
-  defaultApprovalGroupWindowMinutes,
-  defaultApprovalMethod
+  ConnectionRef,
+  ProfileTool,
+  ProfileToolInput
 } from "../domain.ts"
-import type { ApiKey, ConnectionRef, Profile, ProfileTool, ProfileToolInput } from "../domain.ts"
 import { ConnectionColumns, connectionArgs, connectionOf, Millis, NullableMillis } from "./columns.ts"
 import { now, operation, stored } from "./sql.ts"
 import type { GatewayStoreError, Statement, StoreQueries } from "./sql.ts"
@@ -127,15 +133,9 @@ const subjectsColumn = (subjects: ProfileSubjects): string | null =>
   subjects === "any" ? null : JSON.stringify(subjects)
 
 export const ProfileRow = Schema.Struct({
-  id: ProfileId,
-  tenantId: TenantId,
-  name: Schema.String,
+  ...Profile.fields,
   capabilities: Schema.fromJsonString(Schema.Array(ProfileCapability)),
-  approvalMethod: ApprovalMethod,
-  mcpSurface: McpSurface,
-  approvalGroupWindowMinutes: ApprovalGroupWindowMinutes,
   includeNewTools: Schema.BooleanFromBit,
-  approvalExpiryMinutes: Schema.NullOr(ApprovalExpiryMinutes),
   subjects: SubjectsColumn,
   createdAt: Millis,
   revokedAt: NullableMillis
@@ -169,11 +169,7 @@ const toProfileTool = (row: typeof ProfileToolRow.Type): ProfileTool => ({
 })
 
 const ApiKeyRow = Schema.Struct({
-  id: ApiKeyId,
-  profileId: ProfileId,
-  name: Schema.String,
-  hash: ApiKeyHash,
-  subjectId: Schema.NullOr(SubjectId),
+  ...ApiKey.fields,
   createdAt: Millis,
   lastUsedAt: NullableMillis,
   revokedAt: NullableMillis

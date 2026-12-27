@@ -339,8 +339,7 @@ export const createOAuthSessions = (
           publicUrl,
           ...whenPresent("clientMetadataDocument", options.clientMetadataDocument),
           ...whenPresent("clientId", client.clientId),
-          ...whenPresent("clientSecret", client.clientSecret),
-          ...whenPresent("timeoutMs", input.timeoutMs)
+          ...whenPresent("clientSecret", client.clientSecret)
         }).pipe(Effect.provide(host))
       )
       if (started._tag === "Failure") {

@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { randomBytes } from "node:crypto"
 import path from "node:path"
 import { decodeBase64UrlField } from "@integragents/contracts"
@@ -44,6 +44,5 @@ export const resolveEncryption = async (source: EncryptionSource): Promise<Encry
   mkdirSync(path.dirname(source.keyFile), { recursive: true, mode: 0o700 })
   const key = randomBytes(32)
   writeFileSync(source.keyFile, key, { mode: 0o600 })
-  chmodSync(source.keyFile, 0o600)
   return createEncryption(key)
 }

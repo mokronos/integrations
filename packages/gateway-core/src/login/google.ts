@@ -11,9 +11,6 @@ const GoogleIdentityResponse = Schema.Struct({
   email_verified: Schema.Boolean
 })
 
-const decodeGoogleToken = Schema.decodeUnknownEffect(GoogleTokenResponse)
-const decodeGoogleIdentity = Schema.decodeUnknownEffect(GoogleIdentityResponse)
-
 export class GoogleIdentityError extends Schema.TaggedError<GoogleIdentityError>()("GoogleIdentityError", {
   message: Schema.String
 }) {}
@@ -68,8 +65,7 @@ export const resolveGoogleIdentity = Effect.fn("GoogleIdentity.resolve")(functio
     })
     .pipe(
       Effect.flatMap(HttpClientResponse.filterStatusOk),
-      Effect.flatMap((response) => response.json),
-      Effect.flatMap(decodeGoogleToken),
+      Effect.flatMap(HttpClientResponse.schemaBodyJson(GoogleTokenResponse)),
       Effect.mapError(() => new GoogleIdentityError({ message: "Google rejected the authorization code" }))
     )
 
@@ -79,8 +75,7 @@ export const resolveGoogleIdentity = Effect.fn("GoogleIdentity.resolve")(functio
     })
     .pipe(
       Effect.flatMap(HttpClientResponse.filterStatusOk),
-      Effect.flatMap((response) => response.json),
-      Effect.flatMap(decodeGoogleIdentity),
+      Effect.flatMap(HttpClientResponse.schemaBodyJson(GoogleIdentityResponse)),
       Effect.mapError(() => new GoogleIdentityError({ message: "Google did not return an identity" }))
     )
 

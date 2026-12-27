@@ -4,7 +4,7 @@ import { toGatewayError } from "../errors.ts"
 import { connectionOwner, ToolAddress, whenPresent, whenTrue, type CryptoServices } from "@integragents/contracts"
 import type { IdempotencyKey, InputAnswer, InvocationOutcome, Json } from "@integragents/contracts"
 import { DateTime, Duration, Effect } from "effect"
-import type { ApprovalId, AuditApproval, Authorization, CallOrigin, ConnectionRef, ToolName } from "../domain.ts"
+import type { ApprovalId, AuditApproval, Authorized, CallOrigin, ConnectionRef, ToolName } from "../domain.ts"
 import { sealRound } from "./input-rounds.ts"
 import type { RoundApproval } from "./input-rounds.ts"
 import { newAuditId } from "../keys.ts"
@@ -15,7 +15,7 @@ export const boundToolAddress = (connection: ConnectionRef, tool: ToolName): Too
   ToolAddress.make(`tools.${connection.integration}.${connectionOwner(connection)}.${connection.name}.${tool}`)
 
 export const auditFor = (
-  authorization: Extract<Authorization, { status: "authorized" }>,
+  authorization: Authorized,
   outcome: RecordAuditInput["outcome"],
   message: string | null,
   argumentsValue: Json,
@@ -83,7 +83,7 @@ export const executeAuthorized = Effect.fn("Invocation.executeAuthorized")(funct
     readonly integrations: Integrations["Service"]
     readonly retentionDays: number
   },
-  authorization: Extract<Authorization, { status: "authorized" }>,
+  authorization: Authorized,
   argumentsValue: Json,
   origin: CallOrigin,
   round: ExecutionRound = {}

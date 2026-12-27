@@ -495,16 +495,12 @@ export const oauthStore = (db: StoreQueries): OAuthStore => ({
     operation(
       "consumeOAuthAuthorizationCode",
       Effect.gen(function* () {
-        const code = yield* db.one(
+        return yield* db.one(
           AuthorizationCodeRow,
           `DELETE FROM gateway_oauth_authorization_code
         WHERE hash = ? AND consumed_at IS NULL AND expires_at > ? RETURNING *`,
           [hash, yield* now]
         )
-        if (code === undefined) {
-          yield* db.run("DELETE FROM gateway_oauth_authorization_code WHERE hash = ?", [hash])
-        }
-        return code
       })
     ),
 

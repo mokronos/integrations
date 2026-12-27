@@ -15,38 +15,18 @@ import { Expiry, millis, Millis, nullableMillis, NullableMillis } from "./column
 import { now, operation, stored } from "./sql.ts"
 import type { GatewayStoreError, StoreQueries } from "./sql.ts"
 
-export interface ApprovalDeliveryJob extends ApprovalDeliveryAttempt {
-  readonly tenantId: TenantId
-  readonly groupId: ApprovalId
-  readonly profileId: ProfileId
-  readonly profileName: string
-  readonly alias: Alias
-  readonly tool: ToolName
-  readonly expiresAt: Date | null
-  readonly url: string
-  readonly signingSecret: string
-}
+export type ApprovalDeliveryJob = Omit<typeof DeliveryJobRow.Type, "waitingId">
 
 /** An `approval.decided` notification due at one destination. */
-export interface ApprovalDecisionDeliveryJob {
-  readonly id: ApprovalDeliveryId
-  readonly approvalId: ApprovalId
-  readonly attempts: number
-  readonly createdAt: Date
-  readonly tenantId: TenantId
+export type ApprovalDecisionDeliveryJob = Omit<
+  typeof DecisionDeliveryRow.Type,
+  "status" | "error" | "asking" | "groupId"
+> & {
   readonly groupId: ApprovalId
-  readonly profileId: ProfileId
-  readonly profileName: string
-  readonly alias: Alias
-  readonly tool: ToolName
   readonly status: "approved" | "denied" | "expired"
   readonly failed: boolean
   /** The approved call waits for its caller to answer a question of the tool's. */
   readonly asking: boolean
-  readonly decidedBy: string | null
-  readonly decidedAt: Date | null
-  readonly url: string
-  readonly signingSecret: string
 }
 
 export interface DeliveryOutcome {

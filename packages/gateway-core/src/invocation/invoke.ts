@@ -11,7 +11,7 @@ import { DateTime, Duration, Effect, Option } from "effect"
 import type { HttpClient } from "effect/http"
 import type { Integrations, StorageError } from "@integragents/integrations"
 import type { OAuthSessions } from "../connection-oauth/sessions.ts"
-import { invalidArguments } from "./arguments.ts"
+import { checkArguments } from "./arguments.ts"
 import { authorizeProfileInvocation } from "./authorize.ts"
 import { defaultArgumentRetentionDays } from "../config.ts"
 import { sameConnectionRef } from "../domain.ts"
@@ -52,7 +52,7 @@ export interface InvokeDependencies {
   readonly argumentRetentionDays?: number
   readonly approvalUrlOf?: (approvalId: ApprovalId) => string | undefined
   readonly onApprovalCreated?: (input: {
-    readonly authorization: Extract<Authorization, { status: "authorized" }>
+    readonly authorization: Authorized
     readonly approvalId: ApprovalId
     readonly expiresAt: Date | null
     readonly approvalUrl?: string
@@ -72,6 +72,8 @@ export interface Interaction {
 }
 
 const noInteraction: Interaction = { relay: false }
+
+type RunDependencies = InvokeDependencies & { readonly retentionDays: number }
 
 /** When a call frozen now stops waiting, by its profile's setting; never for a profile that waits until someone decides. */
 const approvalExpiry = (profile: Profile): Effect.Effect<Date | null> =>
@@ -120,15 +122,8 @@ const pendingOutcome = (
 }
 
 const freezeOrCollect = Effect.fn("Invocation.freezeOrCollect")(function* (
-  dependencies: {
-    readonly store: ApprovalStore & AuditStore & InvocationKeyStore & ProfileStore & SealedStateStore
-    readonly integrations: Integrations["Service"]
-    readonly retentionDays: number
-    readonly approvalUrlOf?: InvokeDependencies["approvalUrlOf"]
-    readonly onApprovalCreated?: InvokeDependencies["onApprovalCreated"]
-    readonly reviewer?: InvokeDependencies["reviewer"]
-  },
-  authorization: Extract<Authorization, { status: "authorized" }>,
+  dependencies: RunDependencies,
+  authorization: Authorized,
   argumentsValue: Json,
   origin: CallOrigin,
   relay: boolean,
@@ -185,17 +180,11 @@ const freezeOrCollect = Effect.fn("Invocation.freezeOrCollect")(function* (
   )
   if (rule !== undefined) {
     yield* Effect.annotateCurrentSpan("approval.rule", rule.id)
-    return yield* executeAuthorized(
-      { store, integrations: dependencies.integrations, retentionDays },
-      authorization,
-      argumentsValue,
-      origin,
-      {
-        approved: { approval: "saved_approval", message: `saved approval ${rule.id}` },
-        relay,
-        ...whenPresent("idempotencyKey", idempotencyKey)
-      }
-    )
+    return yield* executeAuthorized(dependencies, authorization, argumentsValue, origin, {
+      approved: { approval: "saved_approval", message: `saved approval ${rule.id}` },
+      relay,
+      ...whenPresent("idempotencyKey", idempotencyKey)
+    })
   }
 
   const id = yield* newApprovalId
@@ -244,7 +233,7 @@ const freezeOrCollect = Effect.fn("Invocation.freezeOrCollect")(function* (
   const raced = () => Effect.succeed(pending(approval.id, approval.expiresAt))
   if (review?.verdict.verdict === "approve") {
     const decided = yield* approveApproval(
-      { store, integrations: dependencies.integrations, retentionDays },
+      dependencies,
       { ...decision, ...whenPresent("reason", review.verdict.reason) },
       "approved",
       { relay }
@@ -305,7 +294,10 @@ const settle = Effect.fn("Invocation.settle")(
         "tool.decision": authorization.decision
       })
     }
-    const retentionDays = dependencies.argumentRetentionDays ?? defaultArgumentRetentionDays
+    const running: RunDependencies = {
+      ...dependencies,
+      retentionDays: dependencies.argumentRetentionDays ?? defaultArgumentRetentionDays
+    }
 
     if (authorization.status !== "authorized") {
       const reason = authorization.message
@@ -326,7 +318,7 @@ const settle = Effect.fn("Invocation.settle")(
     }
 
     if (interaction.answer !== undefined) {
-      return yield* continueRound({ store, integrations, retentionDays }, authorization, {
+      return yield* continueRound(running, authorization, {
         arguments: input.arguments,
         origin: input.origin,
         relay: interaction.relay,
@@ -344,22 +336,8 @@ const settle = Effect.fn("Invocation.settle")(
       Effect.flatMap(run(idempotencyKey), (outcome) => stepUpScopes(dependencies, authorization, outcome))
     const run = (idempotencyKey: IdempotencyKey | undefined) =>
       authorization.decision === "require_approval"
-        ? freezeOrCollect(
-            {
-              store,
-              integrations,
-              retentionDays,
-              ...whenPresent("approvalUrlOf", dependencies.approvalUrlOf),
-              ...whenPresent("onApprovalCreated", dependencies.onApprovalCreated),
-              ...whenPresent("reviewer", dependencies.reviewer)
-            },
-            authorization,
-            input.arguments,
-            input.origin,
-            interaction.relay,
-            idempotencyKey
-          )
-        : executeAuthorized({ store, integrations, retentionDays }, authorization, input.arguments, input.origin, {
+        ? freezeOrCollect(running, authorization, input.arguments, input.origin, interaction.relay, idempotencyKey)
+        : executeAuthorized(running, authorization, input.arguments, input.origin, {
             relay: interaction.relay,
             ...whenPresent("idempotencyKey", idempotencyKey)
           })
@@ -378,12 +356,11 @@ const settle = Effect.fn("Invocation.settle")(
       }
     })
     if (earlier !== undefined) {
-      return yield* replayKeyed(
-        { store, retentionDays, ...whenPresent("approvalUrlOf", dependencies.approvalUrlOf) },
-        authorization,
-        earlier,
-        { arguments: input.arguments, origin: input.origin, relay: interaction.relay }
-      )
+      return yield* replayKeyed(running, authorization, earlier, {
+        arguments: input.arguments,
+        origin: input.origin,
+        relay: interaction.relay
+      })
     }
     const outcome = yield* decide(key)
     yield* rememberKeyed(store, keyed, outcome).pipe(savingOutcome(authorization.profileTool.tool, outcome))
@@ -398,7 +375,7 @@ const settle = Effect.fn("Invocation.settle")(
  * not worth remembering, so its key is freed for the call to be made again.
  */
 const rememberKeyed = Effect.fn("Invocation.rememberKeyed")(function* (
-  store: ApprovalStore & AuditStore & InvocationKeyStore & ProfileStore & SealedStateStore,
+  store: InvocationKeyStore,
   keyed: { readonly tenantId: TenantId; readonly profileId: ProfileId; readonly key: IdempotencyKey },
   outcome: InvocationOutcome
 ) {
@@ -425,11 +402,7 @@ const rememberKeyed = Effect.fn("Invocation.rememberKeyed")(function* (
  * the first repeat collects the outcome and every later one gets it again.
  */
 const replayKeyed = Effect.fn("Invocation.replayKeyed")(function* (
-  dependencies: {
-    readonly store: ApprovalStore & AuditStore & InvocationKeyStore & ProfileStore & SealedStateStore
-    readonly retentionDays: number
-    readonly approvalUrlOf?: InvokeDependencies["approvalUrlOf"]
-  },
+  dependencies: RunDependencies,
   authorization: Authorized,
   earlier: InvocationKeyRecord,
   input: { readonly arguments: Json; readonly origin: CallOrigin; readonly relay: boolean }
@@ -493,11 +466,7 @@ const refused = (field: string, problem: string): InvocationOutcome => ({
  * run, so its question takes one answer, and what comes of it is stored there.
  */
 const continueRound = Effect.fn("Invocation.continueRound")(function* (
-  dependencies: {
-    readonly store: ApprovalStore & AuditStore & InvocationKeyStore & ProfileStore & SealedStateStore
-    readonly integrations: Integrations["Service"]
-    readonly retentionDays: number
-  },
+  dependencies: RunDependencies,
   authorization: Authorized,
   input: {
     readonly arguments: Json
@@ -553,25 +522,6 @@ const continueRound = Effect.fn("Invocation.continueRound")(function* (
     yield* saving(store.collectApproval(tenantId, approvalId))
     return outcome
   }).pipe(Effect.uninterruptible)
-})
-
-/**
- * Arguments are checked against the tool's declared input schema before any
- * approval is frozen, so a malformed call fails fast for the caller instead of
- * failing at the vendor after a human said yes.
- */
-const checkArguments = Effect.fn("Invocation.checkArguments")(function* (
-  integrations: Integrations["Service"],
-  authorization: Authorized,
-  argumentsValue: Json
-): Effect.fn.Return<InvocationOutcome | undefined> {
-  const address = boundToolAddress(authorization.connection, authorization.profileTool.tool)
-  const described = yield* integrations.describeTool(address).pipe(
-    Effect.map(Option.some),
-    Effect.catch(() => Effect.succeed(Option.none()))
-  )
-  if (Option.isNone(described)) return undefined
-  return invalidArguments(described.value.inputSchema, argumentsValue, authorization.profileTool.tool)
 })
 
 /**
