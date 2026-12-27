@@ -240,7 +240,7 @@ export const AdministrativeGroup = HttpApiGroup.make("administrative")
       success: HttpApiSchema.status(201)(
         Schema.Struct({ destination: ApprovalDestination, signingSecret: Schema.String })
       ),
-      error: InvalidInput
+      error: [InvalidInput, AlreadyExists]
     }).annotate(RequiredAccess, "administrative")
   )
   .add(

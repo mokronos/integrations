@@ -34,7 +34,6 @@ export interface IdentityStore {
   createTenant(input?: CreateTenantInput): Effect.Effect<Tenant, GatewayStoreError>
   listTenants(): Effect.Effect<ReadonlyArray<Tenant>, GatewayStoreError>
   findTenantById(id: TenantId): Effect.Effect<Tenant | undefined, GatewayStoreError>
-  findTenantByName(name: string): Effect.Effect<Tenant | undefined, GatewayStoreError>
   deleteTenant(id: TenantId): Effect.Effect<void, GatewayStoreError>
 
   createSubject(input: CreateSubjectInput): Effect.Effect<Subject, GatewayStoreError>
@@ -220,9 +219,6 @@ export class IdentityStoreService extends Context.Service<IdentityStoreService, 
 
       findTenantById: (id) =>
         operation("findTenantById", db.one(TenantRow, "SELECT * FROM gateway_tenant WHERE id = ?", [id])),
-
-      findTenantByName: (name) =>
-        operation("findTenantByName", db.one(TenantRow, "SELECT * FROM gateway_tenant WHERE name = ?", [name])),
 
       deleteTenant: (id) => operation("deleteTenant", db.run("DELETE FROM gateway_tenant WHERE id = ?", [id])),
 

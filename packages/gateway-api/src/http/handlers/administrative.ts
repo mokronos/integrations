@@ -341,11 +341,15 @@ export const AdministrativeLayer = HttpApiBuilder.group(GatewayApi, "administrat
               problem: "a webhook URL must be a public HTTPS URL without embedded credentials"
             })
           const signingSecret = yield* generateApprovalSigningSecret
+          const name = request.payload.name
+          const existing = yield* capture(store.listApprovalDestinations(tenantId))
+          if (existing.some((destination) => destination.name === name))
+            return yield* new AlreadyExists({ resource: "approval-destination", id: name })
           const destination = yield* capture(
             store.createApprovalDestination({
               id: yield* newApprovalDestinationId,
               tenantId,
-              name: request.payload.name,
+              name,
               url: url.toString(),
               signingSecret
             })
