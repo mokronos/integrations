@@ -6,7 +6,6 @@
     "declaration": false,
     "declarationMap": false,
     "types": ["vite/client", "node", "bun"],
-    "baseUrl": ".",
     "paths": {
       "@/*": ["./src/*"]
     },
