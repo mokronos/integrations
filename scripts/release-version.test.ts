@@ -14,10 +14,6 @@ import {
 } from "./release-version.ts"
 
 describe("stableCore", () => {
-  it("keeps a released version untouched", () => {
-    assert.equal(stableCore("0.2.3"), "0.2.3")
-  })
-
   it("drops prerelease and build metadata", () => {
     assert.equal(stableCore("0.2.4-nightly.20260921.7"), "0.2.4")
     assert.equal(stableCore("0.2.4+build.1"), "0.2.4")

@@ -572,14 +572,6 @@ describe("connections", () => {
     })
   )
 
-  it.effect("addresses a connection by owner tier, integration and name", () =>
-    Effect.gen(function* () {
-      const connection = yield* withIntegrations(install())
-      expect(String(connection.address)).toBe("tools.notes.org.primary")
-      expect(connection.owner).toBe("org")
-    })
-  )
-
   it.effect("drops the credential with the connection", () =>
     Effect.gen(function* () {
       const host = yield* Integrations

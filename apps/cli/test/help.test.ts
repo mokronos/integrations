@@ -6,22 +6,22 @@ import path from "node:path"
 const repoRoot = path.resolve(import.meta.dirname, "../../..")
 const agentCliPath = path.join(repoRoot, "apps", "cli", "src", "agent.ts")
 const operatorCliPath = path.join(repoRoot, "apps", "cli", "src", "main.ts")
-const decoder = new TextDecoder()
 const testHome = mkdtempSync(path.join(tmpdir(), "integrations-help-"))
 
-const runCli = (cliPath: string, args: ReadonlyArray<string>) => {
-  const subprocess = Bun.spawnSync({
+const runCli = async (cliPath: string, args: ReadonlyArray<string>) => {
+  const subprocess = Bun.spawn({
     cmd: [process.execPath, "run", cliPath, ...args],
     cwd: repoRoot,
     stdout: "pipe",
     stderr: "pipe",
     env: { ...process.env, INTEGRATIONS_HOME: testHome, NO_COLOR: "1" }
   })
-  return {
-    exitCode: subprocess.exitCode,
-    stdout: decoder.decode(subprocess.stdout),
-    stderr: decoder.decode(subprocess.stderr)
-  }
+  const [exitCode, stdout, stderr] = await Promise.all([
+    subprocess.exited,
+    new Response(subprocess.stdout).text(),
+    new Response(subprocess.stderr).text()
+  ])
+  return { exitCode, stdout, stderr }
 }
 
 const runAgent = (args: ReadonlyArray<string>) => runCli(agentCliPath, args)
@@ -35,8 +35,8 @@ const hasCommand = (help: string, command: string): boolean => {
 }
 
 describe("i and ii CLI help", () => {
-  test("i lists only the delegated client surface", () => {
-    const result = runAgent(["--help"])
+  test("i lists only the delegated client surface", async () => {
+    const result = await runAgent(["--help"])
 
     expect(result.exitCode).toBe(0)
     expect(result.stdout).toContain("SUBCOMMANDS")
@@ -81,9 +81,8 @@ describe("i and ii CLI help", () => {
     }
   }, 30_000)
 
-  test("ii is a strict superset of i and includes operator, account, and service commands", () => {
-    const agent = runAgent(["--help"])
-    const operator = runOperator(["--help"])
+  test("ii is a strict superset of i and includes operator, account, and service commands", async () => {
+    const [agent, operator] = await Promise.all([runAgent(["--help"]), runOperator(["--help"])])
     const agentCommands = agent.stdout
       .split("\n")
       .filter((line) => line.startsWith("  ") && !line.startsWith("  --"))
@@ -122,18 +121,9 @@ describe("i and ii CLI help", () => {
     }
   }, 30_000)
 
-  test("every listing command windows with --limit and --offset", () => {
-    for (const command of [
-      "integrations",
-      "tools",
-      "connections",
-      "profiles",
-      "profile-tools",
-      "keys",
-      "audit",
-      "approvals"
-    ]) {
-      const help = runOperator([command, "--help"])
+  test("every listing command windows with --limit and --offset", async () => {
+    const commands = ["integrations", "tools", "connections", "profiles", "profile-tools", "keys", "audit", "approvals"]
+    for (const help of await Promise.all(commands.map((command) => runOperator([command, "--help"])))) {
       expect(help.exitCode).toBe(0)
       expect(help.stdout).toContain("--limit")
       expect(help.stdout).toContain("--offset")
@@ -141,8 +131,8 @@ describe("i and ii CLI help", () => {
     }
   }, 30_000)
 
-  test("reports a missing integrations service instead of failing obscurely", () => {
-    const result = runAgent(["integrations"])
+  test("reports a missing integrations service instead of failing obscurely", async () => {
+    const result = await runAgent(["integrations"])
 
     expect(result.exitCode).toBe(2)
     expect(result.stderr).toContain("No integrations gateway configured")

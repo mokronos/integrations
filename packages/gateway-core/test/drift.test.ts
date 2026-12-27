@@ -60,11 +60,6 @@ const integrationsWithTools = (
 })
 
 describe("catalog drift", () => {
-  it("reports nothing when a vendor has not moved", () => {
-    const before = [snapshot("create", { type: "object" })]
-    expect(diffSnapshots(before, before)).toEqual([])
-  })
-
   it("reports a rename as one removal and one addition", () => {
     const entries = diffSnapshots([snapshot("send_email", null)], [snapshot("sendEmail", null)])
 

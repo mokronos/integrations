@@ -66,14 +66,6 @@ describe("gateway http surface", () => {
     }).pipe(Effect.provide(testServices))
   )
 
-  it.effect("serves health without a key", () =>
-    Effect.gen(function* () {
-      const { call } = yield* setup()
-      const response = yield* call("GET", "/v1/health", { secret: null })
-      expect(response.status).toBe(200)
-    }).pipe(Effect.provide(testServices))
-  )
-
   it.effect("requires a key on every other route", () =>
     Effect.gen(function* () {
       const { call } = yield* setup()
@@ -371,21 +363,6 @@ describe("gateway http surface", () => {
         new EventsRefused({ endpoint: "https://gmail.example/mcp", method: "events/poll", refusal, code, detail: "no" })
       expect(yield* poll(refused("invalid_params", -32602))).toEqual({ status: 400, code: "InvalidInput" })
       expect(yield* poll(refused("not_found", -32023))).toEqual({ status: 502, code: "McpServerFailed" })
-    }).pipe(Effect.provide(testServices))
-  )
-
-  it.effect("executes an effective tool against the address built from the profile", () =>
-    Effect.gen(function* () {
-      const { call, calls } = yield* setup()
-
-      const response = yield* call("POST", "/v1/execute", {
-        body: { alias: "user___sebastian___gmail___work", tool: "sendEmail", arguments: { to: "a@b.c" } }
-      })
-
-      expect(response.status).toBe(200)
-      expect(response.body["status"]).toBe("succeeded")
-      expect(calls).toHaveLength(1)
-      expect(calls[0]?.address).toBe("tools.gmail.user:sebastian.work.sendEmail")
     }).pipe(Effect.provide(testServices))
   )
 

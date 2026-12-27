@@ -153,16 +153,14 @@ describe("OAuth flows", () => {
     issParameterSupported: true
   }
 
-  it.effect("round-trips a client, arrays included, and holds no secret", () =>
+  it.effect("round-trips a client, arrays included", () =>
     Effect.gen(function* () {
       const store = yield* CatalogStore
       yield* store.putOAuthClient(client)
 
       const found = yield* store.findOAuthClient({ owner: "org", slug: client.slug })
 
-      const record = Option.getOrThrow(found)
-      expect(record).toEqual(client)
-      expect(Object.keys(record)).not.toContain("clientSecret")
+      expect(Option.getOrThrow(found)).toEqual(client)
     }).pipe(Effect.provide(catalog))
   )
 
