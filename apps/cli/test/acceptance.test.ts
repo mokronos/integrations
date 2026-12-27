@@ -337,6 +337,54 @@ const startFixtureServer = Effect.fnUntraced(function* () {
   return `http://127.0.0.1:${port}/mcp`
 })
 
+/** An API whose one tool, `tickets.create`, takes the field its path names. */
+const startTicketApi = Effect.acquireRelease(
+  Effect.sync(() =>
+    Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: (request) => {
+        const { origin, pathname } = new URL(request.url)
+        const schema = { type: "object", properties: { [pathname.slice(1)]: { type: "string" } } }
+        return Response.json({
+          openapi: "3.1.0",
+          info: { title: "Tickets", version: "1.0.0" },
+          servers: [{ url: origin }],
+          paths: {
+            "/tickets": {
+              post: {
+                operationId: "tickets.create",
+                requestBody: { content: { "application/json": { schema } } },
+                responses: { "200": { description: "Created" } }
+              }
+            }
+          }
+        })
+      }
+    })
+  ),
+  (server) => Effect.promise(() => server.stop(true))
+)
+
+/** Passes requests on to a gateway and keeps what each asked for. */
+const startRecordingProxy = (gatewayUrl: string) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const requests: Array<string> = []
+      const server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch: (request) => {
+          const { pathname, search } = new URL(request.url)
+          requests.push(`${request.method} ${pathname}${search}`)
+          return fetch(new Request(`${gatewayUrl}${pathname}${search}`, request))
+        }
+      })
+      return { server, url: `http://127.0.0.1:${server.port}`, requests }
+    }),
+    ({ server }) => Effect.promise(() => server.stop(true))
+  )
+
 /** A port nothing listens on, so a gateway can know its own URL before it starts, as a deployed one does. */
 const freePort = Effect.sync(() => {
   const probe = Bun.serve({ port: 0, fetch: () => new Response() })
@@ -614,6 +662,50 @@ describe("integrations CLI acceptance", { concurrent: true }, () => {
         expect(executed.exitCode, executed.stderr).toBe(0)
         expect(executed.stdout).toContain("pending")
         expect(vendor.invocations()).toBe(0)
+      }).pipe(Effect.provide(services)),
+    60_000
+  )
+
+  it.live(
+    "a tool's schema takes one request, and a wrong name still lists what there is",
+    () =>
+      Effect.gen(function* () {
+        const api = yield* startTicketApi
+        const gateway = yield* startGateway()
+        const proxy = yield* startRecordingProxy(gateway.url)
+        const integrations = (args: ReadonlyArray<string>) => run(agentCli, args, gateway.environment)
+        const schemaOf = (alias: string, tool: string) =>
+          run(agentCli, ["schema", alias, tool], { ...gateway.environment, INTEGRATIONS_URL: proxy.url })
+
+        for (const field of ["subject", "summary"]) {
+          yield* integrations(["discover", `http://127.0.0.1:${api.port}/${field}`, "--slug", field])
+          yield* integrations(["connect", field])
+        }
+        const { connections } = parseOutput(ConnectionsOutput, (yield* integrations(["connections"])).stdout)
+        expect(connections).toHaveLength(2)
+        const subject = orgAlias("subject", connections[0]?.name ?? "")
+        const summary = orgAlias("summary", connections[1]?.name ?? "")
+
+        const found = yield* schemaOf(summary, "tickets.create")
+        expect(found.exitCode, found.stderr).toBe(0)
+        expect(JSON.parse(found.stdout)).toMatchObject({
+          inputSchema: { properties: { body: { properties: { summary: { type: "string" } } } } },
+          next: `i execute ${summary} tickets.create '<json>'`
+        })
+        expect(found.stdout).not.toContain("subject")
+        expect(proxy.requests).toHaveLength(1)
+
+        const wrongTool = yield* schemaOf(summary, "tickets.delete")
+        expect(wrongTool.exitCode).toBe(2)
+        expect(JSON.parse(wrongTool.stderr)).toMatchObject({
+          error: { resource: "tool", id: `${summary}.tickets.delete`, known: ["tickets.create"] }
+        })
+
+        const wrongAlias = yield* schemaOf("summary", "tickets.create")
+        expect(wrongAlias.exitCode).toBe(2)
+        expect(JSON.parse(wrongAlias.stderr)).toMatchObject({
+          error: { resource: "connection", id: "summary", known: [subject, summary] }
+        })
       }).pipe(Effect.provide(services)),
     60_000
   )
