@@ -12,7 +12,6 @@ export default defineConfig({
   },
   test: {
     include: ["{apps,examples,packages}/**/test/**/*.test.ts", "scripts/**/*.test.ts"],
-    exclude: ["**/node_modules/**", ".reference/**"],
     testTimeout: 30_000,
     hookTimeout: 30_000
   }

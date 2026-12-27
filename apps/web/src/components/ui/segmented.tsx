@@ -1,6 +1,5 @@
 import { cn } from "@/lib/utils"
 
-/** A row of mutually exclusive choices, all visible at once. */
 export function Segmented<Value extends string>({
   value,
   options,

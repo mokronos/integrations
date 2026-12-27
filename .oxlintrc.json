@@ -1,24 +1,6 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "ignorePatterns": [
-    ".agent/**",
-    ".agents/**",
-    ".claude/**",
-    ".codex/**",
-    ".continue/**",
-    ".cursor/**",
-    ".gemini/**",
-    ".opencode/**",
-    ".pi/**",
-    ".roo/**",
-    ".windsurf/**",
-    ".reference/**",
-    ".tmp/**",
-    "**/.alchemy/**",
-    "**/dist/**",
-    "**/out/**",
-    "tools/oxlint/anti-slop/**"
-  ],
+  "ignorePatterns": [".agents/**", ".claude/**", "tools/oxlint/anti-slop/**"],
   "jsPlugins": [
     { "name": "anti-slop", "specifier": "./tools/oxlint/anti-slop/index.ts" },
     {

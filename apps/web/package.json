@@ -6,17 +6,13 @@
   "description": "The integration gateway's control plane: connections, clients, policies, approvals, and audit.",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
-    "preview": "vite preview",
-    "typecheck": "tsc"
+    "build": "vite build"
   },
   "dependencies": {
     "@base-ui/react": "catalog:",
     "@fontsource-variable/geist": "catalog:",
     "@integragents/contracts": "workspace:^",
     "@integragents/gateway-api": "workspace:^",
-    "@integragents/gateway-core": "workspace:^",
-    "@integragents/client": "workspace:^",
     "@modelcontextprotocol/client": "^2.4.0",
     "@modelcontextprotocol/ext-apps": "catalog:",
     "@tailwindcss/vite": "catalog:",

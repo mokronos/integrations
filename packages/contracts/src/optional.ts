@@ -1,14 +1,7 @@
 import { Option } from "effect"
 
 export const whenPresent = <K extends string, V>(key: K, value: V | null | undefined): { readonly [P in K]?: V } =>
-  Option.match(Option.fromNullishOr(value), {
-    onNone: () => ({}),
-    onSome: (present) => {
-      const field: { [P in K]?: V } = {}
-      field[key] = present
-      return field
-    }
-  })
+  whenPresentMap(key, value, (present) => present)
 
 export const whenPresentMap = <K extends string, V, W>(
   key: K,

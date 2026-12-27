@@ -49,7 +49,6 @@
   },
   "dependencies": {
     "@effect/platform-bun": "catalog:",
-    "@effect/platform-node-shared": "catalog:",
     "@modelcontextprotocol/server": "^2.4.0",
     "@integragents/contracts": "workspace:^",
     "@integragents/gateway-core": "workspace:^",

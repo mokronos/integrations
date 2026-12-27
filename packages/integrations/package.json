@@ -60,9 +60,8 @@
   },
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.build.json",
-    "test:conformance": "bun --bun run --cwd ../.. vitest run packages/integrations/test/conformance/reference",
     "test:remote": "RUN_REMOTE_INTEGRATION_TESTS=1 bun --bun run --cwd ../.. vitest run packages/integrations/test/conformance/remote",
-    "db:generate": "drizzle-kit generate && bun run ../../scripts/embed-migrations.ts --package . --out src/storage/migrations.gen.ts --name integrationMigrations --type-import ./migrate.ts",
+    "db:generate": "drizzle-kit generate && bun run ../../scripts/embed-migrations.ts --out src/storage/migrations.gen.ts --name integrationMigrations --type-import ./migrate.ts",
     "prepack": "bun run build"
   },
   "dependencies": {

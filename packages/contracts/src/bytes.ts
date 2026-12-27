@@ -19,12 +19,6 @@ export const concatBytes = (parts: ReadonlyArray<Uint8Array>): Uint8Array => {
   return joined
 }
 
-/**
- * Decodes a field of an envelope we wrote ourselves. Effect's decoders report
- * malformed input rather than quietly producing the bytes that happened to
- * parse, so the field is named here and the caller gets to say what it was
- * part of.
- */
 export const decodeBase64Field = (field: string, encoded: string): Uint8Array =>
   Result.getOrThrowWith(Base64.decode(encoded), () => new Error(`The ${field} is not valid base64`))
 

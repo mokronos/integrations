@@ -1,16 +1,13 @@
 {
   "$schema": "./node_modules/@effect/tsgo/schema.json",
   "compilerOptions": {
-    // Environment setup & latest features
     "lib": ["ESNext", "DOM"],
     "target": "ESNext",
     "module": "Preserve",
     "moduleDetection": "force",
     "jsx": "react-jsx",
-    "allowJs": true,
     "types": ["bun"],
 
-    // Bundler mode
     "moduleResolution": "bundler",
     // Workspace packages resolve through their own `exports` maps. The
     // `development` condition is listed ahead of `types` in every manifest, so
@@ -23,10 +20,7 @@
     "noEmit": true,
     "incremental": true,
     "composite": true,
-    "sourceMap": true,
-    "declarationMap": true,
 
-    // Best practices
     "strict": true,
     "exactOptionalPropertyTypes": true,
     "skipLibCheck": true,
@@ -58,7 +52,6 @@
     "**/dist",
     "apps/cli/web",
     "node_modules",
-    "**/.tmp/**",
     "apps/web",
     "apps/landing",
     "apps/host-cloudflare",

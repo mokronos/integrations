@@ -52,14 +52,13 @@ ${entries}
 const command = Command.make(
   "embed-migrations",
   {
-    packageDirectory: Flag.String("package"),
     output: Flag.String("out"),
     exportName: Flag.String("name"),
     typeImport: Flag.String("type-import")
   },
   (flags) =>
     Effect.gen(function* () {
-      const packageRoot = path.resolve(flags.packageDirectory)
+      const packageRoot = process.cwd()
       const migrationsDirectory = path.join(packageRoot, "db", "migrations")
       const outputPath = path.join(packageRoot, flags.output)
       const journal = decodeJournal(readFileSync(path.join(migrationsDirectory, "meta", "_journal.json"), "utf8"))

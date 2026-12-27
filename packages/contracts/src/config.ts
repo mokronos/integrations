@@ -1,11 +1,6 @@
 import { Config, Option } from "effect"
 
-/**
- * Reads a setting whose blank spelling means "unset". A shell exports `""` for
- * a variable named without a value, and every setting read this way treats
- * that as absent rather than as the empty string. The value is trimmed, so
- * whitespace picked up from a copied-in value does not travel with it.
- */
+/** A shell exports "" for a variable named without a value, so blank counts as unset. */
 export const optionalText = (name: string): Config.Config<Option.Option<string>> =>
   Config.option(Config.String(name)).pipe(
     Config.map(

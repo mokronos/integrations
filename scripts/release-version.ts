@@ -7,22 +7,6 @@ import packageMetadata from "../package.json" with { type: "json" }
 
 const repositoryRoot = path.resolve(import.meta.dirname, "..")
 
-/**
- * Every manifest that carries the release version. They move together, so a
- * release either stamps all of them (nightly) or asserts they already agree
- * with the tag (stable).
- */
-export const releasePackageFiles = [
-  "package.json",
-  "packages/integrations/package.json",
-  "packages/contracts/package.json",
-  "packages/observability/package.json",
-  "packages/gateway-core/package.json",
-  "packages/gateway-api/package.json",
-  "apps/ts/package.json",
-  "apps/cli/package.json"
-] as const
-
 /** The version constant the gateway reports over the wire. */
 export const gatewayVersionFile = "packages/contracts/src/version.ts"
 
@@ -31,7 +15,7 @@ export const gatewayVersionFile = "packages/contracts/src/version.ts"
  * dependency one of them holds on another is rewritten from the workspace
  * protocol to a published range before packing.
  */
-export const publishablePackageDirectories = [
+const publishablePackageDirectories = [
   "packages/contracts",
   "packages/observability",
   "packages/integrations",
@@ -40,6 +24,15 @@ export const publishablePackageDirectories = [
   "apps/ts",
   "apps/cli"
 ] as const
+
+const publishableManifests = publishablePackageDirectories.map((directory) => `${directory}/package.json`)
+
+/**
+ * Every manifest that carries the release version. They move together, so a
+ * release either stamps all of them (nightly) or asserts they already agree
+ * with the tag (stable).
+ */
+const releasePackageFiles = ["package.json", ...publishableManifests]
 
 /**
  * `nightly` is the cutting-edge prerelease train, cut on demand from `main`;
@@ -168,7 +161,6 @@ export const stableMetadata = (raw: string): Effect.Effect<ReleaseMetadata, Inva
   })
 }
 
-/** Rewrites a manifest's own version, leaving every other byte untouched. */
 export const renderManifestVersion = (
   file: string,
   source: string,
@@ -178,7 +170,6 @@ export const renderManifestVersion = (
     ? Effect.succeed(source.replace(manifestVersionPattern, `  "version": "${version}"`))
     : Effect.fail(new ReleaseVersionNotFoundError({ file }))
 
-/** Rewrites the gateway version constant, leaving the rest of the module alone. */
 export const renderGatewayVersion = (
   source: string,
   version: string
@@ -244,7 +235,7 @@ const emit = (metadata: ReleaseMetadata): Effect.Effect<void> =>
 const resolveCommand = Command.make(
   "resolve",
   {
-    channel: Flag.Literals("channel", ["stable", "nightly"]),
+    channel: Flag.Literals("channel", ReleaseChannel.literals),
     version: Flag.optional(Flag.String("version")),
     date: Flag.optional(Flag.String("date")),
     runNumber: Flag.optional(Flag.Int("run-number")),
@@ -297,14 +288,13 @@ const verifyCommand = Command.make("verify", { version: Flag.String("version") }
 
 const linkCommand = Command.make("link", {}, () =>
   Effect.gen(function* () {
-    const files = publishablePackageDirectories.map((directory) => `${directory}/package.json`)
     const versions = new Map(
-      files.map((file) => {
+      publishableManifests.map((file) => {
         const manifest = decodePackageJson(read(file))
         return [manifest.name, manifest.version] as const
       })
     )
-    for (const file of files) {
+    for (const file of publishableManifests) {
       write(file, yield* renderReleaseDependencies(file, read(file), versions))
     }
     yield* Effect.log(`linked ${versions.size} package(s) by published range`)

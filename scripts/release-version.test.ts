@@ -4,8 +4,6 @@ import {
   gatewayVersionFile,
   nextPatchVersion,
   nightlyMetadata,
-  publishablePackageDirectories,
-  releasePackageFiles,
   renderGatewayVersion,
   renderManifestVersion,
   renderReleaseDependencies,
@@ -144,14 +142,6 @@ describe("renderGatewayVersion", () => {
       assert.equal(error.file, gatewayVersionFile)
     })
   )
-})
-
-describe("release surface", () => {
-  it("packs every publishable package from a coordinated manifest", () => {
-    for (const directory of publishablePackageDirectories) {
-      assert.include(releasePackageFiles, `${directory}/package.json`)
-    }
-  })
 })
 
 describe("renderReleaseDependencies", () => {

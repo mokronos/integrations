@@ -1,23 +1,7 @@
 import { rm } from "node:fs/promises"
 import path from "node:path"
-import { Effect, Layer } from "effect"
-import * as BunServices from "@effect/platform-bun/BunServices"
-import type { ChildProcessSpawner } from "effect/process"
-import { FetchHttpClient, type HttpClient } from "effect/http"
-import { defaultGatewayPort, integrationsHome, readGatewayConfig } from "@integragents/client"
-import { operatorProgram } from "../apps/cli/install-local.ts"
-import {
-  installService,
-  serviceIsRegistered,
-  serviceLabel,
-  startDetachedGateway,
-  stopGateway,
-  stopService
-} from "../apps/cli/src/service.ts"
-
-const run = <A, E>(
-  effect: Effect.Effect<A, E, ChildProcessSpawner.ChildProcessSpawner | HttpClient.HttpClient>
-): Promise<A> => Effect.runPromise(effect.pipe(Effect.provide(Layer.merge(FetchHttpClient.layer, BunServices.layer))))
+import { integrationsHome } from "@integragents/client"
+import { startLocalGateway, stopLocalGateway } from "./local-gateway.ts"
 
 /**
  * What the gateway holds that only means something alongside its tables: the
@@ -64,35 +48,14 @@ const reset = async (argv: ReadonlyArray<string>): Promise<void> => {
     return
   }
 
-  // The port lives in the config this is about to delete, so it is read first.
-  const port = (await readGatewayConfig(home))?.port ?? defaultGatewayPort
-
-  const registered = await serviceIsRegistered()
-  if (registered) {
-    await run(stopService())
-    console.log(`stopped ${serviceLabel}`)
-  }
-  const stopped = await run(stopGateway())
-  console.log(
-    stopped === undefined
-      ? "no gateway was listening"
-      : `stopped pid ${stopped.pid}${stopped.forced ? " (SIGTERM ignored, killed)" : ""}`
-  )
+  const gateway = await stopLocalGateway()
 
   for (const entry of discardedEntries) {
     await rm(path.join(home, entry), { recursive: true, force: true })
   }
   console.log(`discarded ${discardedEntries.join(", ")} from ${home}`)
 
-  const program = operatorProgram()
-  if (registered) {
-    const descriptor = await run(installService({ program, port }))
-    console.log(`restarted ${serviceLabel} on port ${descriptor.port}`)
-    return
-  }
-  const started = await run(startDetachedGateway({ program, port, host: "127.0.0.1" }))
-  console.log(`gateway listening at ${started.url} (pid ${started.pid})`)
-  console.log(`logs: ${started.logPath}`)
+  await startLocalGateway(gateway)
 }
 
 try {

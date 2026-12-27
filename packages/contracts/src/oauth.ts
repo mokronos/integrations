@@ -19,7 +19,6 @@ export const OAuthSessionPending = Schema.Struct({ status: Schema.Literal("pendi
 export type OAuthSessionPending = typeof OAuthSessionPending.Type
 export const OAuthSessionConnected = Schema.Struct({ status: Schema.Literal("connected"), connection: Connection })
 export type OAuthSessionConnected = typeof OAuthSessionConnected.Type
-/** `error` is the failure in full; sessions stored before it existed carry only `message`. */
 export const OAuthSessionFailed = Schema.Struct({
   status: Schema.Literal("failed"),
   message: Schema.String,

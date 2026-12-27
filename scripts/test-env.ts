@@ -52,13 +52,15 @@ const spawn = (command: ReadonlyArray<string>, options: { cwd: string; log: stri
   return child.pid
 }
 
+const answers = (url: string): Promise<boolean> =>
+  fetch(url).then(
+    () => true,
+    () => false
+  )
+
 const waitFor = async (url: string, what: string): Promise<void> => {
   for (let attempt = 0; attempt < 120; attempt++) {
-    const answered = await fetch(url).then(
-      () => true,
-      () => false
-    )
-    if (answered) return
+    if (await answers(url)) return
     await Bun.sleep(250)
   }
   throw new Error(`${what} did not come up at ${url}; see its log in the home directory`)
@@ -193,11 +195,6 @@ const status = async (): Promise<void> => {
   const home = flag("--home")
   if (home === undefined) throw new Error("status needs --home <dir>")
   const environment = await read(path.resolve(home))
-  const answers = (url: string) =>
-    fetch(url).then(
-      () => true,
-      () => false
-    )
   const [gatewayUp, dashboardUp, fixtureUp] = await Promise.all([
     answers(`${environment.gateway.url}/v1/health`),
     answers(environment.dashboard.url),

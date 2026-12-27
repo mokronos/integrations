@@ -1,5 +1,5 @@
 import { dirname } from "node:path"
-import { Cause, Context, Effect, Exit, FileSystem, Layer, Option, Predicate, Schema, Semaphore, Tracer } from "effect"
+import { Cause, Context, Effect, Exit, FileSystem, Layer, Option, Schema, Semaphore, Tracer } from "effect"
 import { whenPresent } from "@integragents/contracts"
 
 const maxFileBytes = 10 * 1024 * 1024
@@ -39,10 +39,7 @@ const jsonAttributes = (
   const attributes: Record<string, Schema.Json> = {}
   for (const [key, value] of entries) {
     if (value === undefined) continue
-    attributes[key] =
-      Predicate.isString(value) || Predicate.isBoolean(value) || (Predicate.isNumber(value) && Number.isFinite(value))
-        ? value
-        : Option.getOrElse(decodeJson(value), () => String(value))
+    attributes[key] = Option.getOrElse(decodeJson(value), () => String(value))
   }
   return attributes
 }
@@ -167,10 +164,7 @@ const open = Effect.fnUntraced(function* (path: string) {
   }
 })
 
-/**
- * An append-only NDJSON file of finished spans, written in batches and rotated
- * by size so it never outgrows `rotatedFiles` × 10 MiB.
- */
+/** An append-only NDJSON file of finished spans, rotated at `maxFileBytes` and keeping `rotatedFiles` older files. */
 export class TraceFile extends Context.Service<
   TraceFile,
   {

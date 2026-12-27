@@ -50,10 +50,6 @@ const outputLimit = 800
 const bounded = (details: string): string =>
   details.length <= outputLimit ? details : `${details.slice(0, outputLimit)}… (+${details.length - outputLimit} chars)`
 
-/**
- * Runs a service-manager command, failing with whatever it said if it refuses.
- * Under --verbose its output goes straight to the terminal instead.
- */
 const command = Effect.fn("Service.command")(function* (
   program: string,
   arguments_: ReadonlyArray<string>,
@@ -298,7 +294,6 @@ interface WaitOptions {
   readonly exitCode?: () => number | undefined
 }
 
-/** Polls until the predicate holds, giving up after the timeout. */
 const pollUntil = (
   settled: Effect.Effect<boolean, never, HttpClient.HttpClient>,
   timeout: Duration.Input

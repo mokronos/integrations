@@ -17,7 +17,7 @@ ii dashboard      # opens http://127.0.0.1:4788
 ```
 
 A `vite build` is enough to refresh it in a working tree — the gateway resolves
-`apps/integrations/web/dist` from disk, so there is no binary to recompile.
+`apps/web/dist` from disk, so there is no binary to recompile.
 For a source checkout, start a gateway pinned to the working tree once:
 
 ```bash
@@ -33,7 +33,7 @@ bun run refresh:control-plane
 For iteration:
 
 ```bash
-bun run --cwd apps/integrations/web dev
+bun run --cwd apps/web dev
 ```
 
 The dev server proxies `/v1` to the gateway and rewrites the `Origin` header to
@@ -47,13 +47,8 @@ with `INTEGRATIONS_URL`.
 `src/lib/gateway.ts` is the browser's API surface, and it has no API key in it.
 A hosted browser carries its HTTP-only human session; a same-origin loopback
 browser may borrow the local operator context. See
-`apps/integrations/gateway/src/http/loopback.ts` for where the local path holds
+`packages/gateway-api/src/http/loopback.ts` for where the local path holds
 and where it stops holding.
-
-`src/lib/schemas.ts` decodes every response. It does not restate the gateway's
-types — it imports the gateway's own `domain.ts` and derives each JSON codec
-with `Schema.toCodecJson`, so a field that changes shape there fails to decode
-here rather than rendering as `undefined` three screens away.
 
 ## Components
 

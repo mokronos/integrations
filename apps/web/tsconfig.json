@@ -3,13 +3,10 @@
   "compilerOptions": {
     "composite": false,
     "incremental": false,
-    "declaration": false,
-    "declarationMap": false,
     "types": ["vite/client", "node", "bun"],
     "paths": {
       "@/*": ["./src/*"]
     },
-    "allowArbitraryExtensions": true,
     "erasableSyntaxOnly": true
   },
   "include": ["src", "test", "vite.config.ts"],

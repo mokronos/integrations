@@ -5,7 +5,6 @@
   "printWidth": 120,
   "sortPackageJson": false,
   "ignorePatterns": [
-    ".reference/**",
     "bun.lock",
     "**/*.gen.ts",
     "**/db/migrations/**",
