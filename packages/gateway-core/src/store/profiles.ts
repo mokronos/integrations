@@ -74,14 +74,14 @@ export interface ProfileStore {
   listProfileTools(id: ProfileId, tool?: ToolName): Effect.Effect<ReadonlyArray<ProfileTool>, GatewayStoreError>
   /** Tools a live profile lacks join it, those it holds keep their decision; how many joined. */
   addProfileTools(id: ProfileId, tools: ReadonlyArray<ProfileToolInput>): Effect.Effect<number, GatewayStoreError>
-  /** The connections the profile has a tool on, each once, in the order its tools name them. */
-  listHeldConnections(id: ProfileId): Effect.Effect<ReadonlyArray<ConnectionRef>, GatewayStoreError>
   replaceProfileTools(
     id: ProfileId,
     tools: ReadonlyArray<ProfileToolInput>
   ): Effect.Effect<ReadonlyArray<ProfileTool>, GatewayStoreError>
   /** Every connection a tool of some profile that is not revoked names, each once. */
   listProfileConnections(tenantId: TenantId): Effect.Effect<ReadonlyArray<ConnectionRef>, GatewayStoreError>
+  /** The connections the profile has a tool on, each once, in the order its tools name them. */
+  listHeldConnections(id: ProfileId): Effect.Effect<ReadonlyArray<ConnectionRef>, GatewayStoreError>
   /** Takes the tools that name exactly this connection out of every profile that is not revoked; how many went. */
   removeProfileConnection(tenantId: TenantId, connection: ConnectionRef): Effect.Effect<number, GatewayStoreError>
 
@@ -362,22 +362,6 @@ export class ProfileStoreService extends Context.Service<ProfileStoreService, Pr
             )
           ),
 
-        listHeldConnections: (id) =>
-          operation(
-            "listHeldConnections",
-            Effect.map(
-              db.all(
-                ProfileConnectionRow,
-                `SELECT owner, subject, integration, connection_name FROM gateway_profile_tool
-                  WHERE profile_id = ?
-                  GROUP BY owner, subject, integration, connection_name
-                  ORDER BY integration, connection_name, MIN(tool)`,
-                [id]
-              ),
-              (rows) => rows.map(connectionOf)
-            )
-          ),
-
         replaceProfileTools: (id, tools) =>
           operation(
             "replaceProfileTools",
@@ -399,6 +383,22 @@ export class ProfileStoreService extends Context.Service<ProfileStoreService, Pr
                 `SELECT DISTINCT owner, subject, integration, connection_name FROM gateway_profile_tool
                   WHERE profile_id IN (SELECT id FROM gateway_profile WHERE tenant_id = ? AND revoked_at IS NULL)`,
                 [tenantId]
+              ),
+              (rows) => rows.map(connectionOf)
+            )
+          ),
+
+        listHeldConnections: (id) =>
+          operation(
+            "listHeldConnections",
+            Effect.map(
+              db.all(
+                ProfileConnectionRow,
+                `SELECT owner, subject, integration, connection_name FROM gateway_profile_tool
+                  WHERE profile_id = ?
+                  GROUP BY owner, subject, integration, connection_name
+                  ORDER BY integration, connection_name, MIN(tool)`,
+                [id]
               ),
               (rows) => rows.map(connectionOf)
             )
