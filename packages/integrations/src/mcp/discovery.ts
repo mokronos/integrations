@@ -1,6 +1,7 @@
-import { Effect, Option, Schema } from "effect"
+import { Effect, Option, Result, Schema } from "effect"
 import { HttpBody, HttpClient, HttpClientResponse } from "effect/http"
 import { McpError } from "../errors.ts"
+import type { OAuthError } from "../errors.ts"
 import type { Protocol } from "../oauth/protocol.ts"
 import type { SessionPool } from "./session.ts"
 import { hostOf, refusedDestination, transportCode } from "../unreachable.ts"
@@ -15,18 +16,13 @@ interface McpAuthority {
 }
 
 /** The authorization server the endpoint names, the way a connection will discover it. */
-const inspectAuthority = (protocol: Protocol, endpoint: string): Effect.Effect<Option.Option<McpAuthority>> =>
+const inspectAuthority = (protocol: Protocol, endpoint: string): Effect.Effect<McpAuthority, OAuthError> =>
   protocol.discoverServer(endpoint).pipe(
-    Effect.map((found) =>
-      Option.some({
-        supportsDynamicRegistration: found.server.registration_endpoint !== undefined,
-        scopes:
-          Option.getOrUndefined(found.challenge)?.scopes ??
-          Option.getOrUndefined(found.resource)?.scopes_supported ??
-          []
-      })
-    ),
-    Effect.orElseSucceed(() => Option.none<McpAuthority>())
+    Effect.map((found) => ({
+      supportsDynamicRegistration: found.server.registration_endpoint !== undefined,
+      scopes:
+        Option.getOrUndefined(found.challenge)?.scopes ?? Option.getOrUndefined(found.resource)?.scopes_supported ?? []
+    }))
   )
 
 const ServerInfo = Schema.Struct({
@@ -45,17 +41,7 @@ const DiscoverResult = Schema.Struct({
   )
 })
 
-const JsonRpcError = Schema.Struct({
-  code: Schema.Number,
-  message: Schema.optional(Schema.String)
-})
-
-const DiscoverResponse = Schema.Struct({
-  result: Schema.optional(DiscoverResult),
-  error: Schema.optional(JsonRpcError)
-})
-
-const decodeDiscoverResponse = Schema.decodeUnknownEffect(DiscoverResponse)
+const decodeDiscoverResponse = Schema.decodeUnknownOption(Schema.Struct({ result: DiscoverResult }))
 
 const lastEventData = (body: string): Option.Option<string> =>
   Option.fromNullishOr(
@@ -77,33 +63,25 @@ const unreachable = (endpoint: string, cause: unknown) =>
     })
   )
 
-const readBody = (endpoint: string, response: HttpClientResponse.HttpClientResponse): Effect.Effect<Json, McpError> =>
+const readBody = (
+  endpoint: string,
+  response: HttpClientResponse.HttpClientResponse
+): Effect.Effect<Option.Option<Json>, McpError> =>
   response.text.pipe(
     Effect.catch((cause) => unreachable(endpoint, cause)),
-    Effect.flatMap((text) => {
+    Effect.map((text) => {
       const payload =
         response.headers["content-type"]?.includes("text/event-stream") === true
           ? lastEventData(text)
           : Option.some(text)
-      return Option.match(Option.flatMap(payload, parseJsonString), {
-        onNone: () =>
-          Effect.fail(
-            new McpError({
-              endpoint,
-              reason: "protocol",
-              detail: "it answered server/discover with something other than JSON",
-              status: response.status
-            })
-          ),
-        onSome: Effect.succeed
-      })
+      return Option.flatMap(payload, parseJsonString)
     })
   )
 
 type Discovery =
-  | { readonly kind: "auth"; readonly response: HttpClientResponse.HttpClientResponse }
-  | { readonly kind: "no-streamable-http" }
-  | { readonly kind: "answered"; readonly body: Json }
+  | { readonly kind: "auth" }
+  | { readonly kind: "undescribed" }
+  | { readonly kind: "described"; readonly result: typeof DiscoverResult.Type }
 
 const probeDiscovery = (client: HttpClient.HttpClient, endpoint: string): Effect.Effect<Discovery, McpError> =>
   client
@@ -123,13 +101,18 @@ const probeDiscovery = (client: HttpClient.HttpClient, endpoint: string): Effect
     .pipe(
       Effect.catch((cause) => unreachable(endpoint, cause)),
       Effect.flatMap((response): Effect.Effect<Discovery, McpError> => {
-        if (response.status === 401 || response.status === 403) return Effect.succeed({ kind: "auth", response })
-        if (response.status === 404 || response.status === 405) return Effect.succeed({ kind: "no-streamable-http" })
+        if (response.status === 401 || response.status === 403) return Effect.succeed({ kind: "auth" })
         if (response.status === 429 || response.status >= 500) {
           const failed = httpFailure(response.status, new globalThis.Headers(response.headers), Option.none())
           return asMcpError(endpoint, Option.some("server/discover"))(failed)
         }
-        return Effect.map(readBody(endpoint, response), (body) => ({ kind: "answered", body }))
+        if (response.status >= 400) return Effect.succeed({ kind: "undescribed" })
+        return Effect.map(readBody(endpoint, response), (body) =>
+          Option.match(Option.flatMap(body, decodeDiscoverResponse), {
+            onNone: () => ({ kind: "undescribed" }),
+            onSome: ({ result }) => ({ kind: "described", result })
+          })
+        )
       }),
       // A server that takes the connection and never answers would otherwise hold discovery forever.
       Effect.timeoutOrElse({
@@ -175,17 +158,24 @@ const describeLegacySession = (sessions: SessionPool, endpoint: string) =>
     }))
   )
 
+/** Failures that leave open whether a protected server offers OAuth, so it is not added as one that does not. */
+const unansweredForNow: ReadonlySet<OAuthError["reason"]> = new Set(["unavailable", "timeout"])
+
 /** What an endpoint says about itself before any credential is attached. */
 export const probeServer = (client: HttpClient.HttpClient, protocol: Protocol, sessions: SessionPool) =>
   Effect.fnUntraced(function* (endpoint: string) {
-    const [discovery, ambientAuthority] = yield* Effect.all(
-      [probeDiscovery(client, endpoint), inspectAuthority(protocol, endpoint)],
+    const [discovery, inspected] = yield* Effect.all(
+      [probeDiscovery(client, endpoint), Effect.result(inspectAuthority(protocol, endpoint))],
       { concurrency: "unbounded" }
     )
     const name = fallbackName(endpoint)
     const slug = Option.getOrElse(slugify(name), () => "mcp")
+    const ambientAuthority = Result.getSuccess(inspected)
 
     if (discovery.kind === "auth") {
+      if (Result.isFailure(inspected) && unansweredForNow.has(inspected.failure.reason)) {
+        return yield* new McpError({ endpoint, reason: "unavailable", detail: inspected.failure.detail })
+      }
       return yield* describeProbe(endpoint, {
         connected: false,
         requiresAuthentication: true,
@@ -198,26 +188,11 @@ export const probeServer = (client: HttpClient.HttpClient, protocol: Protocol, s
       })
     }
 
-    const answered =
-      discovery.kind === "answered"
-        ? yield* decodeDiscoverResponse(discovery.body).pipe(
-            Effect.mapError(
-              (cause) =>
-                new McpError({
-                  endpoint,
-                  reason: "protocol",
-                  detail: "it did not answer server/discover with a JSON-RPC response",
-                  cause
-                })
-            )
-          )
-        : { result: undefined }
-
-    const modern = answered.result !== undefined && answered.result.supportedVersions.includes(PROTOCOL_VERSION)
+    const modern = discovery.kind === "described" && discovery.result.supportedVersions.includes(PROTOCOL_VERSION)
     const described = modern
       ? {
-          serverName: answered.result?._meta?.["io.modelcontextprotocol/serverInfo"]?.name ?? null,
-          instructions: answered.result?.instructions ?? null
+          serverName: discovery.result._meta?.["io.modelcontextprotocol/serverInfo"]?.name ?? null,
+          instructions: discovery.result.instructions ?? null
         }
       : yield* describeLegacySession(sessions, endpoint)
 
