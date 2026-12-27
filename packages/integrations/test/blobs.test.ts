@@ -1,10 +1,14 @@
 import { createHash } from "node:crypto"
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import path from "node:path"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer, Option, Schema, Stream } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { BlobHandle, blobHandleKey } from "@integragents/contracts"
 import { OpenApiInvoker } from "../src/openapi/invoke.ts"
 import { temporarySqlLayer } from "../src/runtime.ts"
+import { SqlClient } from "effect/sql"
 import { BlobStore } from "../src/storage/blobs.ts"
 
 const stores = [
@@ -81,14 +85,14 @@ const upload = (baseUrl: string, blobId: string) =>
     })
   )
 
-const invoke = (baseUrl: string, path: string, maxInlineBytes: number) =>
+const invoke = (baseUrl: string, pathname: string, maxInlineBytes: number) =>
   Effect.flatMap(OpenApiInvoker, (invoker) =>
     invoker.call({
       integration: "Blobs",
       call: {
         kind: "http",
         method: "get",
-        path,
+        path: pathname,
         parameters: [],
         locations: {}
       },
@@ -226,3 +230,37 @@ for (const [where, store] of stores) {
     )
   })
 }
+
+describe("a blob that cannot be written", () => {
+  const directory = Effect.acquireRelease(
+    Effect.sync(() => mkdtempSync(path.join(tmpdir(), "unwritable-blobs-"))),
+    (made) => Effect.sync(() => rmSync(made, { recursive: true, force: true }))
+  )
+  const written = Effect.flatMap(BlobStore, (blobs) =>
+    blobs.write({ contentType: "application/zip", filename: undefined }, Stream.succeed(zipBytes))
+  )
+
+  it.live("fails the write alone when its file cannot be opened", () =>
+    Effect.gen(function* () {
+      const made = yield* directory
+      mkdirSync(path.join(made, "blobs"), { mode: 0o500 })
+      const failure = yield* Effect.flip(written.pipe(Effect.provide(BlobStore.fileLayer(made))))
+      expect(failure._tag).toBe("StorageError")
+      yield* Effect.sleep("20 millis")
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("keeps none of its rows when the last of them is refused", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`CREATE TRIGGER refuse_last BEFORE INSERT ON blob_chunk WHEN NEW.seq = 1
+        BEGIN SELECT RAISE(ABORT, 'refused'); END`
+      const blobs = yield* BlobStore
+      const failure = yield* Effect.flip(
+        blobs.write({ contentType: "application/zip", filename: undefined }, Stream.succeed(new Uint8Array(1_500_000)))
+      )
+      expect(failure._tag).toBe("StorageError")
+      expect(yield* sql`SELECT blob FROM blob_chunk`).toEqual([])
+    }).pipe(Effect.provide(BlobStore.sqlLayer.pipe(Layer.provideMerge(temporarySqlLayer))))
+  )
+})
