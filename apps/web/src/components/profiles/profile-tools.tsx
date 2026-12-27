@@ -25,6 +25,7 @@ import { Segmented } from "@/components/ui/segmented"
 import { pluralise } from "@/lib/format"
 import * as gateway from "@/lib/gateway"
 import { keys, useApprovalRules, useIntegrations, useInvalidate, useMutation, useProfileTools } from "@/lib/queries"
+import { groupsOf, type Row } from "@/lib/tool-groups"
 import { cn } from "@/lib/utils"
 import { toastError } from "@/lib/errors"
 
@@ -36,20 +37,7 @@ const settingOptions = [
   { value: "allow", label: "Allow", title: "Calls run without asking" }
 ] as const
 
-type Row = {
-  readonly key: string
-  readonly connection: ConnectionRef
-  readonly tool: ToolName
-  readonly description: string
-  readonly defaultDecision: ToolDecision
-}
-
-type ConnectionGroup = { readonly key: string; readonly connection: ConnectionRef; readonly rows: ReadonlyArray<Row> }
-type IntegrationGroup = {
-  readonly slug: string
-  readonly integration: IntegrationOverview | undefined
-  readonly connections: ReadonlyArray<ConnectionGroup>
-}
+const matchesShown = 100
 
 const routeKey = (connection: ConnectionRef, tool: string) => `${connectionRefKey(connection)}\u0000${tool}`
 
@@ -91,25 +79,6 @@ const rowsOf = (
     })
   }
   return [...rows.values()]
-}
-
-const groupsOf = (
-  rows: ReadonlyArray<Row>,
-  integrations: ReadonlyArray<IntegrationOverview>
-): ReadonlyArray<IntegrationGroup> => {
-  const bySlug = new Map(integrations.map((integration) => [integration.slug, integration]))
-  return [...Map.groupBy(rows, (row) => row.connection.integration)]
-    .map(([slug, entries]) => ({
-      slug,
-      integration: bySlug.get(slug),
-      connections: [...Map.groupBy(entries, (row) => connectionRefKey(row.connection))].flatMap(
-        ([key, connectionRows]) => {
-          const [first] = connectionRows
-          return first === undefined ? [] : [{ key, connection: first.connection, rows: connectionRows }]
-        }
-      )
-    }))
-    .sort((left, right) => (left.integration?.name ?? left.slug).localeCompare(right.integration?.name ?? right.slug))
 }
 
 const sharedSetting = (rows: ReadonlyArray<Row>, settingOf: (row: Row) => Setting): Setting | undefined => {
@@ -166,6 +135,7 @@ function ToolEditor({
   )
   const [settings, setSettings] = useState<ReadonlyMap<string, Setting>>(stored)
   const [query, setQuery] = useState("")
+  const [revealed, setRevealed] = useState<ReadonlySet<string>>(new Set())
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
   const rows = useMemo(() => rowsOf(integrations, enabled), [integrations, enabled])
   const settingOf = (row: Row): Setting => settings.get(row.key) ?? "off"
@@ -173,15 +143,16 @@ function ToolEditor({
   const disabled = profile.revokedAt !== null
 
   const needle = query.trim().toLowerCase()
-  const visible =
-    needle.length === 0
-      ? rows
-      : rows.filter((row) =>
-          `${row.connection.integration} ${row.connection.name} ${row.tool} ${row.description}`
-            .toLowerCase()
-            .includes(needle)
-        )
-  const groups = groupsOf(visible, integrations)
+  const searching = needle.length > 0
+  const visible = searching
+    ? rows.filter((row) =>
+        `${row.connection.integration} ${row.connection.name} ${row.tool} ${row.description}`
+          .toLowerCase()
+          .includes(needle)
+      )
+    : rows
+  const groups = groupsOf(visible, integrations, searching ? matchesShown : Infinity, revealed)
+  const shown = groups.flatMap((group) => group.connections.flatMap((connection) => connection.shown)).length
 
   const set = (targets: ReadonlyArray<Row>, setting: (row: Row) => Setting) =>
     setSettings((current) => {
@@ -253,7 +224,10 @@ function ToolEditor({
         <Input
           className="pl-8"
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(event) => {
+            setQuery(event.target.value)
+            setRevealed(new Set())
+          }}
           placeholder="Find a tool…"
           aria-label="Find a tool"
         />
@@ -261,9 +235,22 @@ function ToolEditor({
       {groups.length === 0 ? (
         <p className="text-muted-foreground py-6 text-center text-sm">Nothing matches “{query.trim()}”.</p>
       ) : null}
+      {shown === visible.length ? null : (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-muted-foreground text-xs" aria-live="polite">
+            Showing {shown} of {pluralise(visible.length, "tool")}
+          </p>
+          <Button variant="ghost" size="sm" onClick={() => setRevealed(new Set(groups.map((group) => group.slug)))}>
+            Show all
+          </Button>
+        </div>
+      )}
       {groups.map((group) => {
         const groupRows = group.connections.flatMap((connection) => connection.rows)
-        const open = needle.length > 0 || expanded.has(group.slug)
+        const open = searching
+          ? group.connections.some((connection) => connection.shown.length > 0)
+          : expanded.has(group.slug)
+        const toggle = searching ? setRevealed : setExpanded
         return (
           <section key={group.slug} className="overflow-hidden rounded-xl border">
             <div className={cn("bg-muted/30 flex flex-wrap items-center gap-3 p-3", open && "border-b")}>
@@ -271,14 +258,14 @@ function ToolEditor({
                 type="button"
                 aria-expanded={open}
                 onClick={() =>
-                  setExpanded((current) => {
+                  toggle((current) => {
                     const next = new Set(current)
                     if (next.has(group.slug)) next.delete(group.slug)
                     else next.add(group.slug)
                     return next
                   })
                 }
-                className="flex min-w-0 flex-1 items-center gap-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50 rounded-md"
+                className="flex min-w-40 flex-1 items-center gap-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50 rounded-md"
               >
                 <ChevronRight
                   aria-hidden
@@ -292,6 +279,7 @@ function ToolEditor({
               </button>
               <BulkSetting
                 rows={groupRows}
+                partial={group.connections.some((connection) => connection.shown.length < connection.rows.length)}
                 settingOf={settingOf}
                 set={set}
                 disabled={disabled}
@@ -307,10 +295,11 @@ function ToolEditor({
                           connection={connection.connection}
                           integration={group.integration}
                           showIntegration={false}
-                          className="flex-1"
+                          className="min-w-40 flex-1"
                         />
                         <BulkSetting
                           rows={connection.rows}
+                          partial={connection.shown.length < connection.rows.length}
                           settingOf={settingOf}
                           set={set}
                           disabled={disabled}
@@ -319,7 +308,7 @@ function ToolEditor({
                       </div>
                     ) : null}
                     <div className="divide-y">
-                      {connection.rows.map((row) => (
+                      {connection.shown.map((row) => (
                         <ToolRow
                           key={row.key}
                           row={row}
@@ -358,12 +347,15 @@ function ToolEditor({
 
 function BulkSetting({
   rows,
+  partial,
   settingOf,
   set,
   disabled,
   label
 }: {
   readonly rows: ReadonlyArray<Row>
+  /** Whether some of the rows it changes are not on screen. */
+  readonly partial: boolean
   readonly settingOf: (row: Row) => Setting
   readonly set: (rows: ReadonlyArray<Row>, setting: (row: Row) => Setting) => void
   readonly disabled: boolean
@@ -371,7 +363,8 @@ function BulkSetting({
 }) {
   const defaults = rows.every((row) => settingOf(row) === row.defaultDecision)
   return (
-    <span className="flex shrink-0 items-center gap-1">
+    <span className="flex max-w-full shrink-0 flex-wrap items-center gap-1">
+      {partial ? <span className="text-muted-foreground text-xs">All {rows.length}</span> : null}
       <Button
         size="sm"
         variant="ghost"
