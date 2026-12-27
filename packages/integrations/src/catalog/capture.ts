@@ -1,10 +1,9 @@
 import { Effect, Option, Schema } from "effect"
 import {
+  connectionAddress,
   ConnectionName,
   IntegrationSlug,
   ConnectionOwner,
-  ToolName,
-  toolAddress,
   whenPresent
 } from "@integragents/contracts"
 import type { ToolIcon, ToolMeta } from "@integragents/contracts"
@@ -41,12 +40,7 @@ const record = (
   }
 ): Effect.Effect<IntegrationTool, StorageError> =>
   Schema.decodeUnknownEffect(ToolListing)({
-    address: toolAddress({
-      integration: target.integration,
-      owner: target.owner,
-      connection: target.connection,
-      tool: ToolName.make(tool.name)
-    }),
+    address: `${connectionAddress(target)}.${tool.name}`,
     owner: target.owner,
     integration: target.integration,
     connection: target.connection,
@@ -70,12 +64,29 @@ const record = (
     Effect.mapError((cause) => new StorageError({ message: `Could not capture tool ${tool.name}`, cause }))
   )
 
+/** The tools the catalog can hold: one an upstream describes in a way it cannot costs only itself. */
+const holdable = (
+  captures: ReadonlyArray<Effect.Effect<IntegrationTool, StorageError>>
+): Effect.Effect<ReadonlyArray<IntegrationTool>> =>
+  Effect.map(
+    Effect.forEach(captures, (capture) =>
+      capture.pipe(
+        Effect.tapError((failure) => Effect.logWarning(`Left out a tool: ${failure.message}`)),
+        Effect.option
+      )
+    ),
+    (tools) => tools.flatMap(Option.toArray)
+  )
+
 export const captureMcpTools = (
   target: CaptureTarget,
   definitions: ReadonlyArray<McpToolDefinition>,
   capturedAt: number
-): Effect.Effect<ReadonlyArray<IntegrationTool>, StorageError> =>
-  Effect.forEach(definitions, (definition) => {
+): Effect.Effect<ReadonlyArray<IntegrationTool>> => {
+  const taken = new Set<string>()
+  const captures = definitions.flatMap((definition) => {
+    if (taken.has(definition.name)) return []
+    taken.add(definition.name)
     const readOnly = definition.annotations?.readOnlyHint === true
     // MCP's own defaults: a tool that writes may destroy, and is not safe to repeat, unless it says otherwise.
     return record(target, capturedAt, {
@@ -96,6 +107,8 @@ export const captureMcpTools = (
       call: { kind: "mcp", tool: definition.name }
     })
   })
+  return holdable(captures)
+}
 
 const idempotentMethods = new Set(["put", "delete"])
 
@@ -123,28 +136,30 @@ export const captureOpenApiTools = (
   target: CaptureTarget,
   spec: CompiledSpec,
   capturedAt: number
-): Effect.Effect<ReadonlyArray<IntegrationTool>, StorageError> =>
-  Effect.forEach(spec.operations, (operation) =>
-    record(target, capturedAt, {
-      name: operation.name,
-      title: Option.getOrUndefined(operation.summary),
-      description: Option.getOrElse(operation.description, () => Option.getOrElse(operation.summary, () => "")),
-      readOnly: operation.readOnly,
-      // HTTP says what repeating a method does; it says nothing about what a write destroys, so every write may.
-      destructive: !operation.readOnly,
-      idempotent: operation.readOnly || idempotentMethods.has(operation.method),
-      openWorld: true,
-      inputSchema: operation.inputSchema,
-      ...whenPresent("outputSchema", Option.getOrUndefined(operation.outputSchema)),
-      call: {
-        kind: "http",
-        method: operation.method,
-        path: operation.path,
-        parameters: operation.parameters,
-        locations: operation.locations,
-        ...whenPresent("contentType", Option.getOrUndefined(operation.contentType)),
-        ...whenPresent("bodyProperty", Option.getOrUndefined(operation.bodyProperty)),
-        ...whenPresent("server", Option.getOrUndefined(operation.server))
-      }
-    })
+): Effect.Effect<ReadonlyArray<IntegrationTool>> =>
+  holdable(
+    spec.operations.map((operation) =>
+      record(target, capturedAt, {
+        name: operation.name,
+        title: Option.getOrUndefined(operation.summary),
+        description: Option.getOrElse(operation.description, () => Option.getOrElse(operation.summary, () => "")),
+        readOnly: operation.readOnly,
+        // HTTP says what repeating a method does; it says nothing about what a write destroys, so every write may.
+        destructive: !operation.readOnly,
+        idempotent: operation.readOnly || idempotentMethods.has(operation.method),
+        openWorld: true,
+        inputSchema: operation.inputSchema,
+        ...whenPresent("outputSchema", Option.getOrUndefined(operation.outputSchema)),
+        call: {
+          kind: "http",
+          method: operation.method,
+          path: operation.path,
+          parameters: operation.parameters,
+          locations: operation.locations,
+          ...whenPresent("contentType", Option.getOrUndefined(operation.contentType)),
+          ...whenPresent("bodyProperty", Option.getOrUndefined(operation.bodyProperty)),
+          ...whenPresent("server", Option.getOrUndefined(operation.server))
+        }
+      })
+    )
   )

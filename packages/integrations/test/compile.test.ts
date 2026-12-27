@@ -72,6 +72,33 @@ describe("compiling a specification", () => {
     })
   )
 
+  it.effect("gives every operation a name of its own", () =>
+    Effect.gen(function* () {
+      const answer = { responses: { "200": { description: "ok" } } }
+      const compiled = yield* compileSpec(
+        "https://example.com/openapi.json",
+        JSON.stringify({
+          openapi: "3.0.3",
+          info: { title: "Repeats", version: "1" },
+          paths: {
+            "/cats": { get: { operationId: "list", ...answer } },
+            "/dogs": { get: { operationId: "list", ...answer } },
+            "/a-b": { get: answer },
+            "/a_b": { get: answer },
+            "/a_b/": { get: answer }
+          }
+        })
+      )
+      expect(Object.fromEntries(compiled.operations.map(({ path, name }) => [path, name]))).toEqual({
+        "/cats": "list",
+        "/dogs": "get_dogs",
+        "/a-b": "get_a_b",
+        "/a_b": "get_a_b_2",
+        "/a_b/": "get_a_b_3"
+      })
+    })
+  )
+
   it.effect("calls a safe method read-only and nothing else", () =>
     Effect.gen(function* () {
       const compiled = yield* compileSpec("https://example.com/openapi.json", spec)
