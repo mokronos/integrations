@@ -81,7 +81,8 @@ const catalogStore: CatalogStore["Service"] = {
   listEventTypes: dies("CatalogStore.listEventTypes"),
   replaceEventTypes: dies("CatalogStore.replaceEventTypes"),
   findSpecDocument: dies("CatalogStore.findSpecDocument"),
-  putSpecDocument: dies("CatalogStore.putSpecDocument")
+  putSpecDocument: dies("CatalogStore.putSpecDocument"),
+  removeSpecDocument: dies("CatalogStore.removeSpecDocument")
 }
 
 const stubBlobStore: BlobStore["Service"] = {
@@ -121,6 +122,7 @@ export const stubIntegrationsContext = (
     Context.add(SpecCache, {
       load: dies("SpecCache.load"),
       compileUrl: dies("SpecCache.compileUrl"),
+      forget: dies("SpecCache.forget"),
       ...reading.specs
     }),
     Context.add(OpenApiInvoker, { call: dies("OpenApiInvoker.call") }),

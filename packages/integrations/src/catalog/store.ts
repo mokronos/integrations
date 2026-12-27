@@ -424,6 +424,7 @@ export class CatalogStore extends Context.Service<
 
     readonly findSpecDocument: (source: string) => Effect.Effect<Option.Option<string>, StorageError>
     readonly putSpecDocument: (source: string, content: string) => Effect.Effect<void, StorageError>
+    readonly removeSpecDocument: (source: string) => Effect.Effect<void, StorageError>
   }
 >()("@integragents/integrations/CatalogStore") {
   static readonly layer: Layer.Layer<CatalogStore, never, Database> = Layer.effect(
@@ -949,6 +950,10 @@ export class CatalogStore extends Context.Service<
         })
       )
 
+      const removeSpecDocument = Effect.fn("CatalogStore.removeSpecDocument")((source: string) =>
+        writeQuietly({ sql: "DELETE FROM spec_document WHERE source = ?", params: [source] })
+      )
+
       return {
         revision: () => revision,
         listIntegrations,
@@ -978,7 +983,8 @@ export class CatalogStore extends Context.Service<
         listEventTypes,
         replaceEventTypes,
         findSpecDocument,
-        putSpecDocument
+        putSpecDocument,
+        removeSpecDocument
       }
     })
   )

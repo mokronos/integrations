@@ -147,7 +147,12 @@ export const integrationMethods = (
       yield* Effect.forEach(clients, (client) =>
         credentials.remove(oauthClientCredentialKey(client.owner, client.slug))
       )
+      const removed = yield* store.findIntegration(slug)
       yield* store.removeIntegration(slug)
+      const source = Option.getOrUndefined(removed)?.specSource
+      if (source === undefined) return
+      const remaining = yield* store.listIntegrations()
+      if (remaining.every((integration) => integration.specSource !== source)) yield* specs.forget(source)
     })
 
     return {
