@@ -3,7 +3,7 @@ import { AuthMethod } from "./integration.ts"
 import { Connection } from "./connection.ts"
 import { EventType } from "./mcp-events.ts"
 import { SkillEntry } from "./resource.ts"
-import { Tool } from "./tool.ts"
+import { ToolSummary } from "./tool.ts"
 import { ConnectionName, ConnectionOwner } from "./vocabulary.ts"
 
 export const IntegrationOverview = Schema.Struct({
@@ -17,7 +17,7 @@ export const IntegrationOverview = Schema.Struct({
   /** The OAuth apps a person registered, one per auth method at most, keyed by the method's template. */
   savedOAuthClients: Schema.Array(Schema.Struct({ template: Schema.String, clientId: Schema.String })),
   connections: Schema.Array(Connection),
-  tools: Schema.Array(Tool),
+  tools: Schema.Array(ToolSummary),
   /** The event types (MCP Events) its connections' servers listed when their tools were captured. */
   eventTypes: Schema.Array(EventType),
   toolError: Schema.optional(Schema.String)

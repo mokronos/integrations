@@ -24,7 +24,7 @@ const liveFindings = Effect.fn("IntegrationValidation.liveFindings")(function* (
   host: Integrations["Service"]
 ) {
   if (isAddressForm(source)) {
-    const tool = (yield* host.listTools()).find((candidate) => candidate.address === source.address)
+    const tool = (yield* host.toolSummaries()).find((candidate) => candidate.address === source.address)
     return tool === undefined
       ? [finding("error", "catalog", `Tool not found: ${source.address}`)]
       : [finding("info", "catalog", `${tool.name} is available`)]

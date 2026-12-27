@@ -41,27 +41,9 @@ export const JsonSchemaNode: Schema.Codec<JsonSchemaNode> = Schema.Struct({
 })
 
 const decodeNode = Schema.decodeUnknownOption(JsonSchemaNode)
-const decodeDefinitions = Schema.decodeUnknownOption(Schema.Record(Schema.String, JsonSchemaNode))
 
-export const decodeJsonSchema = (
-  schema: Schema.Json | undefined,
-  definitions?: { readonly [key: string]: Schema.Json }
-): Option.Option<JsonSchemaNode> => {
-  if (schema === undefined || schema === null) return Option.none()
-  return decodeNode(schema).pipe(
-    Option.map((decoded) =>
-      definitions === undefined
-        ? decoded
-        : {
-            ...decoded,
-            $defs: {
-              ...Option.getOrElse(decodeDefinitions(definitions), () => ({})),
-              ...decoded.$defs
-            }
-          }
-    )
-  )
-}
+export const decodeJsonSchema = (schema: Schema.Json | undefined): Option.Option<JsonSchemaNode> =>
+  schema === undefined || schema === null ? Option.none() : decodeNode(schema)
 
 const isNode = (value: JsonSchemaNode | ReadonlyArray<JsonSchemaNode>): value is JsonSchemaNode => !Array.isArray(value)
 

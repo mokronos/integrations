@@ -39,7 +39,8 @@ export const DelegatedLayer = HttpApiBuilder.group(GatewayApi, "delegated", (han
               schemas: request.query["schemas"],
               integrations,
               ...whenPresentMap("integration", request.query["integration"], (integration) => integration),
-              ...whenPresentMap("connection", request.query["connection"], (connection) => connection)
+              ...whenPresentMap("connection", request.query["connection"], (connection) => connection),
+              ...whenPresentMap("tool", request.query["tool"], (tool) => tool)
             })
           )
           return { tools: tools.filter(reachableBy(subject)) }

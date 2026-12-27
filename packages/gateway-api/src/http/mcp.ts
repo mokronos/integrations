@@ -138,9 +138,15 @@ const declaredBySource = (schema: Record<string, Json>): StandardSchemaWithJSON<
   }
 })
 
-/** MCP requires an object at an output schema's root; anything else is not advertised. */
+/** One Stripe tool's output schema can pass a megabyte, which every client would load with its tool list. */
+const longestOutputSchema = 64 * 1024
+
+/** MCP requires an object at an output schema's root; anything else is not advertised, nor is one too long to be read. */
 const outputSchemaOf = (schema: Json | undefined): StandardSchemaWithJSON<Json> | undefined =>
-  schema !== undefined && isJsonObject(schema) && schema["type"] === "object"
+  schema !== undefined &&
+  isJsonObject(schema) &&
+  schema["type"] === "object" &&
+  JSON.stringify(schema).length <= longestOutputSchema
     ? declaredBySource(objectEntries(schema))
     : undefined
 

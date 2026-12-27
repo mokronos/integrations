@@ -74,6 +74,7 @@ const integrationsWith = (options: {
     toolSummaries: () => Effect.succeed([]),
     listTools: () => Effect.succeed([]),
     describeTool: dies("describeTool"),
+    describeTools: dies("describeTools"),
     execute: dies("execute"),
     listResources: dies("listResources"),
     readResource: dies("readResource"),

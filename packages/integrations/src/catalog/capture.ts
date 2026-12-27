@@ -13,7 +13,7 @@ import type { McpToolDefinition } from "../mcp/client.ts"
 import { normalizeOutputSchema } from "../mcp/result.ts"
 import type { HostToolDefinition } from "../host-tools.ts"
 import type { CompiledSpec } from "../openapi/compile.ts"
-import { Tool } from "../tool.ts"
+import { ToolListing } from "../tool.ts"
 import type { Tool as IntegrationTool, ToolCall } from "../tool.ts"
 
 export interface CaptureTarget {
@@ -40,7 +40,7 @@ const record = (
     readonly call: ToolCall
   }
 ): Effect.Effect<IntegrationTool, StorageError> =>
-  Schema.decodeUnknownEffect(Tool)({
+  Schema.decodeUnknownEffect(ToolListing)({
     address: toolAddress({
       integration: target.integration,
       owner: target.owner,
@@ -59,11 +59,16 @@ const record = (
     openWorld: tool.openWorld,
     ...whenPresent("icons", tool.icons),
     ...whenPresent("meta", tool.meta),
-    ...whenPresent("inputSchema", tool.inputSchema),
-    ...whenPresent("outputSchema", tool.outputSchema),
     call: tool.call,
     capturedAt
-  }).pipe(Effect.mapError((cause) => new StorageError({ message: `Could not capture tool ${tool.name}`, cause })))
+  }).pipe(
+    Effect.map((listing) => ({
+      ...listing,
+      ...whenPresent("inputSchema", tool.inputSchema),
+      ...whenPresent("outputSchema", tool.outputSchema)
+    })),
+    Effect.mapError((cause) => new StorageError({ message: `Could not capture tool ${tool.name}`, cause }))
+  )
 
 export const captureMcpTools = (
   target: CaptureTarget,

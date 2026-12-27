@@ -74,6 +74,19 @@ export const tool = sqliteTable(
   (table) => [index("tool_by_connection").on(table.integration, table.owner, table.connection)]
 )
 
+/** What the output schemas of a connection's tools refer to, kept once however many of them do. */
+export const outputDefinition = sqliteTable(
+  "output_definition",
+  {
+    integration: text("integration").notNull(),
+    owner: text("owner").notNull(),
+    connection: text("connection").notNull(),
+    name: text("name").notNull(),
+    schema: text("schema").notNull()
+  },
+  (table) => [primaryKey({ columns: [table.integration, table.owner, table.connection, table.name] })]
+)
+
 /** The event types (MCP Events) a connection's server lists, captured with its tools. */
 export const eventType = sqliteTable(
   "event_type",

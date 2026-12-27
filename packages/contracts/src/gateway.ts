@@ -482,8 +482,8 @@ export const ToolSnapshot = Schema.Struct({
   integration: IntegrationSlug,
   connection: ConnectionName,
   tool: ToolName,
-  inputSchema: Schema.NullOr(Schema.Json),
-  outputSchema: Schema.NullOr(Schema.Json),
+  /** Stands for the tool's schemas; null when they were last looked at before fingerprints were kept. */
+  fingerprint: Schema.NullOr(Schema.String),
   syncedAt: Schema.Date
 })
 export type ToolSnapshot = typeof ToolSnapshot.Type

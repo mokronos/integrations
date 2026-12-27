@@ -5,8 +5,9 @@ import { Database } from "../src/storage/database.ts"
 import { temporarySqlLayer } from "../src/runtime.ts"
 import { AuthTemplateSlug, OAuthClientSlug, OAuthState } from "../src/catalog/ids.ts"
 import { ConnectionName, IntegrationSlug, ToolAddress } from "@integragents/contracts"
+import type { Json } from "@integragents/contracts"
 
-const catalog = CatalogStore.layer.pipe(Layer.provide(Database.layer), Layer.provide(temporarySqlLayer))
+const catalog = CatalogStore.layer.pipe(Layer.provideMerge(Database.layer), Layer.provide(temporarySqlLayer))
 
 const notes = IntegrationSlug.make("notes")
 
@@ -136,6 +137,56 @@ describe("tools", () => {
       const changed = listed.slice(0, 2).map((tool) => ({ ...tool, inputSchema: { type: "object", required: ["id"] } }))
       yield* store.replaceTools(reference, changed)
       expect(yield* store.listTools()).toEqual(changed)
+    }).pipe(Effect.provide(catalog))
+  )
+
+  it.effect("keeps what output schemas share once, and hands every tool back whole", () =>
+    Effect.gen(function* () {
+      const store = yield* CatalogStore
+      const database = yield* Database
+      const name = ConnectionName.make("primary")
+      const tool = (label: string, outputSchema: Json) => ({
+        address: ToolAddress.make(`tools.notes.org.primary.${label}`),
+        owner: "org" as const,
+        integration: notes,
+        connection: name,
+        name: label,
+        description: "",
+        readOnly: true,
+        destructive: false,
+        idempotent: true,
+        openWorld: true,
+        outputSchema,
+        call: { kind: "mcp" as const, tool: label },
+        capturedAt: 3
+      })
+      const ref = (target: string) => ({ $ref: `#/$defs/${target}` })
+      const Author = { type: "object", properties: { notes: { type: "array", items: ref("Note") } } }
+      const Note = { type: "object", properties: { author: ref("Author") } }
+      const otherAuthor = { type: "string" }
+      const tools = [
+        tool("a_author", { ...ref("Author"), $defs: { Author, Note } }),
+        tool("b_note", { ...ref("Note"), $defs: { Author, Note } }),
+        tool("c_other_author", { ...ref("Note"), $defs: { Author: otherAuthor, Note } }),
+        tool("d_unreferenced", { ...ref("Note"), $defs: { Author, Note, Unused: { type: "null" } } }),
+        tool("e_plain", { type: "string" })
+      ]
+      const reference = { owner: "org" as const, integration: notes, name }
+      yield* store.replaceTools(reference, tools)
+
+      expect(yield* store.listTools()).toEqual(tools)
+      expect(yield* store.findTools(tools.slice(0, 1).map(({ address }) => address))).toEqual(tools.slice(0, 1))
+      expect(yield* database.query({ sql: "SELECT name FROM output_definition ORDER BY name" })).toEqual([
+        { name: "Author" },
+        { name: "Note" }
+      ])
+
+      const renamed = [tool("a_author", { ...ref("Author"), $defs: { Author: otherAuthor } })]
+      yield* store.replaceTools(reference, renamed)
+      expect(yield* store.listTools()).toEqual(renamed)
+
+      yield* store.removeConnection(reference)
+      expect(yield* database.query({ sql: "SELECT name FROM output_definition" })).toEqual([])
     }).pipe(Effect.provide(catalog))
   )
 })

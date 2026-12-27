@@ -40,7 +40,6 @@ export const Tool = Schema.Struct({
   ...ToolSummary.fields,
   inputSchema: Schema.optional(Schema.Json),
   outputSchema: Schema.optional(Schema.Json),
-  schemaDefinitions: Schema.optional(Schema.Record(Schema.String, Schema.Json)),
   icons: Schema.optional(Schema.Array(ToolIcon)),
   meta: Schema.optional(ToolMeta)
 })

@@ -1,8 +1,9 @@
 import { BookOpen, ChevronRight, Radio, Search, Wrench } from "lucide-react"
 import { useMemo, useState } from "react"
 import type { ReactNode } from "react"
-import type { ConnectionSkill, EventType, IntegrationOverview, Tool } from "@integragents/contracts"
+import type { ConnectionSkill, EventType, IntegrationOverview, ToolSummary } from "@integragents/contracts"
 
+import { ErrorNotice } from "@/components/error-notice"
 import { SchemaView } from "@/components/schema-view"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -10,7 +11,7 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { useIntegrationSkills } from "@/lib/queries"
+import { useIntegrationSkills, useTool } from "@/lib/queries"
 import { cn } from "@/lib/utils"
 
 type Capability = "tools" | "skills" | "events"
@@ -58,7 +59,21 @@ function Expandable({
   )
 }
 
-function ToolCard({ tool }: { readonly tool: Tool }) {
+function ToolSchemas({ tool }: { readonly tool: ToolSummary }) {
+  const described = useTool(tool)
+  if (described.error !== null) {
+    return <ErrorNotice title="Could not read this tool" step="Reading its schemas" error={described.error} />
+  }
+  if (described.data === undefined) return <p className="text-muted-foreground text-sm">Reading its schemas…</p>
+  return (
+    <div className="grid min-w-0 gap-2 xl:grid-cols-2">
+      <SchemaView schema={described.data.inputSchema} label="input" />
+      <SchemaView schema={described.data.outputSchema} label="output" />
+    </div>
+  )
+}
+
+function ToolCard({ tool }: { readonly tool: ToolSummary }) {
   return (
     <Expandable
       title={tool.name}
@@ -69,10 +84,7 @@ function ToolCard({ tool }: { readonly tool: Tool }) {
         </Badge>
       }
     >
-      <div className="grid min-w-0 gap-2 xl:grid-cols-2">
-        <SchemaView schema={tool.inputSchema} definitions={tool.schemaDefinitions} label="input" />
-        <SchemaView schema={tool.outputSchema} definitions={tool.schemaDefinitions} label="output" />
-      </div>
+      <ToolSchemas tool={tool} />
     </Expandable>
   )
 }

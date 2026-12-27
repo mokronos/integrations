@@ -154,30 +154,30 @@ export const toolMethods = (access: ConnectionAccess) =>
     })
 
     const toolSummaries = Effect.fn("Integrations.toolSummaries")(function* (filter: ToolFilter = {}) {
-      const records = yield* store.listTools(filter)
+      const records = yield* store.listToolListings(filter)
       return records.map(toToolSummary)
     })
 
-    const describeTool = Effect.fn("Integrations.describeTool")(function* (target: ToolAddress | ToolTarget) {
-      if (Predicate.isString(target)) {
-        const found = yield* store.findTool(target)
-        if (Option.isNone(found)) {
-          return yield* new NotFound({ resource: "tool", id: target })
-        }
-        return toTool(found.value)
-      }
-      const candidates = yield* store.listTools({
+    const describeTools = Effect.fn("Integrations.describeTools")(function* (addresses: ReadonlyArray<ToolAddress>) {
+      const records = yield* store.findTools(addresses)
+      return records.map(toTool)
+    })
+
+    const addressOf = Effect.fnUntraced(function* (target: ToolTarget) {
+      const candidates = yield* store.listToolListings({
         integration: target.integration,
         ...whenPresent("connection", target.connection)
       })
       const match = candidates.find((candidate) => candidate.name === target.name)
-      if (match === undefined) {
-        return yield* new NotFound({
-          resource: "tool",
-          id: `${target.integration}/${target.name}`
-        })
-      }
-      return toTool(match)
+      if (match !== undefined) return match.address
+      return yield* new NotFound({ resource: "tool", id: `${target.integration}/${target.name}` })
+    })
+
+    const describeTool = Effect.fn("Integrations.describeTool")(function* (target: ToolAddress | ToolTarget) {
+      const address = Predicate.isString(target) ? target : yield* addressOf(target)
+      const found = yield* store.findTool(address)
+      if (Option.isNone(found)) return yield* new NotFound({ resource: "tool", id: address })
+      return toTool(found.value)
     })
 
     const execute = Effect.fn("Integrations.execute")(function* (
@@ -269,5 +269,5 @@ export const toolMethods = (access: ConnectionAccess) =>
       }).pipe(Effect.mapError(asCallFailure(tool)))
     })
 
-    return { toolSummaries, listTools, describeTool, execute }
+    return { toolSummaries, listTools, describeTool, describeTools, execute }
   })

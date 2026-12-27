@@ -387,15 +387,23 @@ const connectServiceTool = agentTool({
     })
 })
 
-const effectiveTools = (caller: McpCaller, filter: { readonly integration?: IntegrationSlug } = {}) =>
+const effectiveTools = (
+  caller: McpCaller,
+  filter: {
+    readonly integration?: IntegrationSlug
+    readonly connection?: ConnectionName
+    readonly tool?: ToolName
+  } = {},
+  schemas = false
+) =>
   Effect.gen(function* () {
     const store = yield* GatewayStoreService
     const integrations = yield* Integrations
     const tools = yield* capture(
       listEffectiveTools(store, caller.profile.id, {
-        schemas: true,
+        schemas,
         integrations,
-        ...whenPresent("integration", filter.integration)
+        ...filter
       })
     )
     return tools.filter(reachableBy(caller.subject))
@@ -464,7 +472,14 @@ const describeToolsTool = agentTool({
   run: (caller, input) =>
     Effect.gen(function* () {
       const tools = yield* effectiveTools(caller)
-      const found = yield* Effect.forEach(input.names, (name) => named(tools, name))
+      const found = yield* Effect.forEach(input.names, (name) =>
+        Effect.flatMap(named(tools, name), ({ connection, tool }) =>
+          Effect.flatMap(
+            effectiveTools(caller, { integration: connection.integration, connection: connection.name, tool }, true),
+            (described) => named(described, name)
+          )
+        )
+      )
       return ok({
         tools: found.map((tool) => ({ name: qualifiedName(tool), needsApproval: false, ...briefTool(tool) }))
       })
