@@ -36,10 +36,7 @@ const keyLength = 64
 export const hashPassword = Effect.fn("Password.hash")(function* (
   password: string
 ): Effect.fn.Return<PasswordHash, PasswordError> {
-  const salt = yield* Effect.try({
-    try: () => randomBytes(16),
-    catch: (cause) => new PasswordError({ operation: "randomBytes", cause })
-  })
+  const salt = randomBytes(16)
   const derived = yield* scrypt(password, salt, keyLength)
   return PasswordHash.make(`scrypt$${Base64.encode(salt)}$${Base64.encode(derived)}`)
 })

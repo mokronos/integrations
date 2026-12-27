@@ -79,7 +79,8 @@ const backoffAfter = (attempt: number): Effect.Effect<Duration.Duration> =>
 /** A decided call's notification stops being retried a day after the decision. */
 const decidedNotificationLifetime = Duration.days(1)
 
-const approvalLink = (dashboardUrl: string | undefined, approvalId: string): string | undefined =>
+/** Where a human decides an approval in the dashboard. */
+export const approvalLink = (dashboardUrl: string | undefined, approvalId: string): string | undefined =>
   dashboardUrl === undefined
     ? undefined
     : `${dashboardUrl.replace(/\/+$/, "")}/approvals?approval=${encodeURIComponent(approvalId)}`

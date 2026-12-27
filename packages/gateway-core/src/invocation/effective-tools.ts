@@ -8,43 +8,13 @@ import {
   whenPresent,
   whenPresentMap
 } from "@integragents/contracts"
-import type { Connection, Json, SubjectId, ToolIcon, ToolMeta, ToolSummary, ToolUi } from "@integragents/contracts"
+import type { Connection, EffectiveTool, SubjectId, ToolSummary } from "@integragents/contracts"
 import { Effect } from "effect"
 import type { Integrations } from "@integragents/integrations"
 import { aliasForConnection } from "../domain.ts"
-import type {
-  Alias,
-  ConnectionName,
-  ConnectionRef,
-  IntegrationSlug,
-  ProfileId,
-  ToolDecision,
-  ToolName
-} from "../domain.ts"
+import type { Alias, ConnectionName, ConnectionRef, IntegrationSlug, ProfileId, ToolName } from "../domain.ts"
 import type { GatewayStoreError, ProfileStore } from "../store/index.ts"
 import { boundToolAddress } from "./execute.ts"
-
-export type EffectiveTool = {
-  readonly alias: Alias
-  readonly tool: ToolName
-  readonly connection: ConnectionRef
-  readonly decision: ToolDecision
-  /** The tool runs on the calling user's own connection; invocations must name a subject. */
-  readonly delegated: boolean
-  /** What the tool's source says about it; absent when the catalog no longer holds the tool. */
-  readonly readOnly?: boolean
-  readonly destructive?: boolean
-  readonly idempotent?: boolean
-  readonly openWorld?: boolean
-  readonly title?: string
-  readonly description?: string
-  readonly inputSchema?: Json
-  readonly outputSchema?: Json
-  readonly icons?: ReadonlyArray<ToolIcon>
-  readonly meta?: ToolMeta
-  /** The MCP App its results render in, its view addressed through the gateway. */
-  readonly ui?: ToolUi
-}
 
 type ToolHints = Pick<EffectiveTool, "readOnly" | "destructive" | "idempotent" | "openWorld" | "title" | "description">
 

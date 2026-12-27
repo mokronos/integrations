@@ -61,16 +61,6 @@ const OAuthClientMetadataDocument = Schema.Struct({
   token_endpoint_auth_method: Schema.Literal("none")
 })
 
-const ValidationFinding = Schema.Struct({
-  severity: Schema.String,
-  check: Schema.String,
-  message: Schema.String
-})
-const ValidationReport = Schema.Struct({
-  ok: Schema.Boolean,
-  findings: Schema.Array(ValidationFinding)
-})
-
 export const ProvisioningGroup = HttpApiGroup.make("provisioning")
   .add(
     HttpApiEndpoint.get("listIntegrations", "/v1/integrations", {
@@ -123,7 +113,7 @@ export const ProvisioningGroup = HttpApiGroup.make("provisioning")
   .add(
     HttpApiEndpoint.post("validate", "/v1/validate", {
       payload: ValidateBody,
-      success: Schema.Union([ValidationReport, IntegrationValidationReport])
+      success: IntegrationValidationReport
     }).annotate(RequiredAccess, "provisioning")
   )
   .add(

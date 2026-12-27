@@ -8,13 +8,7 @@ type OAuthProvider = "google" | "microsoft" | "other"
 const oauthProviderOf = (method: AuthMethod): OAuthProvider => {
   const hosts = [method.oauth?.authorizationUrl, method.oauth?.tokenUrl, method.oauth?.discoveryUrl]
     .filter((url): url is string => url !== undefined)
-    .map((url) => {
-      try {
-        return new URL(url).hostname.toLowerCase()
-      } catch {
-        return ""
-      }
-    })
+    .map((url) => URL.parse(url)?.hostname ?? "")
   if (hosts.some((host) => host.endsWith("googleapis.com") || host.endsWith("google.com"))) {
     return "google"
   }

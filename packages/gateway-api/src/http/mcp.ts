@@ -29,7 +29,6 @@ import {
   isJsonObject,
   mcpAppMimeType,
   mcpAppsExtension,
-  NotFound,
   objectEntries,
   presentError,
   ToolName,
@@ -263,7 +262,6 @@ type ToolReply = CallToolResult | InputRequiredResult
 /** A task in the shape `tools/call` answers with: the extension's `resultType`, and the content every result carries. */
 const taskReply = Effect.fnUntraced(function* (caller: McpCaller, approvalId: ApprovalId) {
   const approval = yield* findProfileApproval(caller.profile, approvalId)
-  if (approval === undefined) return yield* new NotFound({ resource: "approval", id: approvalId })
   const task = yield* taskOf(caller, approval)
   // The SDK refuses a reply without structured content from a tool that declares an output schema.
   return { content: [], structuredContent: {}, ...task, resultType: "task" } satisfies ToolReply
@@ -277,7 +275,7 @@ const replyOf = (
     case "task":
       return taskReply(caller, output.approvalId)
     case "result":
-      return Effect.succeed(valueResult(output.value, output.failed))
+      return Effect.succeed(valueResult(output.value))
     case "outcome":
       return outcomeResult(output.alias, output.outcome)
     case "ask-approval":
@@ -318,12 +316,7 @@ const resultOf = (
 ): Promise<ToolReply> =>
   runtime.runPromise(
     effect.pipe(
-      Effect.tap((output) =>
-        Effect.annotateCurrentSpan(
-          "mcp.tool.outcome",
-          output.kind === "result" ? (output.failed ? "failed" : "result") : output.kind
-        )
-      ),
+      Effect.tap((output) => Effect.annotateCurrentSpan("mcp.tool.outcome", output.kind)),
       Effect.tapError((failure) =>
         Effect.logInfo("MCP tool call refused", failure).pipe(Effect.annotateLogs({ "error.tag": failure._tag }))
       ),
@@ -642,7 +635,7 @@ export const createMcpGatewayHandler = (options: McpGatewayOptions): McpGatewayH
     Layer.mergeAll(
       Layer.succeedContext(options.services),
       Layer.succeed(GatewayConfig, options.settings),
-      options.errorCapture === undefined ? ErrorCapture.logging : Layer.succeed(ErrorCapture, options.errorCapture),
+      options.errorCapture === undefined ? Layer.empty : Layer.succeed(ErrorCapture, options.errorCapture),
       options.httpClient,
       webCryptoLayer,
       options.telemetry

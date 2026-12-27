@@ -117,8 +117,7 @@ export const outcomeResult = (alias: string, outcome: CallOutcome): Effect.Effec
 }
 
 /** What a gateway operation answered, for the tools that are not a call to an integration. */
-export const valueResult = (value: JsonEncodable, failed: boolean): CallToolResult => ({
+export const valueResult = (value: JsonEncodable): CallToolResult => ({
   content: [textOf(value)],
-  structuredContent: value,
-  isError: failed
+  structuredContent: value
 })

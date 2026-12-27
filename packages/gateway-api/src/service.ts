@@ -212,10 +212,11 @@ const buildCoreWith = async (options: GatewayServiceOptions, telemetry: Telemetr
   }
 }
 
-export const createGatewayService = async (options: GatewayServiceOptions): Promise<GatewayService> => {
-  const core = await buildCore(options)
-  const handle = createGatewayHandler(core.handlerOptions)
-
+const gatewayServiceOver = (
+  core: Awaited<ReturnType<typeof buildCore>>,
+  handle: GatewayHandle,
+  beforeClose: () => void = () => {}
+): GatewayService => {
   let closed = false
   return {
     home: core.home,
@@ -228,10 +229,16 @@ export const createGatewayService = async (options: GatewayServiceOptions): Prom
     close: async () => {
       if (closed) return
       closed = true
+      beforeClose()
       await handle.dispose()
       await core.disposeCore()
     }
   }
+}
+
+export const createGatewayService = async (options: GatewayServiceOptions): Promise<GatewayService> => {
+  const core = await buildCore(options)
+  return gatewayServiceOver(core, createGatewayHandler(core.handlerOptions))
 }
 
 export interface ServeOptions {
@@ -290,24 +297,9 @@ export const serveGateway = async (options: ServeOptions): Promise<RunningGatewa
     })
 
     let server: ReturnType<typeof Bun.serve> | undefined
-    let stopped = false
-
-    const service: GatewayService = {
-      home: core.home,
-      store: core.store,
-      blobs: Context.get(core.services, BlobStore),
-      handle: (request, context) => handle.handle(request, context),
-      telemetry: core.telemetry.layer,
-      egress: core.egress,
-      flushTelemetry: () => Effect.runPromise(core.telemetry.flush),
-      close: async () => {
-        if (stopped) return
-        stopped = true
-        server?.stop(true)
-        await handle.dispose()
-        await core.disposeCore()
-      }
-    }
+    const service = gatewayServiceOver(core, handle, () => {
+      server?.stop(true)
+    })
 
     server = Bun.serve({
       hostname,

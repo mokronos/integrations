@@ -167,7 +167,7 @@ export const defaultMaxBodyBytes = 1024 * 1024
 
 export const gatewayAppLayer = (options: GatewayHandlerOptions) => {
   const errorCapture =
-    options.errorCapture === undefined ? ErrorCapture.logging : Layer.succeed(ErrorCapture, options.errorCapture)
+    options.errorCapture === undefined ? Layer.empty : Layer.succeed(ErrorCapture, options.errorCapture)
 
   const services = Layer.succeedContext(gatewayServicesContext(options))
   const dependencies = Layer.mergeAll(
@@ -244,7 +244,7 @@ export const createGatewayHandler = (options: GatewayHandlerOptions): GatewayHan
         webCryptoLayer,
         Layer.succeedContext(services),
         Layer.succeed(GatewayConfig, options),
-        options.errorCapture === undefined ? ErrorCapture.logging : Layer.succeed(ErrorCapture, options.errorCapture)
+        options.errorCapture === undefined ? Layer.empty : Layer.succeed(ErrorCapture, options.errorCapture)
       )
     )
   )

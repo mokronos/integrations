@@ -6,7 +6,7 @@ import {
   ToolCallFailed,
   whenPresent
 } from "@integragents/contracts"
-import type { DiscoveryFailed, IntegrationError, OAuthStage, RegistryUnavailable } from "@integragents/contracts"
+import type { DiscoveryFailed, IntegrationError, RegistryUnavailable } from "@integragents/contracts"
 import { fromInvocationError, fromOAuthError } from "@integragents/integrations"
 import type { IntegrationFailure, StorageError } from "@integragents/integrations"
 import type { OAuthFlowError } from "./connection-oauth/flows.ts"
@@ -18,22 +18,6 @@ export type CallerFailure =
   | DiscoveryFailed
   | RegistryUnavailable
   | IntegrationError
-
-const oauthStageOf = (stage: OAuthFlowError["stage"]): OAuthStage => {
-  switch (stage) {
-    case "client-required":
-      return "configure"
-    case "timeout":
-      return "callback"
-    case "configure":
-    case "discover":
-    case "register":
-    case "start":
-    case "callback":
-    case "exchange":
-      return stage
-  }
-}
 
 /**
  * The one place a domain failure becomes what callers receive. `integration`
@@ -68,7 +52,7 @@ export const toGatewayError = (failure: CallerFailure, integration?: string): In
     case "OAuthFlowError":
       return new OAuthFailed({
         integration: integration ?? "the integration",
-        stage: oauthStageOf(failure.stage),
+        stage: failure.stage,
         reason: failure.reason,
         detail: failure.detail
       })

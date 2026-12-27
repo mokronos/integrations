@@ -10,6 +10,8 @@ import {
   ApprovalVerdict,
   ArgumentPattern,
   DecidedApproval,
+  DriftReport,
+  EffectiveTool,
   ApprovalDestination,
   ApprovalDestinationId,
   ApprovalId,
@@ -26,6 +28,7 @@ import {
   ProfileTool,
   ProfileToolInput,
   ListedApproval,
+  MaintenanceResult,
   PendingApproval,
   SubjectId
 } from "@integragents/contracts"
@@ -45,7 +48,6 @@ import {
 import { Authority } from "../middleware.ts"
 import { RequiredAccess } from "../identity.ts"
 import { Subject } from "@integragents/gateway-core/domain"
-import { EffectiveTool } from "./shared.ts"
 
 const PageQuery = {
   limit: PositiveIntFromString.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(PositiveInt.make(50)))),
@@ -102,34 +104,6 @@ const ProfileSummary = Schema.Struct({
 const CreateSubjectBody = Schema.Struct({ id: Schema.optional(SubjectId) })
 
 const SettledOutcome = Schema.Union([InvocationSucceeded, InvocationFailed, InvocationInputRequired])
-
-const DriftReport = Schema.Struct({
-  integration: Schema.String,
-  entries: Schema.Array(
-    Schema.Struct({
-      kind: Schema.Literals(["added", "removed", "changed"]),
-      integration: Schema.String,
-      connection: Schema.String,
-      tool: Schema.String
-    })
-  ),
-  checkedAt: Schema.Date,
-  baseline: Schema.Boolean,
-  tools: Schema.Number
-})
-
-const MaintenanceReport = Schema.Struct({
-  expiredApprovals: Schema.Number,
-  interruptedApprovals: Schema.Number,
-  interruptedInvocations: Schema.Number,
-  expiredInvocationKeys: Schema.Number,
-  expiredAuditArguments: Schema.Number,
-  deletedSessions: Schema.Number,
-  expiredIdentityFlows: Schema.Number,
-  expiredOAuthState: Schema.Number,
-  expiredBlobs: Schema.Number,
-  expiredAppSessions: Schema.Number
-})
 
 export const AdministrativeGroup = HttpApiGroup.make("administrative")
   .add(
@@ -369,7 +343,7 @@ export const AdministrativeGroup = HttpApiGroup.make("administrative")
   )
   .add(
     HttpApiEndpoint.post("maintenance", "/v1/maintenance", {
-      success: MaintenanceReport
+      success: MaintenanceResult
     }).annotate(RequiredAccess, "administrative")
   )
   .add(

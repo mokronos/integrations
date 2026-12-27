@@ -343,7 +343,7 @@ export const createOAuthSessions = (
         }).pipe(Effect.provide(host))
       )
       if (started._tag === "Failure") {
-        if (started.failure.stage !== "client-required") return yield* started.failure
+        if (started.failure.reason !== "client_required") return yield* started.failure
         const waiting: OAuthSession = {
           ...base,
           state: {

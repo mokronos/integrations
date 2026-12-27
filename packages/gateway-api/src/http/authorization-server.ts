@@ -54,24 +54,16 @@ const json = <A>(body: A, status = 200, headers: HeadersInit = {}): Response =>
 const oauthError = (error: string, description: string, status = 400): Response =>
   json({ error, error_description: description }, status)
 
-const parsedUrl = (value: string): URL | undefined => {
-  try {
-    return new URL(value)
-  } catch {
-    return undefined
-  }
-}
-
 const validRedirectUri = (value: string): boolean => {
-  const url = parsedUrl(value)
-  if (url === undefined || url.hash !== "" || url.username !== "" || url.password !== "") return false
+  const url = URL.parse(value)
+  if (url === null || url.hash !== "" || url.username !== "" || url.password !== "") return false
   return url.protocol === "https:" || (url.protocol === "http:" && isLoopbackHostname(url.hostname))
 }
 
 const redirectUriRegistered = (registered: ReadonlyArray<string>, requested: string): boolean => {
   if (registered.includes(requested)) return true
-  const url = parsedUrl(requested)
-  if (url === undefined || url.protocol !== "http:" || !isLoopbackHostname(url.hostname)) return false
+  const url = URL.parse(requested)
+  if (url === null || url.protocol !== "http:" || !isLoopbackHostname(url.hostname)) return false
   url.port = ""
   return registered.includes(url.toString())
 }
@@ -187,9 +179,8 @@ const bearerChallenge = (metadataUrl: string, error?: string): string =>
 
 const oauthResourceUrl = (settings: GatewaySettings): URL | undefined => {
   const resource = settings.mcpUrl?.()
-  const url = resource === undefined ? undefined : parsedUrl(resource)
-  return url !== undefined &&
-    (url.protocol === "https:" || (url.protocol === "http:" && isLoopbackHostname(url.hostname)))
+  const url = resource === undefined ? null : URL.parse(resource)
+  return url !== null && (url.protocol === "https:" || (url.protocol === "http:" && isLoopbackHostname(url.hostname)))
     ? url
     : undefined
 }

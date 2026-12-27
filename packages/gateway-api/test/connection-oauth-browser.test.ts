@@ -205,7 +205,7 @@ describe("authorizing through the loopback listener", () => {
 
       expect(page.status).toBe(400)
       expect(yield* page.text).toContain("state could not be verified")
-      expect((yield* failureOf(fiber)).stage).toBe("timeout")
+      expect(yield* failureOf(fiber)).toMatchObject({ stage: "callback", reason: "timeout" })
     }).pipe(Effect.provide(services))
   )
 

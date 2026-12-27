@@ -40,18 +40,22 @@ describe("provisioning surface", () => {
     }).pipe(Effect.provide(testServices))
   )
 
-  it.effect("removes a connection by the name it was asked for, not the stored one", () =>
+  it.effect("removes only the connection of exactly the name it was asked for", () =>
     Effect.gen(function* () {
       const { call, removed } = yield* setup({
         capabilities: ["provision_connections", "administer_gateway"],
-        connections: [{ integration: "gmail", owner: "org", name: "docs_demo" }]
+        connections: [{ integration: "gmail", owner: "org", name: "my-work" }]
       })
 
-      const response = yield* call("DELETE", "/v1/connections/gmail/docs-demo")
+      const alike = yield* call("DELETE", "/v1/connections/gmail/mywork")
+      expect(alike.status).toBe(404)
+      expect(alike.body["known"]).toEqual(["my-work"])
+      expect(removed).toEqual([])
 
+      const response = yield* call("DELETE", "/v1/connections/gmail/my-work")
       expect(response.status).toBe(200)
-      expect(response.body["connection"]).toBe("docs_demo")
-      expect(removed).toEqual([{ owner: "org", integration: "gmail", name: "docs_demo" }])
+      expect(response.body["connection"]).toBe("my-work")
+      expect(removed).toEqual([{ owner: "org", integration: "gmail", name: "my-work" }])
     }).pipe(Effect.provide(testServices))
   )
 

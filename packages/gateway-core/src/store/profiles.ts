@@ -129,8 +129,7 @@ const SubjectsColumn = Schema.NullOr(Schema.fromJsonString(Schema.Array(SubjectI
   )
 )
 
-const subjectsColumn = (subjects: ProfileSubjects): string | null =>
-  subjects === "any" ? null : JSON.stringify(subjects)
+const subjectsColumn = Schema.encodeSync(SubjectsColumn)
 
 export const ProfileRow = Schema.Struct({
   ...Profile.fields,

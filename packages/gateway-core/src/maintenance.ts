@@ -1,4 +1,4 @@
-import type { CryptoServices } from "@integragents/contracts"
+import type { CryptoServices, MaintenanceResult } from "@integragents/contracts"
 import { Clock, Duration, Effect, Schedule } from "effect"
 import type { BlobStore, StorageError } from "@integragents/integrations"
 import { newAuditId } from "./keys.ts"
@@ -19,20 +19,6 @@ export interface MaintenanceOptions {
 
 /** How long the outcome of a call made with an idempotency key answers its repeats. */
 const invocationKeyRetention = Duration.days(30)
-
-export type MaintenanceResult = {
-  readonly expiredApprovals: number
-  readonly interruptedApprovals: number
-  /** Keyed calls that never recorded an outcome, settled as unknown. */
-  readonly interruptedInvocations: number
-  readonly expiredInvocationKeys: number
-  readonly expiredAuditArguments: number
-  readonly deletedSessions: number
-  readonly expiredIdentityFlows: number
-  readonly expiredOAuthState: number
-  readonly expiredBlobs: number
-  readonly expiredAppSessions: number
-}
 
 /**
  * Settles the approved calls whose execution was interrupted, such as by a
