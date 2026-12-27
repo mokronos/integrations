@@ -121,6 +121,8 @@ export class Integrations extends Context.Service<
       unsubscribe: EventUnsubscribe
     ) => Effect.Effect<void, IntegrationFailure>
     readonly toolSummaries: (filter?: ToolFilter) => Effect.Effect<ReadonlyArray<ToolSummary>, StorageError>
+    /** The organisation's tools, and one copy of each tool that several people's connections of one name hold. */
+    readonly offeredToolSummaries: () => Effect.Effect<ReadonlyArray<ToolSummary>, StorageError>
     readonly listTools: (filter?: ToolFilter) => Effect.Effect<ReadonlyArray<Tool>, StorageError>
     readonly describeTool: (target: ToolAddress | ToolTarget) => Effect.Effect<Tool, StorageError | NotFound>
     /** Those of these tools the catalog holds. */

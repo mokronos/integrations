@@ -928,6 +928,75 @@ describe("tools", () => {
     }).pipe(Effect.provide(testIntegrations()))
   )
 
+  const connectPerson = Effect.fn("connectPerson")(function* (owner: `user:${string}`, name: string) {
+    const host = yield* Integrations
+    yield* host.createConnection({
+      owner,
+      integration: notes,
+      name: ConnectionName.make(name),
+      template: AuthTemplateSlug.make("none")
+    })
+  })
+
+  const overviewAddresses = Effect.fn("overviewAddresses")(function* () {
+    const [overview] = yield* listIntegrationOverviews()
+    return {
+      connections: overview?.connections.map((connection) => String(connection.address)),
+      tools: overview?.tools.map((tool) => String(tool.address)).toSorted()
+    }
+  })
+
+  it.effect("sends one person's copy of a service's tools beside the organisation's, and every connection", () =>
+    Effect.gen(function* () {
+      yield* install()
+      yield* connectPerson("user:alice", "primary")
+      yield* connectPerson("user:bob", "primary")
+      expect(yield* overviewAddresses()).toEqual({
+        connections: ["tools.notes.org.primary", "tools.notes.user:alice.primary", "tools.notes.user:bob.primary"],
+        tools: [
+          "tools.notes.org.primary.search_notes",
+          "tools.notes.org.primary.write_note",
+          "tools.notes.user:bob.primary.search_notes",
+          "tools.notes.user:bob.primary.write_note"
+        ]
+      })
+    }).pipe(Effect.provide(testIntegrations()))
+  )
+
+  it.effect("sends a tool only one person has, on a service only people connected", () => {
+    const alsoListed = [{ name: "archive_note", description: "Archive a note." }]
+    return Effect.gen(function* () {
+      const host = yield* Integrations
+      yield* install()
+      yield* host.removeConnection({ owner: "org", integration: notes, name: primary })
+      yield* connectPerson("user:alice", "primary")
+      alsoListed.pop()
+      yield* connectPerson("user:bob", "primary")
+      expect((yield* overviewAddresses()).tools).toEqual([
+        "tools.notes.user:alice.primary.archive_note",
+        "tools.notes.user:bob.primary.search_notes",
+        "tools.notes.user:bob.primary.write_note"
+      ])
+    }).pipe(Effect.provide(testIntegrations(stubMcp({ alsoListed }))))
+  })
+
+  it.effect("sends the tools of each connection name people chose", () =>
+    Effect.gen(function* () {
+      yield* install()
+      yield* connectPerson("user:alice", "work")
+      yield* connectPerson("user:bob", "work")
+      yield* connectPerson("user:alice", "home")
+      expect((yield* overviewAddresses()).tools).toEqual([
+        "tools.notes.org.primary.search_notes",
+        "tools.notes.org.primary.write_note",
+        "tools.notes.user:alice.home.search_notes",
+        "tools.notes.user:alice.home.write_note",
+        "tools.notes.user:bob.work.search_notes",
+        "tools.notes.user:bob.work.write_note"
+      ])
+    }).pipe(Effect.provide(testIntegrations()))
+  )
+
   it.effect("allows only a tool its own source declares read-only", () =>
     Effect.gen(function* () {
       const host = yield* Integrations

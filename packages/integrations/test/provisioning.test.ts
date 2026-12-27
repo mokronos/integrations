@@ -72,6 +72,7 @@ const integrationsWith = (options: {
     refreshConnection: dies("refreshConnection"),
     recompileOpenApiTools: dies("recompileOpenApiTools"),
     toolSummaries: () => Effect.succeed([]),
+    offeredToolSummaries: dies("offeredToolSummaries"),
     listTools: () => Effect.succeed([]),
     describeTool: dies("describeTool"),
     describeTools: dies("describeTools"),
