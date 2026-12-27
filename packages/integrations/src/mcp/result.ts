@@ -2,7 +2,8 @@ import { Effect, Option, Result, Schema, Stream } from "effect"
 import { Base64 } from "effect/encoding"
 import { blobHandleKey, binaryNote, whenPresent } from "@integragents/contracts"
 import type { Attachment, BlobHandle, Json } from "@integragents/contracts"
-import { InvocationError, StorageError } from "../errors.ts"
+import { InvocationError, savingResultOf } from "../errors.ts"
+import type { StorageError } from "../errors.ts"
 import { BlobStore } from "../storage/blobs.ts"
 
 const TextBlock = Schema.Struct({ type: Schema.Literal("text"), text: Schema.String })
@@ -74,7 +75,9 @@ const storeBase64 = (
       onSuccess: Effect.succeed
     })
     const blobs = yield* BlobStore
-    const stored = yield* blobs.write({ contentType, filename: undefined }, Stream.succeed(bytes))
+    const stored = yield* blobs
+      .write({ contentType, filename: undefined }, Stream.succeed(bytes))
+      .pipe(savingResultOf(tool))
     return {
       [blobHandleKey]: stored.id,
       bytes: stored.bytes,

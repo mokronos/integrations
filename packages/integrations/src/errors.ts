@@ -1,10 +1,22 @@
-import { Predicate, Schema } from "effect"
+import { Effect, Predicate, Schema } from "effect"
 import { OAuthFailed, OAuthFailureReason, serverHost, UpstreamFailure } from "@integragents/contracts"
 
 export class StorageError extends Schema.TaggedError<StorageError>()("StorageError", {
   message: Schema.String,
-  cause: Schema.optional(Schema.Defect())
+  cause: Schema.optional(Schema.Defect()),
+  /** The tool that had already run when this failed. */
+  toolRan: Schema.optional(Schema.String)
 }) {}
+
+/** Marks a storage failure that comes once `tool` has run, so that nobody is told to make the call again. */
+export const savingResultOf =
+  (tool: string) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E | StorageError, R> =>
+    Effect.mapError(effect, (failure) =>
+      failure instanceof StorageError
+        ? new StorageError({ message: failure.message, cause: failure.cause, toolRan: tool })
+        : failure
+    )
 
 export const InvocationFailure = Schema.Literals([
   "unknown_argument",

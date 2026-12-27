@@ -2,7 +2,8 @@ import { buildRequest, dotSegmentArguments } from "./request.ts"
 import type { FormPart, RequestBody } from "./request.ts"
 import { Context, Effect, Layer, Option, Schema, Stream } from "effect"
 import { HttpClient, HttpClientRequest } from "effect/http"
-import { describeCause, InvocationError, SpecError, StorageError } from "../errors.ts"
+import { describeCause, InvocationError, savingResultOf, SpecError } from "../errors.ts"
+import type { StorageError } from "../errors.ts"
 import { hostOf, refusedDestination, transportCode } from "../unreachable.ts"
 import type { HttpCall } from "../tool.ts"
 import { missingArguments, splitArguments } from "./arguments.ts"
@@ -329,11 +330,14 @@ export class OpenApiInvoker extends Context.Service<
           // is. Bytes are the lossless superset: text can be recovered from them,
           // but a decode that has already happened cannot be undone.
           const filename = filenameFromDisposition(response.headers["content-disposition"])
-          const stored = yield* blobs.write(
-            { contentType, filename },
-            body.pipe(
-              Stream.catchTag("HttpClientError", (cause) =>
-                Stream.fromEffect(unreachable(call, built.url, cause, response.status))
+          const saving = savingResultOf(call.tool)
+          const stored = yield* saving(
+            blobs.write(
+              { contentType, filename },
+              body.pipe(
+                Stream.catchTag("HttpClientError", (cause) =>
+                  Stream.fromEffect(unreachable(call, built.url, cause, response.status))
+                )
               )
             )
           )
@@ -344,12 +348,12 @@ export class OpenApiInvoker extends Context.Service<
           }
 
           if (textual && stored.bytes <= limit) {
-            const bytes = yield* blobs.readAll(stored.id)
+            const bytes = yield* saving(blobs.readAll(stored.id))
             yield* blobs.discard(stored.id)
             return decodeBody(contentType, utf8.decode(bytes))
           }
 
-          const preview = textual ? utf8.decode(yield* blobs.readPrefix(stored.id, previewBytes)) : undefined
+          const preview = textual ? utf8.decode(yield* saving(blobs.readPrefix(stored.id, previewBytes))) : undefined
 
           return {
             [blobHandleKey]: stored.id,

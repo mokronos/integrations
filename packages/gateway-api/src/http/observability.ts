@@ -61,7 +61,8 @@ export const capture = <A, E, R>(
             : error instanceof StorageError
               ? error.message
               : "unknown"
-        const { kind, toolRan } = error instanceof GatewayStoreError ? error : { kind: undefined, toolRan: undefined }
+        const kind = error instanceof GatewayStoreError ? error.kind : undefined
+        const toolRan = error instanceof GatewayStoreError || error instanceof StorageError ? error.toolRan : undefined
         return sink.captureException(Cause.fail(error), { operation, ...whenPresent("kind", kind) }).pipe(
           Effect.andThen(currentTraceId),
           Effect.flatMap((traceId) => {

@@ -21,7 +21,7 @@ const removeLabel: HttpCall = {
   locations: { id: "path", name: "path" }
 }
 
-const upstream = (answer: () => Response) => {
+const upstream = (answer: () => Response, blobs: Layer.Layer<BlobStore> = BlobStore.temporaryLayer) => {
   const requested: Array<string> = []
   const client = HttpClient.make((request) =>
     Effect.sync(() => {
@@ -41,9 +41,7 @@ const upstream = (answer: () => Response) => {
       })
     ).pipe(
       Effect.provide(
-        OpenApiInvoker.layer.pipe(
-          Layer.provide(Layer.merge(Layer.succeed(HttpClient.HttpClient, client), BlobStore.temporaryLayer))
-        )
+        OpenApiInvoker.layer.pipe(Layer.provide(Layer.merge(Layer.succeed(HttpClient.HttpClient, client), blobs)))
       )
     )
   return { call, requested }
@@ -75,4 +73,17 @@ describe("calling an OpenAPI operation", () => {
       })
     )
   }
+
+  it.effect("says the operation ran when the file it answered with cannot be stored", () =>
+    Effect.gen(function* () {
+      const { call, requested } = upstream(
+        () => new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "application/pdf" } }),
+        BlobStore.fileLayer("/dev/null")
+      )
+      const failure = yield* Effect.flip(call({ id: "1", name: "receipt" }))
+
+      expect(requested).toHaveLength(1)
+      expect(failure).toMatchObject({ _tag: "StorageError", toolRan: "removeLabel" })
+    })
+  )
 })
