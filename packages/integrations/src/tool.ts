@@ -12,10 +12,12 @@ import {
 
 const McpCall = Schema.Struct({ kind: Schema.Literal("mcp"), tool: Schema.String })
 
+export const WireLocation = Schema.Literals(["path", "query", "header", "cookie"])
+
 export const CallParameter = Schema.Struct({
   argument: Schema.String,
   name: Schema.String,
-  location: ParameterLocation,
+  location: WireLocation,
   style: Schema.String,
   explode: Schema.Boolean,
   required: Schema.Boolean
