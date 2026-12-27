@@ -2,7 +2,9 @@ import { extractWWWAuthenticateParams } from "@modelcontextprotocol/client"
 import {
   gatewayVersion,
   isJsonObject,
+  isJsonString,
   parseJsonString,
+  property,
   whenPresent,
   whenPresentFields,
   whenPresentMap
@@ -22,6 +24,11 @@ type Stage = OAuthError["stage"]
 
 const definitiveProviderErrors = new Map<string, OAuthError["reason"]>([
   ["invalid_grant", "invalid_grant"],
+  // What Slack and GitHub call a grant that has ended.
+  ["invalid_refresh_token", "invalid_grant"],
+  ["token_revoked", "invalid_grant"],
+  ["token_expired", "invalid_grant"],
+  ["bad_refresh_token", "invalid_grant"],
   ["invalid_client", "invalid_client"],
   ["unauthorized_client", "invalid_client"],
   ["invalid_scope", "invalid_scope"],
@@ -169,6 +176,16 @@ const tokenBody =
       ...whenPresent("scope", scope === "" ? undefined : scope)
     }
   }
+
+/** Slack and GitHub refuse with 200 and an `error` in the body, which RFC 6749 answers with 400. */
+const tokenResponse = async (response: Response, keepIdToken: boolean): Promise<Response> => {
+  const normalized = await withNormalizedResponse(response, tokenBody(keepIdToken))
+  if (!normalized.ok) return normalized
+  const body = parseJsonString(await normalized.clone().text())
+  return Option.exists(body, (found) => isJsonString(property(found, "error")))
+    ? new Response(normalized.body, { status: 400, headers: normalized.headers })
+    : normalized
+}
 
 /** A secret registered without `client_secret_expires_at` never expires, which RFC 7591 spells as 0. */
 const registrationBody = (body: JsonObject): JsonObject =>
@@ -721,7 +738,7 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
         return oauth.processAuthorizationCodeResponse(
           input.server,
           client,
-          await withNormalizedResponse(response, tokenBody(input.nonce !== undefined)),
+          await tokenResponse(response, input.nonce !== undefined),
           whenPresentFields(input.nonce, (expectedNonce) => ({ expectedNonce, requireIdToken: true }))
         )
       }).pipe(Effect.withSpan("OAuth.exchange")),
@@ -744,11 +761,7 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
             ...whenPresentMap("additionalParameters", input.resource, (resource) => ({ resource }))
           }
         )
-        return oauth.processRefreshTokenResponse(
-          input.server,
-          client,
-          await withNormalizedResponse(response, tokenBody(false))
-        )
+        return oauth.processRefreshTokenResponse(input.server, client, await tokenResponse(response, false))
       }).pipe(Effect.withSpan("OAuth.refresh"))
   }
 }

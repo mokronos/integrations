@@ -1,4 +1,5 @@
 import { whenPresent } from "@integragents/contracts"
+import type { Json } from "@integragents/contracts"
 import { Effect, Schema } from "effect"
 import type { Scope } from "effect"
 
@@ -16,7 +17,9 @@ export interface FakeAuthorizationServerOptions {
   readonly resourcePath?: string
   readonly scopes?: ReadonlyArray<string>
   /** Answer token requests with this body and status instead of issuing tokens. */
-  readonly tokenFailure?: { readonly status: number; readonly body: Record<string, string> }
+  readonly tokenFailure?: { readonly status: number; readonly body: Record<string, Json> }
+  /** Answer a refresh with a token the server no longer honours this way; RFC 6749's 400 by default. */
+  readonly refusedRefresh?: { readonly status: number; readonly body: Record<string, Json> }
   /** Delay before answering refresh grants, so concurrent callers overlap. */
   readonly refreshDelayMs?: number
   /** A Slack-style `oauth.v2.access` envelope for the code exchange. */
@@ -114,7 +117,8 @@ export const fakeAuthorizationServer = (
               await Bun.sleep(options.refreshDelayMs ?? 0)
               const presented = body.get("refresh_token") ?? ""
               if (!liveRefreshTokens.delete(presented)) {
-                return Response.json({ error: "invalid_grant" }, { status: 400 })
+                const refused = options.refusedRefresh ?? { status: 400, body: { error: "invalid_grant" } }
+                return Response.json(refused.body, { status: refused.status })
               }
             }
             issued += 1
