@@ -131,7 +131,7 @@ function ConnectionRow({
           )}
           <ConfirmButton
             label="Disconnect"
-            title={`Disconnect ${connection.identityLabel ?? connection.name}?`}
+            title={`Disconnect ${connection.name}?`}
             description="The stored credential is deleted and every profile loses this connection's tools. Connecting again later starts fresh."
             confirmLabel="Disconnect"
             pendingLabel="Disconnecting…"

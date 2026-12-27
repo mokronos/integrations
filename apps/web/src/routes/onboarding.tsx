@@ -154,7 +154,7 @@ export function OnboardingRoute() {
                           className="hover:bg-accent focus-visible:ring-ring flex w-full items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left text-sm outline-none focus-visible:ring-2 disabled:opacity-50"
                         >
                           <span>
-                            <span className="font-medium">{entry.identityLabel ?? entry.name}</span>
+                            <span className="font-medium">{entry.name}</span>
                             <span className="text-muted-foreground ml-2">
                               {entry.status === "connected" ? "Connected" : "Reconnect to continue"}
                             </span>
@@ -375,8 +375,7 @@ function AccessStep({
       <div className="space-y-2">
         <h1 className="text-3xl font-semibold tracking-tight">Give it just the access it needs.</h1>
         <p className="text-muted-foreground">
-          Choose tools on {integration.name} · {connection.identityLabel ?? connection.name}. You can change these
-          choices later.
+          Choose tools on {integration.name} · {connection.name}. You can change these choices later.
         </p>
       </div>
       <Card>

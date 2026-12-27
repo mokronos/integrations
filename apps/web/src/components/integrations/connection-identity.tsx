@@ -6,14 +6,8 @@ import { Badge } from "@/components/ui/badge"
 import type { ConnectionRef, IntegrationOverview } from "@integragents/contracts"
 import { cn } from "@/lib/utils"
 
-const connectionName = (connection: ConnectionRef, integration: IntegrationOverview | undefined): string => {
-  const detail = integration?.connections.find(
-    (entry) =>
-      entry.name === connection.name &&
-      entry.owner === (connection.owner === "org" ? "org" : `user:${connection.subject ?? ""}`)
-  )
-  return detail?.identityLabel || (connection.name === "default" ? "Default connection" : connection.name)
-}
+const connectionName = (connection: ConnectionRef): string =>
+  connection.name === "default" ? "Default connection" : connection.name
 
 export function connectionForAlias(
   alias: string | null,
@@ -50,7 +44,7 @@ export function ConnectionIdentity({
           <span className="truncate font-medium">{integration?.name ?? connection.integration}</span>
         ) : null}
         <span className={cn("truncate", showIntegration && "text-muted-foreground text-xs")}>
-          {connectionName(connection, integration)}
+          {connectionName(connection)}
         </span>
       </span>
       <Badge variant="outline" className="shrink-0 text-[10px]">

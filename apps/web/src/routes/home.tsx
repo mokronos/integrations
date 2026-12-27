@@ -71,7 +71,7 @@ export function HomeRoute() {
         key: `${integration.slug}/${connection.owner}/${connection.name}`,
         integration,
         title: `${integration.name} needs you to sign in again`,
-        detail: connection.identityLabel ?? connection.name
+        detail: connection.name
       }))
   )
   const waiting = pending.data ?? []

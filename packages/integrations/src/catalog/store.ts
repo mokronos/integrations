@@ -43,8 +43,6 @@ export const ConnectionRecord = Schema.Struct({
   name: ConnectionName,
   template: AuthTemplateSlug,
   provider: Schema.String,
-  identityLabel: Schema.optional(Schema.String),
-  description: Schema.optional(Schema.String),
   oauthClient: Schema.optional(Schema.String),
   oauthClientOwner: Schema.optional(ConnectionOwner),
   oauthScope: Schema.optional(Schema.String),
@@ -158,8 +156,6 @@ const decodeConnectionRow = (row: SqlRow) =>
     name: text(row, "name"),
     template: text(row, "template"),
     provider: text(row, "provider"),
-    ...whenPresent("identityLabel", optionalText(row, "identity_label")),
-    ...whenPresent("description", optionalText(row, "description")),
     ...whenPresent("oauthClient", optionalText(row, "oauth_client")),
     ...whenPresent("oauthClientOwner", optionalText(row, "oauth_client_owner")),
     ...whenPresent("oauthScope", optionalText(row, "oauth_scope")),
@@ -507,15 +503,12 @@ export class CatalogStore extends Context.Service<
       const putConnection = Effect.fn("CatalogStore.putConnection")((record: ConnectionRecord) =>
         write({
           sql: `INSERT INTO connection
-                    (owner, integration, name, template, provider, identity_label,
-                     description, oauth_client, oauth_client_owner, oauth_scope,
-                     reconnect_reason, created_at)
-                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    (owner, integration, name, template, provider, oauth_client,
+                     oauth_client_owner, oauth_scope, reconnect_reason, created_at)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                   ON CONFLICT(owner, integration, name) DO UPDATE SET
                     template = excluded.template,
                     provider = excluded.provider,
-                    identity_label = excluded.identity_label,
-                    description = excluded.description,
                     oauth_client = excluded.oauth_client,
                     oauth_client_owner = excluded.oauth_client_owner,
                     oauth_scope = excluded.oauth_scope,
@@ -526,8 +519,6 @@ export class CatalogStore extends Context.Service<
             record.name,
             record.template,
             record.provider,
-            nullable(record.identityLabel),
-            nullable(record.description),
             nullable(record.oauthClient),
             nullable(record.oauthClientOwner),
             nullable(record.oauthScope),

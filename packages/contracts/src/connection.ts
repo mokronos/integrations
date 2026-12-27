@@ -9,8 +9,6 @@ export const Connection = Schema.Struct({
   template: Schema.String,
   address: Schema.String,
   provider: Schema.String,
-  identityLabel: Schema.optional(Schema.NullOr(Schema.String)),
-  description: Schema.optional(Schema.NullOr(Schema.String)),
   oauthClient: Schema.optional(Schema.NullOr(Schema.String)),
   oauthClientOwner: Schema.optional(Schema.NullOr(ConnectionOwner)),
   oauthScope: Schema.optional(Schema.NullOr(Schema.String)),
