@@ -6,7 +6,8 @@ import { CatalogStore } from "../catalog/store.ts"
 import type { ClientAuthMethod, ConnectionRecord, OAuthClientRecord, OAuthClientReference } from "../catalog/store.ts"
 import { AuthTemplateSlug, OAuthClientSlug, OAuthState } from "../catalog/ids.ts"
 import type { Egress } from "../egress/egress.ts"
-import { OAuthError, StorageError } from "../errors.ts"
+import { OAuthError } from "../errors.ts"
+import type { StorageError } from "../errors.ts"
 import {
   connectionCredentialKey,
   CredentialStore,
@@ -114,7 +115,7 @@ export class OAuthFlows extends Context.Service<
       options: RegisterClientOptions
     ) => Effect.Effect<OAuthClientSlug, OAuthError | StorageError>
     /** Records a client the gateway did not register itself: one a person created, or its metadata document. */
-    readonly saveClient: (options: SaveClientOptions) => Effect.Effect<OAuthClientSlug, StorageError>
+    readonly saveClient: (options: SaveClientOptions) => Effect.Effect<OAuthClientSlug, OAuthError | StorageError>
     /**
      * Forgets a client and its secret. Connections authorized through it, like those of a client replaced under a new
      * client id, need authorizing again: the provider issued their grants to a client the gateway no longer holds.
@@ -285,7 +286,7 @@ export class OAuthFlows extends Context.Service<
         const record = yield* clientRecord({
           ...options,
           tokenAuthMethod: options.tokenAuthMethod ?? suppliedAuthMethod(options.setup.server, secret !== undefined)
-        }).pipe(Effect.mapError((cause) => new StorageError({ message: cause.detail })))
+        })
         yield* putClient(record)
         const key = oauthClientCredentialKey(options.owner, options.slug)
         yield* secret === undefined ? credentials.remove(key) : credentials.set(key, secret)

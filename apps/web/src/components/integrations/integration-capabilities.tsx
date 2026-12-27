@@ -220,17 +220,6 @@ export function IntegrationCapabilities({ integration }: { readonly integration:
         </CardHeader>
         <CardContent>
           <TabsContent value="tools" className="space-y-2">
-            {integration.toolError === undefined ? null : (
-              <Alert variant="destructive">
-                <AlertTitle>Could not refresh tools</AlertTitle>
-                <AlertDescription>
-                  <p>
-                    <span className="font-medium">Stopped at:</span> Reading tools from the live endpoint
-                  </p>
-                  <p>{integration.toolError}</p>
-                </AlertDescription>
-              </Alert>
-            )}
             <Listing
               items={tools}
               render={(tool) => <ToolCard key={tool.address} tool={tool} />}

@@ -103,9 +103,6 @@ const decodeTyped = Schema.decodeUnknownOption(Typed)
 
 const rejected = (rejection: WebhookRejection, detail: string) => new WebhookRejected({ rejection, detail })
 
-const secretKey = (secret: WebhookSecret): Uint8Array =>
-  Result.getOrElse(Base64.decode(secret.slice(webhookSecretPrefix.length)), () => new Uint8Array())
-
 /** `v1,<base64 HMAC-SHA256(secret, "<id>.<timestamp>." + body)>`, as Standard Webhooks signs. */
 export const webhookSignature = (
   secret: WebhookSecret,
@@ -113,7 +110,7 @@ export const webhookSignature = (
   timestamp: string,
   body: Uint8Array | string
 ): string => {
-  const mac = createHmac("sha256", secretKey(secret))
+  const mac = createHmac("sha256", Result.getOrThrow(Base64.decode(secret.slice(webhookSecretPrefix.length))))
   mac.update(utf8Bytes(`${webhookId}.${timestamp}.`))
   mac.update(Predicate.isString(body) ? utf8Bytes(body) : body)
   return `v1,${mac.digest("base64")}`
@@ -141,10 +138,7 @@ const signingSecret = (
 ): Option.Option<WebhookSecret> =>
   Option.fromNullishOr(
     secrets.find((secret) => {
-      const expected = Result.getOrElse(
-        Base64.decode(webhookSignature(secret, webhookId, timestamp, body).slice(3)),
-        () => new Uint8Array()
-      )
+      const expected = Result.getOrThrow(Base64.decode(webhookSignature(secret, webhookId, timestamp, body).slice(3)))
       // Every presented signature is compared, so how long this takes says nothing about which matched.
       return presented.map((signature) => sameBytes(signature, expected)).includes(true)
     })

@@ -286,6 +286,22 @@ describe("refresh", () => {
 })
 
 describe("clients", () => {
+  it.effect("says why a provider without endpoints cannot take a client", () =>
+    Effect.gen(function* () {
+      const oauth = yield* OAuthFlows
+      const setup: OAuthSetup = {
+        server: { issuer: "https://login.example.com" },
+        resource: undefined,
+        scopes: [],
+        discovered: true
+      }
+      const refused = yield* Effect.flip(
+        oauth.saveClient({ owner: "org", slug, integration, setup, clientId: "manual" })
+      )
+      expect(refused).toMatchObject({ _tag: "OAuthError", stage: "register", reason: "unsupported" })
+    }).pipe(Effect.provide(services))
+  )
+
   const change = {
     "a new secret": (oauth: OAuthFlows["Service"], setup: OAuthSetup, clientId: string) =>
       oauth.saveClient({ owner: "org", slug, integration, setup, clientId, clientSecret: "rotated" }),

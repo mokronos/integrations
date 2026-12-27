@@ -5,16 +5,27 @@ import { CatalogStore } from "../src/catalog/store.ts"
 import { classify } from "../src/classify.ts"
 import { Egress } from "../src/egress/egress.ts"
 import { defaultUrlPolicy } from "../src/egress/url-policy.ts"
+import { StorageError } from "../src/errors.ts"
 import { McpClient } from "../src/mcp/client.ts"
 import { SpecCache } from "../src/openapi/cache.ts"
 import { temporarySqlLayer } from "../src/runtime.ts"
 import { Database } from "../src/storage/database.ts"
 
-const services = Layer.mergeAll(McpClient.layer, SpecCache.layer).pipe(
-  Layer.provideMerge(CatalogStore.layer),
-  Layer.provideMerge(Layer.mergeAll(Database.layer, Egress.layer(defaultUrlPolicy))),
-  Layer.provide(temporarySqlLayer)
-)
+const servicesOver = (catalog: typeof CatalogStore.layer) =>
+  Layer.mergeAll(McpClient.layer, SpecCache.layer).pipe(
+    Layer.provideMerge(catalog),
+    Layer.provideMerge(Layer.mergeAll(Database.layer, Egress.layer(defaultUrlPolicy))),
+    Layer.provide(temporarySqlLayer)
+  )
+const services = servicesOver(CatalogStore.layer)
+
+const unreadableDocuments = Layer.effect(
+  CatalogStore,
+  Effect.map(CatalogStore, (store) => ({
+    ...store,
+    findSpecDocument: () => Effect.fail(new StorageError({ message: "disk I/O error" }))
+  }))
+).pipe(Layer.provide(CatalogStore.layer))
 
 /** A server that takes every request and never answers; `arrived` completes once a request of `method` reaches it. */
 const silentServer = (method: string) =>
@@ -38,12 +49,12 @@ const silentServer = (method: string) =>
     return { url: `http://127.0.0.1:${server.port}`, arrived }
   })
 
+const refusal = (url: string) => Effect.flip(Effect.catchTag(classify(url), "StorageError", Effect.die))
+
 describe("detecting an integration", () => {
   it.live("asks for the scheme a URL leaves out instead of probing it", () =>
     Effect.gen(function* () {
-      const failures = yield* Effect.forEach(["tasks.example.com/mcp", "localhost:8080/mcp"], (url) =>
-        Effect.flip(classify(url))
-      )
+      const failures = yield* Effect.forEach(["tasks.example.com/mcp", "localhost:8080/mcp"], (url) => refusal(url))
       expect(failures.map((failure) => [failure.reason, failure.hint])).toEqual([
         ["no-scheme", "Did you mean https://tasks.example.com/mcp?"],
         ["no-scheme", "Did you mean https://localhost:8080/mcp?"]
@@ -68,7 +79,7 @@ describe("detecting an integration", () => {
         "https://alice:hunt/hunter2@tasks.example.com/mcp",
         "ftp://alice:hunter2@tasks.example.com/mcp"
       ]
-      const failures = yield* Effect.forEach(typed, (url) => Effect.flip(classify(url)))
+      const failures = yield* Effect.forEach(typed, refusal)
 
       expect(failures.map(({ reason, url }) => [reason, url])).toEqual([
         ["not-recognized", `http://${host}/mcp?api_key=redacted`],
@@ -85,10 +96,23 @@ describe("detecting an integration", () => {
     }).pipe(Effect.provide(services))
   )
 
+  it.live("says that the database failed rather than that the document is no specification", () =>
+    Effect.gen(function* () {
+      const server = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("no", { status: 404 }) })
+        ),
+        (running) => Effect.sync(() => void running.stop(true))
+      )
+      const failure = yield* Effect.flip(classify(`http://127.0.0.1:${server.port}/openapi.json`))
+      expect(failure._tag).toBe("StorageError")
+    }).pipe(Effect.provide(servicesOver(unreadableDocuments)))
+  )
+
   it.effect("gives up on a server that never answers once the connect timeout passes, without trying OpenAPI too", () =>
     Effect.gen(function* () {
       const silent = yield* silentServer("POST")
-      const classifying = yield* Effect.forkChild(Effect.flip(classify(`${silent.url}/mcp`)))
+      const classifying = yield* Effect.forkChild(refusal(`${silent.url}/mcp`))
       yield* Deferred.await(silent.arrived)
 
       yield* TestClock.adjust("30 seconds")
@@ -113,7 +137,7 @@ describe("detecting an integration", () => {
       yield* TestClock.adjust("30 seconds")
       const failure = yield* Fiber.join(compiling)
 
-      expect(failure.detail).toBe("the server did not answer in time")
+      expect(failure).toMatchObject({ _tag: "SpecError", detail: "the server did not answer in time" })
     }).pipe(Effect.provide(services))
   )
 })
