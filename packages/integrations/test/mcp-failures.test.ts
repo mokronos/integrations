@@ -133,7 +133,7 @@ const legacySse = serve(
 )
 
 /** A 2025-era server with sessions; `forget` drops them the way a restart does. */
-const sessionful = Effect.gen(function* () {
+const sessionful = Effect.fnUntraced(function* (unknownSession: (id: JsonRpcRequest["id"]) => Response) {
   const sessions = new Set<string>()
   const opened: Array<string> = []
   const served = yield* serve((request, body) => {
@@ -150,7 +150,7 @@ const sessionful = Effect.gen(function* () {
       }
       return Response.json({ jsonrpc: "2.0", id: message.id, result }, { headers: { "mcp-session-id": session } })
     }
-    if (!sessions.has(request.headers.get("mcp-session-id") ?? "")) return new Response(null, { status: 404 })
+    if (!sessions.has(request.headers.get("mcp-session-id") ?? "")) return unknownSession(message.id)
     return message.method === "tools/call"
       ? Response.json({
           jsonrpc: "2.0",
@@ -271,9 +271,16 @@ describe("MCP upstream failures", () => {
     }).pipe(Effect.provide(services))
   )
 
-  it.live("keeps a session for the next call with the same credential, and replaces one the server forgot", () =>
+  it.live.each([
+    ["nothing more", () => new Response(null, { status: 404 })],
+    [
+      "a JSON-RPC error",
+      (id: JsonRpcRequest["id"]) =>
+        Response.json({ jsonrpc: "2.0", id, error: { code: -32001, message: "Session not found" } }, { status: 404 })
+    ]
+  ] as const)("keeps a session for the next call, and replaces one the server forgot with a 404 and %s", ([, answer]) =>
     Effect.gen(function* () {
-      const running = yield* sessionful
+      const running = yield* sessionful(answer)
       const mcp = yield* McpClient
       const call = (token: string) =>
         mcp
@@ -307,6 +314,51 @@ describe("MCP upstream failures", () => {
 
       expect(fixture.userAgents.length).toBeGreaterThan(1)
       expect(new Set(fixture.userAgents)).toEqual(new Set(["integrations-gateway"]))
+    }).pipe(Effect.provide(services))
+  )
+
+  it.live.each([
+    ["plain text", () => new Response("Invalid session ID", { status: 400 })],
+    ["JSON of its own", () => Response.json({ error: "unknown method" }, { status: 400 })],
+    ["a page", () => new Response("<html></html>", { headers: { "content-type": "text/html" } })]
+  ] as const)("adds an older server that answers server/discover with %s", ([, answer]) =>
+    Effect.gen(function* () {
+      const { endpoint } = yield* serve((request, body) => {
+        if (request.method !== "POST" || Option.isNone(body)) return new Response(null, { status: 404 })
+        const { id, method } = body.value
+        if (method === "server/discover") return answer()
+        if (method !== "initialize") return new Response(null, { status: 202 })
+        const result = {
+          protocolVersion: "2025-06-18",
+          capabilities: { tools: {} },
+          serverInfo: { name: "Older", version: "1" }
+        }
+        return Response.json({ jsonrpc: "2.0", id, result })
+      })
+      const found = yield* Effect.flatMap(McpClient, (mcp) => mcp.probe(endpoint))
+      expect({ era: found.era, serverName: found.serverName }).toEqual({ era: "legacy", serverName: "Older" })
+    }).pipe(Effect.provide(services))
+  )
+
+  it.live("does not add a protected server while its OAuth metadata is down", () =>
+    Effect.gen(function* () {
+      const { endpoint } = yield* serve((request, _body, origin) => {
+        const path = new URL(request.url).pathname
+        if (path.startsWith("/.well-known/oauth-protected-resource")) {
+          return Response.json({ resource: `${origin}/mcp`, authorization_servers: [origin] })
+        }
+        return new Response(null, { status: path === "/mcp" ? 401 : 503 })
+      })
+      const failed = yield* failureOf(Effect.flatMap(McpClient, (mcp) => mcp.probe(endpoint)))
+      expect(failed.reason).toBe("unavailable")
+    }).pipe(Effect.provide(services))
+  )
+
+  it.live("adds a protected server that publishes no OAuth metadata", () =>
+    Effect.gen(function* () {
+      const { endpoint } = yield* answering(() => new Response(null, { status: 401 }))
+      const found = yield* Effect.flatMap(McpClient, (mcp) => mcp.probe(endpoint))
+      expect({ auth: found.requiresAuthentication, oauth: found.requiresOAuth }).toEqual({ auth: true, oauth: false })
     }).pipe(Effect.provide(services))
   )
 
