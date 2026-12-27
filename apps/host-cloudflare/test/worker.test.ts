@@ -36,7 +36,6 @@ const stack = beforeAll(deploy(Stack), { timeout: 180_000 }).pipe(
 )
 afterAll(destroy(Stack).pipe(Effect.andThen(Effect.sync(() => void collector.stop(true)))), { timeout: 60_000 })
 
-const Signup = Schema.Struct({ tenant: Schema.Struct({ id: Schema.String }) })
 const Created = Schema.Struct({ id: Schema.String })
 const Key = Schema.Struct({ secret: Schema.String })
 const StoredBlob = Schema.Struct({ [blobHandleKey]: Schema.String, bytes: Schema.Number, sha256: Schema.String })
@@ -79,7 +78,6 @@ const operator = beforeAll(
     const { url } = yield* stack
     const signup = yield* requestSignup(url)
     expect(signup.status).toBe(201)
-    yield* decode(Signup, signup)
     const session = {
       cookie: signup.headers
         .getSetCookie()

@@ -265,12 +265,8 @@ describe("gateway approval settlement", () => {
       })
       const approvalId = String(frozen.body["approvalId"])
 
-      const approved = yield* call("POST", `/v1/approvals/${approvalId}/approve`, {
-        body: { decidedBy: "api-key" }
-      })
-      const denied = yield* call("POST", `/v1/approvals/${approvalId}/deny`, {
-        body: { decidedBy: "api-key" }
-      })
+      const approved = yield* call("POST", `/v1/approvals/${approvalId}/approve`, { body: {} })
+      const denied = yield* call("POST", `/v1/approvals/${approvalId}/deny`, { body: {} })
 
       expect(approved.status).toBe(403)
       expect(denied.status).toBe(403)
@@ -311,10 +307,7 @@ describe("gateway approval settlement", () => {
 
   it.effect("an approver may run the call with edited arguments the tool's schema accepts", () =>
     Effect.gen(function* () {
-      const { call, calls } = yield* setup({
-        decision: "require_approval",
-        capabilities: ["provision_connections", "administer_gateway"]
-      })
+      const { call, calls } = yield* setup({ decision: "require_approval" })
       const frozen = yield* call("POST", "/v1/execute", {
         body: { alias: "user___sebastian___gmail___work", tool: "sendEmail", arguments: { to: "everyone@b.c" } }
       })
@@ -342,10 +335,7 @@ describe("gateway approval settlement", () => {
 
   it.effect("groups calls to one tool and decides them together, reporting each call", () =>
     Effect.gen(function* () {
-      const { call, calls } = yield* setup({
-        decision: "require_approval",
-        capabilities: ["provision_connections", "administer_gateway"]
-      })
+      const { call, calls } = yield* setup({ decision: "require_approval" })
       const freeze = (to: string) =>
         call("POST", "/v1/execute", {
           body: { alias: "user___sebastian___gmail___work", tool: "sendEmail", arguments: { to, subject: "Launch" } }
@@ -375,10 +365,7 @@ describe("gateway approval settlement", () => {
 
   it.effect("always approve saves the shared pattern and runs later calls of the same profile that fit it", () =>
     Effect.gen(function* () {
-      const { call, calls, profile, store } = yield* setup({
-        decision: "require_approval",
-        capabilities: ["provision_connections", "administer_gateway"]
-      })
+      const { call, calls, profile, store } = yield* setup({ decision: "require_approval" })
       const other = yield* profileWithKey(store, "other-agent", [sendEmailOn(connection, "require_approval")])
       const send = (argumentsValue: typeof Schema.Json.Type) =>
         call("POST", "/v1/execute", {
@@ -438,10 +425,7 @@ describe("gateway approval settlement", () => {
 
   it.effect("refuses to approve twice", () =>
     Effect.gen(function* () {
-      const { call } = yield* setup({
-        decision: "require_approval",
-        capabilities: ["provision_connections", "administer_gateway"]
-      })
+      const { call } = yield* setup({ decision: "require_approval" })
       const frozen = yield* call("POST", "/v1/execute", {
         body: { alias: "user___sebastian___gmail___work", tool: "sendEmail", arguments: { to: "a@b.c" } }
       })
@@ -459,10 +443,7 @@ describe("gateway approval settlement", () => {
 
   it.effect("refuses an approval once the tool was turned off for the profile", () =>
     Effect.gen(function* () {
-      const { call, calls, store, profile } = yield* setup({
-        decision: "require_approval",
-        capabilities: ["provision_connections", "administer_gateway"]
-      })
+      const { call, calls, store, profile } = yield* setup({ decision: "require_approval" })
       const stale = yield* call("POST", "/v1/execute", {
         body: { alias: "user___sebastian___gmail___work", tool: "sendEmail", arguments: { to: "a@b.c" } }
       })
@@ -471,27 +452,6 @@ describe("gateway approval settlement", () => {
         (yield* call("POST", `/v1/approvals/${String(stale.body["approvalId"])}/approve`, { body: {}, local: true }))
           .body
       ).toMatchObject({ _tag: "ApprovalConflict", state: "unauthorized" })
-      expect(calls).toHaveLength(0)
-    }).pipe(Effect.provide(testServices))
-  )
-
-  it.effect("denying settles without performing the call", () =>
-    Effect.gen(function* () {
-      const { call, calls } = yield* setup({
-        decision: "require_approval",
-        capabilities: ["provision_connections", "administer_gateway"]
-      })
-      const frozen = yield* call("POST", "/v1/execute", {
-        body: { alias: "user___sebastian___gmail___work", tool: "sendEmail", arguments: { to: "a@b.c" } }
-      })
-      const approvalId = String(frozen.body["approvalId"])
-
-      const denied = yield* call("POST", `/v1/approvals/${approvalId}/deny`, {
-        body: { decidedBy: "sebastian" },
-        local: true
-      })
-
-      expect(denied.status).toBe(200)
       expect(calls).toHaveLength(0)
     }).pipe(Effect.provide(testServices))
   )

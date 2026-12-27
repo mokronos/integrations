@@ -20,23 +20,14 @@ import {
   ToolName
 } from "./gateway.ts"
 import type { ConnectionRef, ProfileId } from "./gateway.ts"
-import { rawMcp } from "./http-support.ts"
+import { JsonBody, mcpText, rawMcp } from "./http-support.ts"
+import { idleOAuthSessions } from "./stubs.ts"
 
-const JsonBody = Schema.Record(Schema.String, Schema.Json)
-const ToolText = Schema.Struct({
-  content: Schema.Array(Schema.Struct({ type: Schema.String, text: Schema.optional(Schema.String) })),
-  isError: Schema.optional(Schema.Boolean)
-})
 const RoundResult = Schema.Struct({
   resultType: Schema.Literal("input_required"),
   inputRequests: Schema.Record(Schema.String, Schema.Json),
   requestState: Schema.String
 })
-
-const textOf = (result: typeof ToolText.Encoded) =>
-  Schema.decodeUnknownSync(ToolText)(result)
-    .content.map((block) => block.text ?? "")
-    .join("")
 
 /** A 2026-07-28 server whose `greet` asks for a name before it answers, as `input_required` rounds do. */
 const upstreamServer = Effect.acquireRelease(
@@ -100,16 +91,7 @@ const setup = Effect.fnUntraced(function* (decision: "allow" | "require_approval
     store,
     integrationServices: services,
     retentionDays: 30,
-    oauth: {
-      start: () => Effect.die(new Error("not used")),
-      provideClient: () => Effect.sync((): undefined => undefined),
-      get: () => Effect.sync((): undefined => undefined),
-      authorizeByState: () => Effect.sync((): undefined => undefined),
-      captureTools: (session) => Effect.succeed(session),
-      completeByState: () => Effect.sync((): undefined => undefined),
-      latest: () => Effect.succeed(undefined),
-      stop: () => Effect.void
-    }
+    oauth: idleOAuthSessions
   })
   const keyFor = Effect.fnUntraced(function* (profileId: ProfileId) {
     const key = yield* generateApiKey
@@ -238,7 +220,7 @@ describe("relaying an upstream server's input requests", () => {
 
         const result = yield* Effect.promise(() => client.callTool({ name: tool, arguments: { who: "w" } }))
 
-        expect(textOf(result)).toContain("hello Ada, from w (asked-for-w)")
+        expect(mcpText(result)).toContain("hello Ada, from w (asked-for-w)")
         expect(asked).toEqual(["Your name?"])
         expect(upstream.runs).toEqual([{ who: "w" }, { who: "w" }])
         expect((yield* store.listAudit(defaultTenantId, {})).map((record) => [record.tool, record.outcome])).toEqual([
@@ -261,7 +243,7 @@ describe("relaying an upstream server's input requests", () => {
 
         const result = yield* Effect.promise(() => client.callTool({ name: tool, arguments: { who: "w" } }))
 
-        expect(textOf(result)).toContain("hello Ada")
+        expect(mcpText(result)).toContain("hello Ada")
         expect(asked).toEqual([expect.stringContaining("Approve org___greeter___default.greet?"), "Your name?"])
         expect(upstream.runs).toEqual([{ who: "w" }, { who: "w" }])
         const audit = yield* store.listAudit(defaultTenantId, {})
@@ -300,10 +282,8 @@ describe("relaying an upstream server's input requests", () => {
             requestState: attempt.requestState
           }
           const refused = yield* Effect.promise(() => client.callTool(retry, { allowInputRequired: true }))
-          expect(Schema.decodeUnknownSync(ToolText)(refused).isError).toBe(true)
-          expect(textOf(Schema.decodeUnknownSync(ToolText)(refused))).toContain(
-            "Invalid requestState: it does not belong to this call"
-          )
+          expect(refused.isError).toBe(true)
+          expect(mcpText(refused)).toContain("Invalid requestState: it does not belong to this call")
         }
         expect(upstream.runs).toEqual([{ who: "w" }])
       })
@@ -317,11 +297,9 @@ describe("relaying an upstream server's input requests", () => {
         const fallback = "Only an MCP client that supports elicitation (protocol 2026-07-28) can answer it"
 
         const formless = yield* mcpClient(handle, secret, { elicitation: false })
-        const overMcp = Schema.decodeUnknownSync(ToolText)(
-          yield* Effect.promise(() => formless.callTool({ name: tool, arguments: { who: "w" } }))
-        )
+        const overMcp = yield* Effect.promise(() => formless.callTool({ name: tool, arguments: { who: "w" } }))
         expect(overMcp.isError).toBe(true)
-        expect(textOf(overMcp)).toContain(fallback)
+        expect(mcpText(overMcp)).toContain(fallback)
         expect(upstream.runs).toEqual([{ who: "w" }])
       })
     ).pipe(Effect.provide(testServices))

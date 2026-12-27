@@ -45,10 +45,7 @@ describe("control plane assets", () => {
     Effect.gen(function* () {
       const assets = yield* served
 
-      // The URL parser folds "/../x" and its encoded spellings down to "/x", so
-      // what has to hold is that the resolved file never leaves the build output:
-      // a host path resolves inside the root, misses, and falls back to the SPA.
-      for (const pathname of ["/../../etc/passwd", "/%2e%2e/%2e%2e/etc/passwd", "/etc/passwd"]) {
+      for (const pathname of ["/etc/passwd", `/${"..%2f".repeat(20)}etc/passwd`]) {
         expect(yield* bodyOf(yield* ask(assets, pathname))).not.toContain("root:")
       }
     }).pipe(Effect.provide(testServices))

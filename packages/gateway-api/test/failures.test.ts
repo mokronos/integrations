@@ -1,22 +1,15 @@
 import { makeGatewayEvents } from "@integragents/gateway-core"
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Layer, Schema, Tracer } from "effect"
+import { Effect, Layer, Tracer } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { whenPresent, whenPresentMap } from "@integragents/contracts"
 import { McpError, SpecError } from "@integragents/integrations"
 import { recordingTracer } from "@integragents/observability"
 import { createGatewayHandler, defaultTenantId, generateApiKey, GatewayStoreError, newProfileId } from "./gateway.ts"
 import type { GatewayStore } from "./gateway.ts"
-import { stubIntegrationsContext } from "./stubs.ts"
+import { bodyOf } from "./http-support.ts"
+import { idleOAuthSessions, stubIntegrationsContext } from "./stubs.ts"
 import { gatewayStore, testServices } from "./fixtures.ts"
-
-const JsonBody = Schema.Record(Schema.String, Schema.Json)
-
-const bodyOf = (response: Response) =>
-  Effect.map(
-    Effect.promise(() => response.json()),
-    Schema.decodeUnknownSync(JsonBody)
-  )
 
 const driverFailure = "SQLITE_BUSY: database is locked at /srv/secrets/gateway.sqlite"
 
@@ -79,16 +72,7 @@ const setup = Effect.fnUntraced(function* (
     ...whenPresentMap("errorCapture", options.errorCapture, (sink) => ({
       captureException: (_cause, context) => Effect.sync(() => sink(context.operation))
     })),
-    oauth: {
-      start: () => Effect.die(new Error("not used")),
-      provideClient: () => Effect.sync((): undefined => undefined),
-      get: () => Effect.sync((): undefined => undefined),
-      authorizeByState: () => Effect.sync((): undefined => undefined),
-      captureTools: (session) => Effect.succeed(session),
-      completeByState: () => Effect.sync((): undefined => undefined),
-      latest: () => Effect.succeed(undefined),
-      stop: () => Effect.void
-    }
+    oauth: idleOAuthSessions
   })
 
   const call = (method: string, pathname: string, body?: string) =>

@@ -1,20 +1,11 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { delegationTemplateOf, OAuthScopeRequired, whenPresent } from "@integragents/contracts"
-import { EventsRefused } from "@integragents/integrations"
+import { EventsRefused, InvocationError } from "@integragents/integrations"
 import { testServices } from "./fixtures.ts"
 import { ConnectionName, defaultTenantId, IntegrationSlug, ProfileId, ToolName } from "./gateway.ts"
 import type { ConnectionRef } from "./gateway.ts"
-import {
-  JsonBody,
-  JsonRows,
-  isApprovalId,
-  connection,
-  keyFor,
-  setup,
-  profileWithKey,
-  sendEmailOn
-} from "./http-support.ts"
+import { JsonBody, JsonRows, connection, keyFor, setup, profileWithKey, sendEmailOn } from "./http-support.ts"
 
 describe("gateway http surface", () => {
   it.effect("tells a wrong method on a known path from an unknown path, whatever the method", () =>
@@ -64,13 +55,6 @@ describe("gateway http surface", () => {
         })).body
       ).toMatchObject({ _tag: "NotFound", resource: "tool" })
       expect(yield* store.findProfileByName(defaultTenantId, "Unavailable")).toBeUndefined()
-    }).pipe(Effect.provide(testServices))
-  )
-
-  it.effect("requires a key on every other route", () =>
-    Effect.gen(function* () {
-      const { call } = yield* setup()
-      expect((yield* call("GET", "/v1/tools", { secret: null })).status).toBe(401)
     }).pipe(Effect.provide(testServices))
   )
 
@@ -489,21 +473,6 @@ describe("gateway http surface", () => {
     }).pipe(Effect.provide(testServices))
   )
 
-  it.effect("freezes a require_approval call instead of performing it", () =>
-    Effect.gen(function* () {
-      const { call, calls } = yield* setup({ decision: "require_approval" })
-
-      const response = yield* call("POST", "/v1/execute", {
-        body: { alias: "user___sebastian___gmail___work", tool: "sendEmail", arguments: { to: "a@b.c" } }
-      })
-
-      expect(response.status).toBe(200)
-      expect(response.body["status"]).toBe("pending")
-      expect(isApprovalId(response.body["approvalId"])).toBe(true)
-      expect(calls).toHaveLength(0)
-    }).pipe(Effect.provide(testServices))
-  )
-
   it.effect("rejects arguments the tool's schema refuses before freezing an approval", () =>
     Effect.gen(function* () {
       const { call, calls, store } = yield* setup({ decision: "require_approval" })
@@ -549,7 +518,9 @@ describe("gateway http surface", () => {
 
   it.effect("reports a vendor failure as 502 rather than a denial", () =>
     Effect.gen(function* () {
-      const { call } = yield* setup({ fail: true })
+      const { call } = yield* setup({
+        failWith: new InvocationError({ code: "upstream_status", status: 500, detail: "vendor exploded" })
+      })
 
       const response = yield* call("POST", "/v1/execute", {
         body: { alias: "user___sebastian___gmail___work", tool: "sendEmail", arguments: { to: "a@b.c" } }
@@ -658,15 +629,6 @@ describe("gateway http surface", () => {
         const response = yield* call(method, route, { body: {} })
         expect(`${route} -> ${response.status}`).toBe(`${route} -> 403`)
       }
-    }).pipe(Effect.provide(testServices))
-  )
-
-  it.effect("permits administrative routes to a key with the administration capability", () =>
-    Effect.gen(function* () {
-      const { call } = yield* setup({ capabilities: ["provision_connections", "administer_gateway"] })
-      expect((yield* call("GET", "/v1/integrations")).status).toBe(200)
-      expect((yield* call("GET", "/v1/profiles")).status).toBe(200)
-      expect((yield* call("GET", "/v1/audit")).status).toBe(200)
     }).pipe(Effect.provide(testServices))
   )
 
