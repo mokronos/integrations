@@ -1,4 +1,4 @@
-import { buildRequest } from "./request.ts"
+import { buildRequest, dotSegmentArguments } from "./request.ts"
 import { Context, Effect, Layer, Option, Schema, Stream } from "effect"
 import { HttpClient, HttpClientRequest } from "effect/http"
 import { describeCause, InvocationError, SpecError, StorageError } from "../errors.ts"
@@ -203,6 +203,15 @@ export class OpenApiInvoker extends Context.Service<
               code: "missing_argument",
               detail: `${call.tool} requires: ${missing.join(", ")}`,
               arguments: missing
+            })
+          }
+
+          const leavingPath = dotSegmentArguments(call.call, split.parameters)
+          if (leavingPath.length > 0) {
+            return yield* new InvocationError({
+              code: "invalid_argument",
+              detail: `${call.tool} cannot use "." or ".." in its path: ${leavingPath.join(", ")}`,
+              arguments: leavingPath
             })
           }
 

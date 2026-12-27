@@ -136,6 +136,30 @@ const encodeBody = (call: HttpCall, body: Json): Option.Option<RequestBody> => {
   })
 }
 
+const expandPath = (call: HttpCall, template: string, parameters: Readonly<Record<string, Json>>): string =>
+  template.replace(/\{([^{}]+)\}/g, (whole, name: string) => {
+    const parameter = call.parameters.find((candidate) => candidate.location === "path" && candidate.name === name)
+    const value = parameter === undefined ? undefined : parameters[parameter.argument]
+    if (parameter === undefined || value === undefined) return whole
+    return pathSegment(parameter, value)
+  })
+
+const dotSegment = /^(?:\.|%2e){1,2}$/i
+
+/** The arguments that would make a segment of the path `.` or `..`, which a URL resolves to another path. */
+export const dotSegmentArguments = (
+  call: HttpCall,
+  parameters: Readonly<Record<string, Json>>
+): ReadonlyArray<string> =>
+  call.path
+    .split("/")
+    .filter((segment) => dotSegment.test(expandPath(call, segment, parameters)))
+    .flatMap((segment) =>
+      call.parameters
+        .filter(({ location, name }) => location === "path" && segment.includes(`{${name}}`))
+        .map(({ argument }) => argument)
+    )
+
 export interface BuildRequestOptions {
   readonly call: HttpCall
   readonly server: string
@@ -148,12 +172,7 @@ export const buildRequest = (options: BuildRequestOptions): BuiltRequest => {
   const declared = new Map(call.parameters.map((parameter) => [parameter.argument, parameter]))
   const base = options.server.replace(/\/+$/, "")
 
-  const path = call.path.replace(/\{([^{}]+)\}/g, (whole, name: string) => {
-    const parameter = call.parameters.find((candidate) => candidate.location === "path" && candidate.name === name)
-    const value = parameter === undefined ? undefined : options.parameters[parameter.argument]
-    if (parameter === undefined || value === undefined) return whole
-    return pathSegment(parameter, value)
-  })
+  const path = expandPath(call, call.path, options.parameters)
 
   const query = new URLSearchParams()
   const headers: Record<string, string> = {}
