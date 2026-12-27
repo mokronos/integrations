@@ -10,15 +10,7 @@ import {
 } from "../domain.ts"
 import type { OAuthGrantView, Profile } from "../domain.ts"
 import { OAuthSecretHash, OAuthTokenKind } from "../authorization-server.ts"
-import type {
-  OAuthActor,
-  OAuthApplication,
-  OAuthAuthorizationCode,
-  OAuthAuthorizationRequest,
-  OAuthDeviceRequest,
-  OAuthGrant,
-  OAuthToken
-} from "../authorization-server.ts"
+import type { OAuthActor } from "../authorization-server.ts"
 import { JsonText, millis, Millis, NullableMillis } from "./columns.ts"
 import { requireProfile } from "./profiles.ts"
 import { now, operation, stored } from "./sql.ts"
@@ -117,6 +109,7 @@ const ApplicationRow = Schema.Struct({
     revokedAt: "revoked_at"
   })
 )
+export type OAuthApplication = typeof ApplicationRow.Type
 
 const AuthorizationRequestRow = Schema.Struct({
   id: Schema.String,
@@ -139,6 +132,7 @@ const AuthorizationRequestRow = Schema.Struct({
     consumedAt: "consumed_at"
   })
 )
+type OAuthAuthorizationRequest = typeof AuthorizationRequestRow.Type
 
 const GrantRow = Schema.Struct({
   id: OAuthGrantId,
@@ -162,6 +156,7 @@ const GrantRow = Schema.Struct({
     revokedAt: "revoked_at"
   })
 )
+type OAuthGrant = typeof GrantRow.Type
 
 const GrantViewRow = Schema.Struct({
   id: OAuthGrantId,
@@ -213,6 +208,7 @@ const AuthorizationCodeRow = Schema.Struct({
     consumedAt: "consumed_at"
   })
 )
+type OAuthAuthorizationCode = typeof AuthorizationCodeRow.Type
 
 const DeviceRequestRow = Schema.Struct({
   deviceCodeHash: OAuthSecretHash,
@@ -235,6 +231,8 @@ const DeviceRequestRow = Schema.Struct({
     expiresAt: "expires_at"
   })
 )
+/** A device's request to act as a profile, waiting for a person to confirm its user code. */
+type OAuthDeviceRequest = typeof DeviceRequestRow.Type
 
 const tokenFields = {
   hash: OAuthSecretHash,
@@ -263,6 +261,7 @@ const tokenKeys = {
 } as const
 
 const TokenRow = Schema.Struct(tokenFields).pipe(Schema.encodeKeys(tokenKeys))
+type OAuthToken = typeof TokenRow.Type
 
 /** An access token with who it acts for, as resolving a call's bearer reads it. */
 const AccessTokenRow = Schema.Struct({
