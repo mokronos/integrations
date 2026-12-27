@@ -68,7 +68,8 @@ const explain = (outcome: Exclude<CallOutcome, { readonly status: "succeeded" }>
       return [
         `The call is held until a human approves it (approval ${outcome.approvalId}).`,
         ...(outcome.approvalUrl === undefined ? [] : [`They can decide it at ${outcome.approvalUrl}.`]),
-        "Do not approve it yourself. Once it is decided, call the tool again with the same arguments to get its result."
+        "Do not approve it yourself. Tell your user, then call the tool again with the same arguments right away: " +
+          "that call waits for the decision and answers with the tool's result."
       ].join(" ")
     case "denied":
       return `The call did not run: ${outcome.reason}.`

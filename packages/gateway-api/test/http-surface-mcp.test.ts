@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Layer, Schedule, Schema, Stream } from "effect"
+import { Effect, Fiber, Layer, Schedule, Schema, Stream } from "effect"
 import { blobHandleKey, OAuthScopeRequired, whenPresentMap } from "@integragents/contracts"
 import { BlobStore } from "@integragents/integrations"
 import { SkillsClient } from "@modelcontextprotocol/client/ext/skills"
@@ -369,9 +369,12 @@ describe("gateway http surface", () => {
       const plain = yield* mcpClient(handle, key.secret)
       const dismissing = yield* mcpClient(handle, key.secret, { action: "cancel", asked: [] })
 
-      for (const client of [plain, dismissing]) {
+      for (const [to, client] of [
+        ["a@b.c", plain],
+        ["d@e.f", dismissing]
+      ] as const) {
         const result = yield* Effect.promise(() =>
-          client.callTool({ name: "user___sebastian___gmail___work__sendEmail", arguments: { to: "a@b.c" } })
+          client.callTool({ name: "user___sebastian___gmail___work__sendEmail", arguments: { to } })
         )
         expect(result.isError).toBe(true)
         const pending = Schema.decodeUnknownSync(JsonBody)(result.structuredContent)
@@ -381,6 +384,34 @@ describe("gateway http surface", () => {
         expect(mcpText(result)).toContain(link)
       }
       expect(calls).toEqual([])
+    }).pipe(Effect.provide(testServices))
+  )
+
+  it.live.each([
+    { client: "that cannot elicit", human: undefined },
+    { client: "whose human dismissed the prompt", human: { action: "cancel" as const, asked: [] } }
+  ])("holds a repeated call from a client $client until it is decided elsewhere", ({ human }) =>
+    Effect.gen(function* () {
+      const { handle, key, call, calls } = yield* setup({
+        decision: "require_approval",
+        capabilities: ["provision_connections", "administer_gateway"]
+      })
+      const client = yield* mcpClient(handle, key.secret, human)
+      const send = () =>
+        Effect.promise(() =>
+          client.callTool({ name: "user___sebastian___gmail___work__sendEmail", arguments: { to: "a@b.c" } })
+        )
+      const held = yield* send()
+      const { approvalId } = Schema.decodeUnknownSync(JsonBody)(held.structuredContent)
+
+      const repeated = yield* Effect.forkChild(send())
+      yield* Effect.sleep("300 millis")
+      yield* call("POST", `/v1/approvals/${String(approvalId)}/approve`, { body: {}, local: true })
+      const answered = yield* Fiber.join(repeated)
+
+      expect(answered.isError).not.toBe(true)
+      expect(answered.structuredContent).toEqual({ ok: true })
+      expect(calls).toHaveLength(1)
     }).pipe(Effect.provide(testServices))
   )
 
