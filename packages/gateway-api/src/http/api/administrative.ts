@@ -293,7 +293,8 @@ export const AdministrativeGroup = HttpApiGroup.make("administrative")
   .add(
     HttpApiEndpoint.post("revokeKey", "/v1/keys/:id/revoke", {
       params: { id: ApiKeyId },
-      success: Schema.Struct({ revoked: Schema.Literal(true), key: ApiKeyId })
+      success: Schema.Struct({ revoked: Schema.Literal(true), key: ApiKeyId }),
+      error: NotFound
     }).annotate(RequiredAccess, "administrative")
   )
   .add(

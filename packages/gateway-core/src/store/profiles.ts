@@ -109,7 +109,8 @@ export interface ProfileStore {
     hash: ApiKeyHash
   ): Effect.Effect<{ readonly key: ApiKey; readonly profile: Profile } | undefined, GatewayStoreError>
   touchApiKey(id: ApiKeyId): Effect.Effect<void, GatewayStoreError>
-  revokeApiKey(id: ApiKeyId): Effect.Effect<void, GatewayStoreError>
+  /** False when the tenant has no such key. */
+  revokeApiKey(tenantId: TenantId, id: ApiKeyId): Effect.Effect<boolean, GatewayStoreError>
 }
 
 const SubjectsColumn = Schema.NullOr(Schema.fromJsonString(Schema.Array(SubjectId))).pipe(
@@ -487,14 +488,17 @@ export class ProfileStoreService extends Context.Service<ProfileStoreService, Pr
             })
           ),
 
-        revokeApiKey: (id) =>
+        revokeApiKey: (tenantId, id) =>
           operation(
             "revokeApiKey",
             Effect.gen(function* () {
-              yield* db.run("UPDATE gateway_api_key SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", [
-                yield* now,
-                id
-              ])
+              const found = yield* db.changed(
+                `UPDATE gateway_api_key SET revoked_at = COALESCE(revoked_at, ?)
+                  WHERE id = ? AND profile_id IN (SELECT id FROM gateway_profile WHERE tenant_id = ?)
+                  RETURNING id`,
+                [yield* now, id, tenantId]
+              )
+              return found > 0
             })
           )
       }

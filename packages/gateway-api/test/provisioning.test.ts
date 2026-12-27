@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { testServices } from "./fixtures.ts"
+import { generateApiKey, newProfileId, TenantId } from "./gateway.ts"
 import { JsonBody, connection, setup, profileWithKey, sendEmailOn } from "./http-support.ts"
 
 describe("provisioning surface", () => {
@@ -177,6 +178,30 @@ describe("provisioning surface", () => {
       expect(Schema.decodeUnknownSync(Schema.Array(Schema.Json))(denied.body["records"])).toHaveLength(1)
 
       const windowed = yield* call("GET", `/v1/audit?profileId=${profile.id}&limit=1&offset=1`)
+  it.effect("revokes only a key of the caller's own tenant, and says when there is no such key", () =>
+    Effect.gen(function* () {
+      const { call, store } = yield* setup({ capabilities: ["administer_gateway"] })
+      const elsewhere = TenantId.make("elsewhere")
+      yield* store.createTenant({ id: elsewhere, name: "Elsewhere" })
+      const foreign = yield* store.createProfile({
+        id: yield* newProfileId,
+        tenantId: elsewhere,
+        name: "agent",
+        capabilities: [],
+        tools: []
+      })
+      const key = yield* generateApiKey
+      yield* store.addApiKey({ id: key.id, profileId: foreign.id, name: "agent", hash: key.hash })
+
+      for (const id of [key.id, "no-such-key"]) {
+        const refused = yield* call("POST", `/v1/keys/${id}/revoke`)
+        expect(refused.status).toBe(404)
+        expect(refused.body).toMatchObject({ _tag: "NotFound", resource: "api-key", id })
+      }
+      expect((yield* store.listApiKeys(foreign.id))[0]?.revokedAt).toBeNull()
+    }).pipe(Effect.provide(testServices))
+  )
+
       expect(windowed.body["total"]).toBe(2)
       expect(windowed.body["offset"]).toBe(1)
       expect(Schema.decodeUnknownSync(Schema.Array(Schema.Json))(windowed.body["records"])).toHaveLength(1)

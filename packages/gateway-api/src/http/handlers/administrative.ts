@@ -436,8 +436,10 @@ export const AdministrativeLayer = HttpApiBuilder.group(GatewayApi, "administrat
       )
       .handle("revokeKey", (request) =>
         Effect.gen(function* () {
+          const tenantId = yield* requireTenant
           const keyId = request.params["id"]
-          yield* capture(store.revokeApiKey(keyId))
+          const revoked = yield* capture(store.revokeApiKey(tenantId, keyId))
+          if (!revoked) return yield* new NotFound({ resource: "api-key", id: keyId })
           return { revoked: true as const, key: keyId }
         })
       )
