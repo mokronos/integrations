@@ -47,12 +47,7 @@ export const ConnectionColumns = {
   connection_name: ConnectionName
 }
 
-export const connectionOf = (columns: {
-  readonly owner: "org" | "user"
-  readonly subject: SubjectId | null
-  readonly integration: IntegrationSlug
-  readonly connection_name: ConnectionName
-}): ConnectionRef => {
+export const connectionOf = (columns: Schema.Struct.Type<typeof ConnectionColumns>): ConnectionRef => {
   const { integration, connection_name: name } = columns
   if (columns.owner === "org") return { owner: "org", integration, name }
   if (columns.subject === null) return { owner: "user", integration, name }
@@ -74,13 +69,7 @@ export const CallerColumns = {
   agent: Schema.NullOr(Schema.String)
 }
 
-export const callerOf = (columns: {
-  readonly api_key_id: ApiKeyId | null
-  readonly oauth_grant_id: OAuthGrantId | null
-  readonly oauth_application_id: OAuthApplicationId | null
-  readonly credential_name: string | null
-  readonly agent: string | null
-}): Caller => ({
+export const callerOf = (columns: Schema.Struct.Type<typeof CallerColumns>): Caller => ({
   apiKeyId: columns.api_key_id,
   oauthGrantId: columns.oauth_grant_id,
   oauthApplicationId: columns.oauth_application_id,

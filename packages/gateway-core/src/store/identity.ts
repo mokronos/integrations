@@ -1,7 +1,16 @@
 import { Effect, Schema } from "effect"
 import { randomUuid } from "@integragents/contracts"
-import { IdentityProvider, LoginHandoffHash, SessionTokenHash, SubjectId, TenantId } from "../domain.ts"
-import type { AuthSession, ExternalIdentity, Login, LoginHandoff, Subject, Tenant } from "../domain.ts"
+import {
+  AuthSession,
+  ExternalIdentity,
+  IdentityProvider,
+  Login,
+  LoginHandoff,
+  LoginHandoffHash,
+  SubjectId,
+  TenantId
+} from "../domain.ts"
+import type { SessionTokenHash, Subject, Tenant } from "../domain.ts"
 import { PasswordHash } from "../login/passwords.ts"
 import { millis, Millis, NullableMillis } from "./columns.ts"
 import { now, operation, stored } from "./sql.ts"
@@ -17,17 +26,9 @@ export interface CreateSubjectInput {
   readonly tenantId: TenantId
 }
 
-export interface LoginRecord extends Login {
-  readonly passwordHash: PasswordHash | null
-}
+export type LoginRecord = typeof LoginRow.Type
 
-export interface IdentityOAuthStateRecord {
-  readonly stateHash: LoginHandoffHash
-  readonly provider: IdentityProvider
-  readonly handoffHash: LoginHandoffHash | null
-  readonly returnPath: string | null
-  readonly expiresAt: Date
-}
+export type IdentityOAuthStateRecord = typeof IdentityOAuthStateRow.Type
 
 /** Tenants, the people in them, and how those people sign in. */
 export interface IdentityStore {
@@ -109,9 +110,7 @@ const SubjectRow = Schema.Struct({ id: SubjectId, tenantId: TenantId, createdAt:
 )
 
 const LoginRow = Schema.Struct({
-  subjectId: SubjectId,
-  tenantId: TenantId,
-  email: Schema.String,
+  ...Login.fields,
   passwordHash: Schema.NullOr(PasswordHash),
   createdAt: Millis
 }).pipe(
@@ -124,10 +123,7 @@ const LoginRow = Schema.Struct({
 )
 
 const SessionRow = Schema.Struct({
-  tokenHash: SessionTokenHash,
-  subjectId: SubjectId,
-  tenantId: TenantId,
-  email: Schema.String,
+  ...AuthSession.fields,
   createdAt: Millis,
   expiresAt: Millis
 }).pipe(
@@ -141,11 +137,7 @@ const SessionRow = Schema.Struct({
 )
 
 const ExternalIdentityRow = Schema.Struct({
-  provider: IdentityProvider,
-  providerSubject: Schema.String,
-  subjectId: SubjectId,
-  tenantId: TenantId,
-  email: Schema.String,
+  ...ExternalIdentity.fields,
   createdAt: Millis
 }).pipe(
   Schema.encodeKeys({
@@ -157,10 +149,7 @@ const ExternalIdentityRow = Schema.Struct({
 )
 
 const LoginHandoffRow = Schema.Struct({
-  requestHash: LoginHandoffHash,
-  subjectId: Schema.NullOr(SubjectId),
-  tenantId: Schema.NullOr(TenantId),
-  email: Schema.NullOr(Schema.String),
+  ...LoginHandoff.fields,
   createdAt: Millis,
   expiresAt: Millis,
   collectedAt: NullableMillis
@@ -434,15 +423,11 @@ export const identityStore = (db: StoreQueries): IdentityStore => ({
     operation(
       "consumeIdentityOAuthState",
       Effect.gen(function* () {
-        const state = yield* db.one(
+        return yield* db.one(
           IdentityOAuthStateRow,
           "DELETE FROM gateway_identity_oauth_state WHERE state_hash = ? AND expires_at > ? RETURNING *",
           [stateHash, yield* now]
         )
-        if (state === undefined) {
-          yield* db.run("DELETE FROM gateway_identity_oauth_state WHERE state_hash = ?", [stateHash])
-        }
-        return state
       })
     ),
 

@@ -1,4 +1,4 @@
-import { Clock, Effect, Option, Schema } from "effect"
+import { Clock, Effect, Schema } from "effect"
 import type { Integrations } from "@integragents/integrations"
 import { ApprovalConflict, argumentPattern, NotFound, profileActsFor, whenPresent } from "@integragents/contracts"
 import type { InvalidInput, InvocationOutcome, Json } from "@integragents/contracts"
@@ -12,8 +12,8 @@ import {
   TenantId
 } from "../domain.ts"
 import type { AuditApproval, Authorized, ConnectionRef, PendingApproval } from "../domain.ts"
-import { invalidArguments } from "../invocation/arguments.ts"
-import { boundToolAddress, executeAuthorized, savingOutcome } from "../invocation/execute.ts"
+import { checkArguments } from "../invocation/arguments.ts"
+import { executeAuthorized, savingOutcome } from "../invocation/execute.ts"
 import { newApprovalRuleId } from "../keys.ts"
 import type { ApprovalStore, AuditStore, GatewayStoreError, ProfileStore, SealedStateStore } from "../store/index.ts"
 
@@ -161,12 +161,7 @@ export const approveApproval = Effect.fn("Approvals.approve")(function* (
 
   const edited = input.arguments
   if (edited !== undefined) {
-    const described = yield* dependencies.integrations
-      .describeTool(boundToolAddress(authorization.connection, authorization.profileTool.tool))
-      .pipe(Effect.option)
-    const invalid = Option.isSome(described)
-      ? invalidArguments(described.value.inputSchema, edited, authorization.profileTool.tool)
-      : undefined
+    const invalid = yield* checkArguments(dependencies.integrations, authorization, edited)
     if (invalid !== undefined) return yield* invalid.error
   }
 

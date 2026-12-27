@@ -131,14 +131,10 @@ const failureKind = (error: StoreFailure): GatewayStoreFailureKind =>
 /** Names a store method in its span and in the error it fails with. */
 export const operation = <Success, Requirements = never>(
   name: string,
-  effect: Effect.Effect<Success, StoreFailure | GatewayStoreError, Requirements>
+  effect: Effect.Effect<Success, StoreFailure, Requirements>
 ): Effect.Effect<Success, GatewayStoreError, Requirements> =>
   effect.pipe(
-    Effect.mapError((cause) =>
-      cause instanceof GatewayStoreError
-        ? cause
-        : new GatewayStoreError({ operation: name, kind: failureKind(cause), cause })
-    ),
+    Effect.mapError((cause) => new GatewayStoreError({ operation: name, kind: failureKind(cause), cause })),
     Effect.withSpan(`GatewayStore.${name}`)
   )
 

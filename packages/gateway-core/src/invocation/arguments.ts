@@ -1,17 +1,28 @@
 import { InvalidInput } from "@integragents/contracts"
 import type { InvocationInvalid, Json } from "@integragents/contracts"
 import { jsonSchemaIssues } from "@integragents/integrations"
+import type { Integrations } from "@integragents/integrations"
+import { Effect, Option } from "effect"
+import type { Authorized } from "../domain.ts"
+import { boundToolAddress } from "./execute.ts"
 
 /**
- * Check a call's arguments against the tool's declared input schema. A tool
- * without a usable object schema is not checked; the vendor decides then.
+ * Arguments are checked against the tool's declared input schema before a
+ * human is asked to approve them, so a malformed call fails fast instead of at
+ * the vendor. A tool without a usable object schema is not checked; the vendor
+ * decides then.
  */
-export const invalidArguments = (
-  inputSchema: Json | undefined,
-  value: Json,
-  tool: string
-): InvocationInvalid | undefined => {
-  const issues = jsonSchemaIssues(inputSchema, value)
+export const checkArguments = Effect.fn("Invocation.checkArguments")(function* (
+  integrations: Integrations["Service"],
+  authorization: Authorized,
+  value: Json
+): Effect.fn.Return<InvocationInvalid | undefined> {
+  const tool = authorization.profileTool.tool
+  const described = yield* integrations
+    .describeTool(boundToolAddress(authorization.connection, tool))
+    .pipe(Effect.option)
+  if (Option.isNone(described)) return undefined
+  const issues = jsonSchemaIssues(described.value.inputSchema, value)
   if (issues === undefined) return undefined
   const headline = issues[0]
   return {
@@ -25,4 +36,4 @@ export const invalidArguments = (
       issues
     })
   }
-}
+})

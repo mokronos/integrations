@@ -1,7 +1,6 @@
 import type { CryptoServices } from "@integragents/contracts"
 import { Clock, Duration, Effect, Schedule } from "effect"
 import type { BlobStore, StorageError } from "@integragents/integrations"
-import { Alias } from "./domain.ts"
 import { newAuditId } from "./keys.ts"
 import type { GatewayStore, GatewayStoreError } from "./store/index.ts"
 
@@ -55,7 +54,7 @@ const settleInterrupted = Effect.fn("Maintenance.settleInterrupted")(function* (
           profileId: approval.profileId,
           caller: approval.caller,
           authorizedBySubjectId: null,
-          alias: Alias.make(approval.alias),
+          alias: approval.alias,
           tool: approval.tool,
           connection: null,
           decision: "require_approval",

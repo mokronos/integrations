@@ -412,6 +412,16 @@ describe("gateway store", () => {
 
       expect((yield* gateway.consumeIdentityOAuthState(state.hash))?.returnPath).toBe("/approvals?approval=ap_1")
       expect(yield* gateway.consumeIdentityOAuthState(state.hash)).toBeUndefined()
+
+      const expired = yield* generateLoginHandoff
+      yield* gateway.createIdentityOAuthState({
+        stateHash: expired.hash,
+        provider: "google",
+        handoffHash: null,
+        returnPath: null,
+        expiresAt: new Date(yield* Clock.currentTimeMillis)
+      })
+      expect(yield* gateway.consumeIdentityOAuthState(expired.hash)).toBeUndefined()
     }).pipe(Effect.provide(testServices))
   )
 

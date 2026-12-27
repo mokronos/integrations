@@ -130,16 +130,11 @@ export const deliverDueApprovalNotifications = Effect.fn("Approval.deliverDueNot
   }
 
   /** Settles one attempt: delivered, or retried later until it runs out of attempts or time. */
-  const attempt = <E>(
+  const attempt = (
     job: { readonly id: ApprovalDeliveryId; readonly attempts: number },
     delivery: Effect.Effect<void, ApprovalWebhookError>,
     giveUpAt: Date | null,
-    settle: (outcome: {
-      readonly id: ApprovalDeliveryId
-      readonly status: "delivered" | "retrying" | "failed"
-      readonly nextAttemptAt: Date | null
-      readonly error: string | null
-    }) => Effect.Effect<void, E>
+    settle: ApprovalDeliveryStore["settleApprovalDelivery"]
   ) =>
     delivery.pipe(
       Effect.matchEffect({
@@ -209,9 +204,7 @@ export const deliverDueApprovalNotifications = Effect.fn("Approval.deliverDueNot
                 : job.failed
                   ? "failed"
                   : "succeeded"
-              : job.status === "denied"
-                ? "denied"
-                : "expired",
+              : job.status,
           decidedBy: job.decidedBy,
           ...whenPresentMap("decidedAt", job.decidedAt, (decidedAt) => decidedAt.toISOString()),
           ...whenPresent("approvalUrl", approvalUrl)

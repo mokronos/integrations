@@ -1,6 +1,6 @@
 import { Effect, Schema } from "effect"
-import { ConnectionName, IntegrationSlug, ToolName } from "../domain.ts"
-import type { TenantId, ToolSnapshot } from "../domain.ts"
+import { ToolSnapshot } from "../domain.ts"
+import type { ConnectionName, IntegrationSlug, TenantId, ToolName } from "../domain.ts"
 import { millis, Millis } from "./columns.ts"
 import { operation } from "./sql.ts"
 import type { GatewayStoreError, StoreQueries } from "./sql.ts"
@@ -22,13 +22,7 @@ export interface ToolSnapshotStore {
   ): Effect.Effect<void, GatewayStoreError>
 }
 
-const SnapshotRow = Schema.Struct({
-  integration: IntegrationSlug,
-  connection: ConnectionName,
-  tool: ToolName,
-  fingerprint: Schema.NullOr(Schema.String),
-  syncedAt: Millis
-}).pipe(
+const SnapshotRow = Schema.Struct({ ...ToolSnapshot.fields, syncedAt: Millis }).pipe(
   Schema.encodeKeys({
     connection: "connection_name",
     syncedAt: "synced_at"
