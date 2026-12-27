@@ -22,11 +22,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup
-      - run: bun run test --shard=${{ matrix.shard }}/3
+      - run: bun run test --shard=${{ matrix.shard }}/5
 
   build:
     runs-on: ubuntu-latest
