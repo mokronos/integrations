@@ -69,7 +69,7 @@ const announceTo = Effect.fnUntraced(function* (gateway: GatewayStore, profileId
   return destination
 })
 
-const recordingClient = (record: (init: RequestInit | undefined) => void) =>
+const recordingClient = (record: (init: RequestInit | undefined) => void, status = 204) =>
   FetchHttpClient.layer.pipe(
     Layer.provide(
       Layer.succeed(
@@ -77,7 +77,7 @@ const recordingClient = (record: (init: RequestInit | undefined) => void) =>
         Object.assign(
           async (_url: RequestInfo | URL, init?: RequestInit) => {
             record(init)
-            return new Response(null, { status: 204 })
+            return new Response(null, { status })
           },
           { preconnect: globalThis.fetch.preconnect }
         )
@@ -204,6 +204,23 @@ describe("gateway store", () => {
           status: "delivered",
           attempts: 1
         }
+      ])
+    }).pipe(Effect.provide(testServices))
+  )
+
+  it.effect("says why a delivery failed without repeating the destination's address", () =>
+    Effect.gen(function* () {
+      const gateway = yield* store
+      const profile = yield* seedProfile(gateway)
+      yield* announceTo(gateway, profile.id)
+      const approval = yield* freezeCall(gateway, profile.id)
+
+      yield* deliverDueApprovalNotifications({ store: gateway }).pipe(
+        Effect.provide(recordingClient(() => undefined, 503))
+      )
+
+      expect(yield* gateway.listApprovalDeliveries(defaultTenantId, [approval.id])).toMatchObject([
+        { status: "retrying", attempts: 1, lastError: "answered HTTP 503" }
       ])
     }).pipe(Effect.provide(testServices))
   )

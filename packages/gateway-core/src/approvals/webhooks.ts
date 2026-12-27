@@ -1,6 +1,8 @@
 import { createHmac, timingSafeEqual } from "node:crypto"
 import { DateTime, Duration, Effect, Random, Schema } from "effect"
+import type { Cause } from "effect"
 import { FetchHttpClient, HttpBody, HttpClient, HttpClientResponse } from "effect/http"
+import type { HttpClientError } from "effect/http"
 import { utf8Bytes, whenPresent, whenPresentMap } from "@integragents/contracts"
 import type { ApprovalDeliveryId } from "../domain.ts"
 import type { ApprovalDeliveryStore } from "../store/index.ts"
@@ -61,9 +63,12 @@ export const verifyApprovalWebhookSignature = (input: {
   return expected.length === presented.length && timingSafeEqual(expected, presented)
 }
 
-class ApprovalWebhookError extends Schema.TaggedError<ApprovalWebhookError>()("ApprovalWebhookError", {
-  message: Schema.String
-}) {}
+const deliveryProblem = (error: HttpClientError.HttpClientError | Cause.TimeoutError): string => {
+  if (error._tag === "TimeoutError") return "timed out"
+  return error.reason._tag === "StatusCodeError"
+    ? `answered HTTP ${error.reason.response.status}`
+    : "could not be reached"
+}
 
 /** A delivery that has failed this many times is given up on. */
 const deliveryAttemptLimit = 8
@@ -125,15 +130,14 @@ export const deliverDueApprovalNotifications = Effect.fn("Approval.deliverDueNot
         Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
         Effect.timeout(5_000),
         Effect.flatMap(HttpClientResponse.filterStatusOk),
-        Effect.asVoid,
-        Effect.mapError((cause) => new ApprovalWebhookError({ message: cause.message }))
+        Effect.asVoid
       )
   }
 
   /** Settles one attempt: delivered, or retried later until it runs out of attempts or time. */
   const attempt = (
     job: { readonly id: ApprovalDeliveryId; readonly attempts: number },
-    delivery: Effect.Effect<void, ApprovalWebhookError>,
+    delivery: Effect.Effect<void, HttpClientError.HttpClientError | Cause.TimeoutError>,
     giveUpAt: Date | null,
     settle: ApprovalDeliveryStore["settleApprovalDelivery"]
   ) =>
@@ -149,7 +153,7 @@ export const deliverDueApprovalNotifications = Effect.fn("Approval.deliverDueNot
               id: job.id,
               status: terminal ? "failed" : "retrying",
               nextAttemptAt: terminal ? null : next,
-              error: error.message
+              error: deliveryProblem(error)
             })
           })
       })
