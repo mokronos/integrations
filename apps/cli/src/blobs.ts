@@ -78,8 +78,14 @@ export const resolveFileArguments = (
 
 const downloadDirectory = () => path.join(integrationsHome(), "downloads")
 
-const fileName = (handle: BlobHandle): string =>
-  handle.filename === undefined ? handle[blobHandleKey] : `${handle[blobHandleKey]}-${handle.filename}`
+const lastSegment = (name: string): string => name.split(/[/\\]/).at(-1) ?? ""
+
+/** A handle is only as trustworthy as the server that sent it, so its file keeps to the directory it is written in. */
+const fileName = (handle: BlobHandle): string => {
+  const id = handle[blobHandleKey]
+  const name = lastSegment(handle.filename ?? "")
+  return lastSegment(name === "" ? id : `${id}-${name}`)
+}
 
 const fetchBlob = Effect.fn("Cli.fetchBlob")(function* (
   client: GatewayTransport,
