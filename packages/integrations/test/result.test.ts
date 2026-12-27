@@ -107,6 +107,15 @@ describe("normalising a tool result", () => {
       }
     })
   )
+
+  it.effect("says the tool ran when a file it returned cannot be stored", () =>
+    Effect.gen(function* () {
+      const failure = yield* Effect.flip(
+        normalizeToolResult("render", { content: [{ type: "image", data: btoa("png"), mimeType: "image/png" }] })
+      )
+      expect(failure).toMatchObject({ _tag: "StorageError", toolRan: "render" })
+    }).pipe(Effect.provide(BlobStore.fileLayer("/dev/null")))
+  )
 })
 
 describe("normalising an output schema", () => {

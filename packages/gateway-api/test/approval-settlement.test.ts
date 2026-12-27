@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Clock, Effect, Fiber, Schema } from "effect"
-import { InvocationError } from "@integragents/integrations"
+import { InvocationError, StorageError } from "@integragents/integrations"
 import { storeOn, testServices } from "./fixtures.ts"
 import { aliasForConnection, ConnectionName, defaultTenantId, GatewayStoreError, SubjectId } from "./gateway.ts"
 import { connection, keyFor, mcpClient, mcpText, setup, profileWithKey, sendEmailOn } from "./http-support.ts"
@@ -76,6 +76,22 @@ describe("gateway approval settlement", () => {
       expect(answered.body["hint"]).toContain("Do not call it again")
       expect(mcpText(told)).toContain("sendEmail ran")
       expect(mcpText(told)).toContain("retryable: no")
+    }).pipe(Effect.provide(testServices))
+  )
+
+  it.effect("a call whose returned file could not be stored is never told to retry", () =>
+    Effect.gen(function* () {
+      const { call, calls } = yield* setup({
+        failWith: new StorageError({ message: "Could not store a blob", toolRan: "sendEmail" })
+      })
+
+      const answered = yield* call("POST", "/v1/execute", {
+        body: { alias: aliasForConnection(connection), tool: "sendEmail", arguments: { to: "a@b.c" } }
+      })
+
+      expect(calls).toHaveLength(1)
+      expect(answered.status).toBe(500)
+      expect(answered.body).toMatchObject({ _tag: "CallNotRecorded", tool: "sendEmail", retryable: false })
     }).pipe(Effect.provide(testServices))
   )
 
