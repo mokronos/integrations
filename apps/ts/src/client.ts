@@ -50,7 +50,7 @@ export const readGatewayMetadata = Effect.fn("GatewayClient.readMetadata")(funct
   const base = url.replace(/\/+$/, "")
   const metadataUrl = `${base}/v1/metadata`
   const response = yield* HttpClient.get(metadataUrl).pipe(
-    Effect.mapError((cause) => new GatewayUnavailable({ url: base, detail: cause.message }))
+    Effect.mapError(() => new GatewayUnavailable({ url: base, detail: "it did not answer" }))
   )
   if (response.status >= 500) {
     return yield* new GatewayUnavailable({ url: base, detail: `it answered HTTP ${response.status}` })

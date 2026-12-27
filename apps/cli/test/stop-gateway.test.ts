@@ -6,7 +6,7 @@ import { Effect, FileSystem, Layer, Schema } from "effect"
 import * as BunServices from "@effect/platform-bun/BunServices"
 import { FetchHttpClient, HttpClient } from "effect/http"
 import { stopGateway } from "../src/service.ts"
-import { temporaryDirectory, testServices } from "./fixtures.ts"
+import { freePort, temporaryDirectory, testServices } from "./fixtures.ts"
 import { entryPoints } from "./stub-gateway.ts"
 
 const services = Layer.mergeAll(testServices, FetchHttpClient.layer, BunServices.layer)
@@ -44,15 +44,6 @@ const writeConfig = Effect.fnUntraced(function* (
       })
     )
   )
-})
-
-/** A port nothing is listening on any more. */
-const closedPort = Effect.sync(() => {
-  const server = Bun.serve({ port: 0, fetch: () => new Response("ok") })
-  const { port } = server
-  server.stop(true)
-  if (port === undefined) throw new Error("Bun.serve did not report a port")
-  return port
 })
 
 const identity = Schema.encodeSync(CredentialIdentity)({
@@ -106,7 +97,7 @@ describe("stopGateway", () => {
   it.live("reports nothing to stop when the recorded port is closed", () =>
     Effect.gen(function* () {
       const home = yield* temporaryHome()
-      yield* writeConfig(home, { port: yield* closedPort })
+      yield* writeConfig(home, { port: yield* freePort })
 
       expect(yield* stopGateway()).toBeUndefined()
     }).pipe(Effect.provide(services))

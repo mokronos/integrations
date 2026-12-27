@@ -3,31 +3,10 @@ import type { HttpClient } from "effect/http"
 import { Effect, Option, Schema } from "effect"
 import { whenPresent, whenPresentMap } from "@integragents/contracts"
 import { Argument, Command, Flag } from "effect/cli"
-import type { Page, Window } from "../output.ts"
-import { jsonOutput, page, pageFields, withNext, writeStdoutLine } from "../output.ts"
+import { jsonOutput, page, withNext, writeStdoutLine } from "../output.ts"
 import type { ControlPlaneClient } from "../session.ts"
 import { controlPlaneTask } from "../tasks.ts"
-
-const verboseFlag = () =>
-  Flag.Boolean("verbose").pipe(
-    Flag.withDefault(false),
-    Flag.withAlias("v"),
-    Flag.withDescription("Show complete objects, pretty-printed")
-  )
-
-const limitFlag = () =>
-  Flag.Int("limit").pipe(Flag.optional, Flag.withDescription("Return at most this many rows (default: all of them)"))
-
-const offsetFlag = () =>
-  Flag.Int("offset").pipe(
-    Flag.optional,
-    Flag.withDescription("Skip this many rows. Listings are ordered, so a window is stable")
-  )
-
-const window = (limit: Option.Option<number>, offset: Option.Option<number>): Window => ({
-  limit: Option.getOrUndefined(limit),
-  offset: Option.getOrUndefined(offset)
-})
+import { limitFlag, listing, offsetFlag, sortedBy, verboseFlag, window } from "./listing.ts"
 
 const JsonObject = Schema.Record(Schema.String, Schema.Json)
 const JsonArray = Schema.Array(Schema.Json)
@@ -39,35 +18,6 @@ const array = <A>(value: A | undefined): ReadonlyArray<Record<string, typeof Sch
 
 const text = (value: Schema.Json | undefined): string => (value === undefined || value === null ? "" : String(value))
 
-const sortedBy = <A>(items: ReadonlyArray<A>, key: (item: A) => string): ReadonlyArray<A> =>
-  [...items].sort((left, right) => key(left).localeCompare(key(right)))
-
-const listing = <A>(
-  result: Page<A>,
-  options: {
-    readonly key: string
-    readonly narrowing: string
-    readonly verbose: boolean
-    readonly row: (item: A) => typeof Schema.Json.Type
-    readonly empty: string
-    readonly next?: string
-    readonly extra?: Record<string, typeof Schema.Json.Type>
-  }
-): Effect.Effect<void> =>
-  writeStdoutLine(
-    jsonOutput(
-      withNext(
-        {
-          ...options.extra,
-          [options.key]: result.items.map(options.row),
-          ...pageFields(result, options.narrowing)
-        },
-        options.next
-      ),
-      options.verbose
-    )
-  )
-
 export const profilesCommand = Command.make(
   "profiles",
   { limit: limitFlag(), offset: offsetFlag(), verbose: verboseFlag() },
@@ -77,9 +27,7 @@ export const profilesCommand = Command.make(
         const all = sortedBy(array(record(result)["profiles"]), (entry) => text(record(entry["profile"])["name"]))
         return listing(page(all, window(limit, offset)), {
           key: "profiles",
-          narrowing: "window with --limit/--offset",
           verbose,
-          empty: "No profiles.",
           next: "ii profile-tools <profile-id>",
           row: (entry) => entry
         })
@@ -160,9 +108,7 @@ export const profileToolsCommand = Command.make(
         const all = sortedBy(array(record(result)["tools"]), (tool) => `${text(tool["alias"])}.${text(tool["tool"])}`)
         return listing(page(all, window(limit, offset)), {
           key: "tools",
-          narrowing: "window with --limit/--offset",
           verbose,
-          empty: "No tools enabled.",
           next: `ii profile-tool ${profileId} <integration> <tool> off|ask|allow`,
           row: (tool) => tool
         })
@@ -280,9 +226,7 @@ export const keysCommand = Command.make(
         const all = sortedBy(array(record(result)["keys"]), (key) => text(key["createdAt"]))
         return listing(page(all, window(limit, offset)), {
           key: "keys",
-          narrowing: "window with --limit/--offset",
           verbose,
-          empty: "No keys issued.",
           next: "ii revoke key <key-id>",
           row: (key) => key
         })

@@ -13,21 +13,8 @@ export class ServiceError extends Data.TaggedError("ServiceError")<{
   readonly message: string
 }> {}
 
-export {
-  launchdPlist,
-  serviceEnvironment,
-  serviceArguments,
-  serviceErrorLogPath,
-  serviceLabel,
-  serviceLogPath,
-  systemdQuote,
-  systemdUnit,
-  type ServiceDescriptor,
-  type SystemdUnitOptions
-} from "./service-descriptors.ts"
 import {
   launchdPlist,
-  serviceArguments,
   serviceEnvironment,
   serviceErrorLogPath,
   serviceLabel,
@@ -35,14 +22,14 @@ import {
   systemdUnit,
   type ServiceDescriptor
 } from "./service-descriptors.ts"
+import { thrownMessage } from "./connection.ts"
 
-export const serviceIsRegistered = async (): Promise<boolean> => {
-  const definition =
-    process.platform === "darwin"
-      ? path.join(homedir(), "Library", "LaunchAgents", `${serviceLabel}.plist`)
-      : path.join(homedir(), ".config", "systemd", "user", `${serviceLabel}.service`)
-  return await Bun.file(definition).exists()
-}
+const serviceDefinition = (): string =>
+  process.platform === "darwin"
+    ? path.join(homedir(), "Library", "LaunchAgents", `${serviceLabel}.plist`)
+    : path.join(homedir(), ".config", "systemd", "user", `${serviceLabel}.service`)
+
+export const serviceIsRegistered = (): Promise<boolean> => Bun.file(serviceDefinition()).exists()
 
 /** How much of a failed command's output to quote back. */
 const outputLimit = 800
@@ -91,8 +78,13 @@ const unsupportedPlatform = (verb: string): ServiceError =>
 const attempt = <A>(work: () => Promise<A>): Effect.Effect<A, ServiceError> =>
   Effect.tryPromise({
     try: work,
-    // oxlint-disable-next-line anti-slop/no-unknown-parameters
-    catch: (cause: unknown) => new ServiceError({ message: cause instanceof Error ? cause.message : String(cause) })
+    catch: (cause) => new ServiceError({ message: thrownMessage(cause) })
+  })
+
+const writeDefinition = (contents: string): Effect.Effect<void, ServiceError> =>
+  attempt(async () => {
+    await mkdir(path.dirname(serviceDefinition()), { recursive: true })
+    await writeFile(serviceDefinition(), contents, { mode: 0o600 })
   })
 
 const installedAndReady = Effect.fn("Service.installedAndReady")(function* (
@@ -132,21 +124,7 @@ export const installService = Effect.fn("Service.install")(function* (
     return await recordedKey(home)
   })
   if (process.platform === "linux") {
-    yield* attempt(async () => {
-      const unitDirectory = path.join(homedir(), ".config", "systemd", "user")
-      await mkdir(unitDirectory, { recursive: true })
-      await writeFile(
-        path.join(unitDirectory, `${serviceLabel}.service`),
-        systemdUnit({
-          program: serviceArguments(descriptor),
-          environment: serviceEnvironment(home, process.env),
-          workingDirectory: home,
-          stdoutPath: serviceLogPath(home),
-          stderrPath: serviceErrorLogPath(home)
-        }),
-        { mode: 0o600 }
-      )
-    })
+    yield* writeDefinition(systemdUnit(descriptor, serviceEnvironment(home, process.env)))
     yield* command("systemctl", ["--user", "daemon-reload"], verbose)
     yield* command("systemctl", ["--user", "enable", `${serviceLabel}.service`], verbose)
     yield* command("systemctl", ["--user", "restart", `${serviceLabel}.service`], verbose)
@@ -156,14 +134,10 @@ export const installService = Effect.fn("Service.install")(function* (
     return yield* installedAndReady(descriptor, previousKey, `systemctl --user status ${serviceLabel}`)
   }
   if (process.platform === "darwin") {
-    const plist = path.join(homedir(), "Library", "LaunchAgents", `${serviceLabel}.plist`)
-    yield* attempt(async () => {
-      await mkdir(path.dirname(plist), { recursive: true })
-      await writeFile(plist, launchdPlist(descriptor, serviceEnvironment(home, process.env)), { mode: 0o600 })
-    })
+    yield* writeDefinition(launchdPlist(descriptor, serviceEnvironment(home, process.env)))
     // Booting out an agent that was never loaded is not a failure.
     yield* Effect.ignore(command("launchctl", ["bootout", `${launchdTarget()}/${serviceLabel}`], verbose))
-    yield* command("launchctl", ["bootstrap", launchdTarget(), plist], verbose)
+    yield* command("launchctl", ["bootstrap", launchdTarget(), serviceDefinition()], verbose)
     return yield* installedAndReady(descriptor, previousKey, `launchctl print ${launchdTarget()}/${serviceLabel}`)
   }
   return yield* unsupportedPlatform("install")
@@ -187,20 +161,12 @@ export const uninstallService = Effect.fn("Service.uninstall")(function* (
 ): Effect.fn.Return<void, ServiceError, ChildProcessSpawner.ChildProcessSpawner> {
   if (process.platform === "linux") {
     yield* Effect.ignore(command("systemctl", ["--user", "disable", "--now", `${serviceLabel}.service`], verbose))
-    yield* Effect.promise(() =>
-      Bun.file(path.join(homedir(), ".config", "systemd", "user", `${serviceLabel}.service`))
-        .delete()
-        .catch(() => undefined)
-    )
+    yield* attempt(() => rm(serviceDefinition(), { force: true }))
     return yield* command("systemctl", ["--user", "daemon-reload"], verbose)
   }
   if (process.platform === "darwin") {
     yield* Effect.ignore(command("launchctl", ["bootout", `${launchdTarget()}/${serviceLabel}`], verbose))
-    return yield* Effect.promise(() =>
-      Bun.file(path.join(homedir(), "Library", "LaunchAgents", `${serviceLabel}.plist`))
-        .delete()
-        .catch(() => undefined)
-    )
+    return yield* attempt(() => rm(serviceDefinition(), { force: true }))
   }
   return yield* unsupportedPlatform("uninstall")
 })
@@ -490,11 +456,7 @@ export const stopGateway = Effect.fn("Service.stopGateway")(function* (): Effect
 
   yield* Effect.try({
     try: () => process.kill(pid, "SIGTERM"),
-    // oxlint-disable-next-line anti-slop/no-unknown-parameters
-    catch: (cause: unknown) =>
-      new ServiceError({
-        message: `Could not signal pid ${pid}: ${cause instanceof Error ? cause.message : String(cause)}`
-      })
+    catch: (cause) => new ServiceError({ message: `Could not signal pid ${pid}: ${thrownMessage(cause)}` })
   })
   if (yield* waitUntilStopped(base)) return { pid, url: base, forced: false }
 

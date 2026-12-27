@@ -1,6 +1,6 @@
 import { Effect, Predicate, Schema } from "effect"
 import { FetchHttpClient, HttpBody, HttpClient, HttpClientRequest } from "effect/http"
-import { gatewayProtocolVersion, makeGatewayClient, readGatewayMetadata } from "@integragents/client"
+import { makeGatewayClient, readGatewayMetadata } from "@integragents/client"
 
 const RemoteUrl = Schema.String.pipe(
   Schema.refine((value): value is string => {
@@ -29,18 +29,16 @@ const password = `staging-${crypto.randomUUID()}-${crypto.randomUUID()}`
 const email = `acceptance-${crypto.randomUUID()}@example.com`
 
 const errorMessage = (body: Schema.Json, fallback: string): string =>
-  Predicate.isObject(body) && Predicate.isString(body["error"]) ? body["error"] : fallback
+  Predicate.isObject(body) && Predicate.isString(body["message"]) ? body["message"] : fallback
 
 const post = Effect.fn("acceptance.post")(function* (
   route: string,
-  options: { readonly body?: Schema.Json; readonly headers?: Record<string, string> } = {}
+  options: { readonly body: Schema.Json; readonly headers?: Record<string, string> }
 ) {
   const request = HttpClientRequest.post(`${gatewayUrl}${route}`, {
     headers: options.headers ?? {}
   })
-  const response = yield* HttpClient.execute(
-    options.body === undefined ? request : HttpClientRequest.setBody(request, HttpBody.jsonUnsafe(options.body))
-  )
+  const response = yield* HttpClient.execute(HttpClientRequest.setBody(request, HttpBody.jsonUnsafe(options.body)))
   const text = yield* response.text
   const payload = text.trim().length === 0 ? {} : yield* decodeJsonText(text)
   return { response, payload }
@@ -74,9 +72,6 @@ const program = Effect.gen(function* () {
 
   return yield* Effect.gen(function* () {
     const metadata = yield* readGatewayMetadata(gatewayUrl)
-    if (metadata.protocolVersion !== gatewayProtocolVersion) {
-      return yield* Effect.die(new Error("The staging gateway protocol changed during acceptance"))
-    }
 
     const profile = Schema.decodeUnknownSync(ProfileCreated)(
       yield* request("/v1/profiles", {

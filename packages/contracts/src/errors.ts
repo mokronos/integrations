@@ -994,7 +994,10 @@ export const asGatewayError = (failure: GatewayCallFailure): GatewayError => {
   if (Schema.isSchemaError(failure)) return InvalidInput.fromSchemaError("request", failure)
   const response = failure.response
   if (response === undefined) {
-    return new GatewayUnavailable({ url: new URL(failure.request.url).origin, detail: failure.reason.message })
+    return new GatewayUnavailable({
+      url: new URL(failure.request.url).origin,
+      detail: failure.reason._tag === "TransportError" ? "it did not answer" : "the request could not be sent"
+    })
   }
   return new UnexpectedResponse({ method: failure.request.method, url: failure.request.url, status: response.status })
 }

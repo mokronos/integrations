@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
+import { freePort } from "@integragents/contracts/test-fixtures"
 import { Effect, Exit, Layer, Option, Schema } from "effect"
 import type { Scope } from "effect"
 import { Egress } from "../src/egress/egress.ts"
@@ -364,12 +365,7 @@ describe("MCP upstream failures", () => {
 
   it.live("reports an unreachable server by host only", () =>
     Effect.gen(function* () {
-      const closed = yield* Effect.acquireRelease(
-        Effect.sync(() => Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() })),
-        (running) => Effect.promise(() => running.stop(true))
-      )
-      const port = closed.port
-      yield* Effect.promise(() => closed.stop(true))
+      const port = yield* freePort
       const unreachable = `http://127.0.0.1:${port}/mcp?token=secret`
 
       const failed = yield* failureOf(listTools(unreachable))

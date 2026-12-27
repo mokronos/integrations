@@ -15,69 +15,12 @@ import {
 } from "@integragents/contracts"
 import { Effect, Option, Schema, Struct } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
-import type { JsonEncodable, Page, Window } from "../output.ts"
 import { jsonOutput, largeListing, page, pageFields, withNext, writeStdoutLine } from "../output.ts"
 import type { GatewayTask } from "../tasks.ts"
-
-const verboseFlag = () =>
-  Flag.Boolean("verbose").pipe(
-    Flag.withDefault(false),
-    Flag.withAlias("v"),
-    Flag.withDescription("Show complete objects, pretty-printed")
-  )
-
-const limitFlag = () =>
-  Flag.Int("limit").pipe(Flag.optional, Flag.withDescription("Return at most this many rows (default: all of them)"))
-
-const offsetFlag = () =>
-  Flag.Int("offset").pipe(
-    Flag.optional,
-    Flag.withDescription("Skip this many rows. Listings are ordered, so a window is stable")
-  )
-
-const connectionFlag = () =>
-  Flag.String("connection").pipe(
-    Flag.withSchema(ConnectionName),
-    Flag.withDefault(ConnectionName.make("default")),
-    Flag.withDescription("Connection name (default: default)")
-  )
-
-const window = (limit: Option.Option<number>, offset: Option.Option<number>): Window => ({
-  limit: Option.getOrUndefined(limit),
-  offset: Option.getOrUndefined(offset)
-})
+import { connectionFlag, limitFlag, listing, offsetFlag, sortedBy, verboseFlag, window } from "./listing.ts"
 
 const encodeDiscovery = Schema.encodeSync(IntegrationDiscovery)
 const encodeOverview = Schema.encodeSync(IntegrationOverview)
-
-const sortedBy = <A>(items: ReadonlyArray<A>, key: (item: A) => string): ReadonlyArray<A> =>
-  [...items].sort((left, right) => key(left).localeCompare(key(right)))
-
-const listing = <A>(
-  result: Page<A>,
-  options: {
-    readonly key: string
-    readonly narrowing: string
-    readonly verbose: boolean
-    readonly row: (item: A) => JsonEncodable
-    readonly empty: string
-    readonly next?: string
-    readonly extra?: Record<string, typeof Schema.Json.Type>
-  }
-): Effect.Effect<void> =>
-  writeStdoutLine(
-    jsonOutput(
-      withNext(
-        {
-          ...options.extra,
-          [options.key]: result.items.map(options.row),
-          ...pageFields(result, options.narrowing)
-        },
-        options.next
-      ),
-      options.verbose
-    )
-  )
 
 export const discoverCommand = (runGateway: GatewayTask) =>
   Command.make(
@@ -196,9 +139,7 @@ export const integrationsCommand = (runGateway: GatewayTask) =>
           const all = sortedBy(result.integrations, ({ slug }) => slug)
           return listing(page(all, window(limit, offset)), {
             key: "integrations",
-            narrowing: "window with --limit/--offset",
             verbose,
-            empty: "No integrations discovered.",
             next: "i tools <integration>",
             row: (integration) =>
               verbose

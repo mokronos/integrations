@@ -29,14 +29,6 @@ export const serviceArguments = (descriptor: ServiceDescriptor): ReadonlyArray<s
   String(descriptor.port)
 ]
 
-export interface SystemdUnitOptions {
-  readonly program: ReadonlyArray<string>
-  readonly environment: Readonly<Record<string, string>>
-  readonly workingDirectory: string
-  readonly stdoutPath: string
-  readonly stderrPath: string
-}
-
 const bareSystemdValue = /^[A-Za-z0-9_@%+=:,./-]+$/
 
 export const systemdQuote = (value: string): string => {
@@ -46,29 +38,28 @@ export const systemdQuote = (value: string): string => {
     : `"${escapedPercent.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\n", "\\n")}"`
 }
 
-export const systemdUnit = (options: SystemdUnitOptions): string => {
-  const command = options.program.map(systemdQuote).join(" ")
-  const environment = Object.entries(options.environment)
-    .map(([key, value]) => `Environment=${systemdQuote(`${key}=${value}`)}`)
-    .join("\n")
-  return `[Unit]
+export const systemdUnit = (
+  descriptor: ServiceDescriptor,
+  environment: Readonly<Record<string, string>>
+): string => `[Unit]
 Description=integrations gateway
 After=default.target
 
 [Service]
 Type=simple
-ExecStart=${command}
-${environment}
-WorkingDirectory=${systemdQuote(options.workingDirectory)}
-StandardOutput=${systemdQuote(`append:${options.stdoutPath}`)}
-StandardError=${systemdQuote(`append:${options.stderrPath}`)}
+ExecStart=${serviceArguments(descriptor).map(systemdQuote).join(" ")}
+${Object.entries(environment)
+  .map(([key, value]) => `Environment=${systemdQuote(`${key}=${value}`)}`)
+  .join("\n")}
+WorkingDirectory=${systemdQuote(descriptor.home)}
+StandardOutput=${systemdQuote(`append:${serviceLogPath(descriptor.home)}`)}
+StandardError=${systemdQuote(`append:${serviceErrorLogPath(descriptor.home)}`)}
 Restart=on-failure
 RestartSec=3s
 
 [Install]
 WantedBy=default.target
 `
-}
 
 const xmlEscape = (value: string): string =>
   value

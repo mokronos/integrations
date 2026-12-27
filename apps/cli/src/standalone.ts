@@ -13,9 +13,6 @@ const webDirectory = async (): Promise<string> => {
 
   for (const asset of embeddedWebAssets) {
     const destination = path.resolve(directory, asset.path)
-    if (!destination.startsWith(`${directory}${path.sep}`)) {
-      throw new Error(`Invalid embedded web asset path: ${asset.path}`)
-    }
     await mkdir(path.dirname(destination), { recursive: true })
     await Bun.write(destination, Bun.file(asset.source))
   }
@@ -23,27 +20,19 @@ const webDirectory = async (): Promise<string> => {
   return directory
 }
 
-const executableName = (): string => path.basename(process.argv0)
-
-export const standaloneMain = async (argv: ReadonlyArray<string>): Promise<void> => {
-  if (executableName() === "i") {
+try {
+  const argv = process.argv.slice(2)
+  if (path.basename(process.argv0) === "i") {
     const { main } = await import("./agent.ts")
     await main(argv)
-    return
+  } else {
+    if (argv[0] === "serve") {
+      process.env["INTEGRATIONS_WEB_DIR"] = await webDirectory()
+      process.env["INTEGRATIONS_BUILD"] = releaseBuild
+    }
+    const { main } = await import("./main.ts")
+    await main(argv)
   }
-
-  if (argv[0] === "serve") {
-    process.env["INTEGRATIONS_WEB_DIR"] = await webDirectory()
-    process.env["INTEGRATIONS_BUILD"] = releaseBuild
-  }
-  const { main } = await import("./main.ts")
-  await main(argv)
-}
-
-if (import.meta.main) {
-  try {
-    await standaloneMain(process.argv.slice(2))
-  } catch (error) {
-    process.exitCode = reportFailure(error)
-  }
+} catch (error) {
+  process.exitCode = reportFailure(error)
 }

@@ -1,7 +1,7 @@
 import { Data, Schema } from "effect"
 import { GatewayError, isGatewayError, presentError } from "@integragents/contracts"
 import type { ErrorCategory } from "@integragents/contracts"
-import { IntegrationsCliError } from "./connection.ts"
+import { IntegrationsCliError, thrownMessage } from "./connection.ts"
 
 /** A failure whose details are already on stdout, such as a denied call's outcome; only its exit code is left to set. */
 export class ReportedFailure extends Data.TaggedError("ReportedFailure")<{ readonly exitCode: number }> {}
@@ -46,7 +46,7 @@ export const reportFailure = (failure: unknown): number => {
     console.error(interactive ? humanReport(failure) : JSON.stringify({ error: encodeError(failure) }))
     return exitCodes[presentError(failure).category]
   }
-  const message = failure instanceof Error ? failure.message : String(failure)
+  const message = thrownMessage(failure)
   console.error(interactive ? `error: ${message}` : JSON.stringify({ error: { message } }))
   return failure instanceof IntegrationsCliError ? exitCodes.input : exitCodes.internal
 }
