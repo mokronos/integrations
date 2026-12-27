@@ -104,6 +104,59 @@ describe("compiling a specification", () => {
     })
   )
 
+  describe("what a tool returns", () => {
+    const answers = (schema: Json) => ({
+      responses: { "200": { description: "ok", content: { "application/json": { schema } } } }
+    })
+    const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
+    const outputsOf = Effect.fnUntraced(function* (document: Json) {
+      const compiled = yield* compileSpec("https://example.com/openapi.json", JSON.stringify(document))
+      return new Map(compiled.operations.map(({ name, outputSchema }) => [name, Option.getOrNull(outputSchema)]))
+    })
+
+    it.effect("is nothing when a success only declares headers", () =>
+      Effect.gen(function* () {
+        const headers = { "ratelimit-limit": { schema: { type: "integer" } } }
+        const outputs = yield* outputsOf({
+          openapi: "3.0.3",
+          info: { title: "Example", version: "1" },
+          paths: {
+            "/item": { delete: { operationId: "deleteItem", responses: { "204": { description: "gone", headers } } } }
+          }
+        })
+        expect(outputs.get("deleteItem")).toBeNull()
+      })
+    )
+
+    it.effect("keeps a union member's own alternatives when another operation returns the union", () =>
+      Effect.gen(function* () {
+        const kind = { type: "object", properties: { kind: { type: "string" } } }
+        const outputs = yield* outputsOf({
+          openapi: "3.0.3",
+          info: { title: "Example", version: "1" },
+          components: {
+            schemas: {
+              Circle: kind,
+              Polygon: { oneOf: [ref("Triangle"), ref("Square")] },
+              Figure: { oneOf: [ref("Circle"), ref("Polygon")], discriminator: { propertyName: "kind" } },
+              Square: kind,
+              Triangle: kind
+            }
+          },
+          paths: {
+            "/polygon": { get: { operationId: "getPolygon", ...answers(ref("Polygon")) } },
+            "/figure": { get: { operationId: "getFigure", ...answers(ref("Figure")) } }
+          }
+        })
+        const definitions = property(outputs.get("getPolygon") ?? null, "$defs")
+        expect(property(property(definitions, "Polygon"), "oneOf")).toEqual([
+          { $ref: "#/$defs/Triangle" },
+          { $ref: "#/$defs/Square" }
+        ])
+      })
+    )
+  })
+
   it.effect("keeps a body that is a reference whole under its own property", () =>
     Effect.gen(function* () {
       const compiled = yield* compileSpec("https://example.com/openapi.json", spec)
