@@ -123,11 +123,6 @@ function ConnectionRow({
           {connection.oauthScope === undefined || connection.oauthScope === null ? null : (
             <ItemDescription>OAuth scopes: {connection.oauthScope}</ItemDescription>
           )}
-          {connection.missingOAuthScopes === undefined || connection.missingOAuthScopes.length === 0 ? null : (
-            <ItemDescription className="text-destructive">
-              Missing scopes: {connection.missingOAuthScopes.join(", ")}
-            </ItemDescription>
-          )}
           {connection.error === undefined ? null : <p className="text-destructive mt-1 text-xs">{connection.error}</p>}
         </ItemContent>
         <ItemActions>

@@ -42,7 +42,6 @@ export const toConnection = (
   oauthClient: record.oauthClient ?? null,
   oauthClientOwner: record.oauthClientOwner ?? null,
   oauthScope: record.oauthScope ?? null,
-  missingOAuthScopes: [],
   expiresAt: health.expiresAt ?? null,
   status: health.status,
   ...whenPresent("error", health.error),
