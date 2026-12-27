@@ -13,6 +13,7 @@ import { McpError } from "../src/errors.ts"
 import { Integrations } from "../src/integrations.ts"
 import { listIntegrationOverviews } from "../src/overview.ts"
 import { McpClient } from "../src/mcp/client.ts"
+import type { McpCredential, McpServer } from "../src/mcp/client.ts"
 import { OAuthFlows } from "../src/oauth/flows.ts"
 import { OpenApiInvoker } from "../src/openapi/invoke.ts"
 import { SpecCache } from "../src/openapi/cache.ts"
@@ -783,6 +784,55 @@ describe("tools", () => {
           })
         })
       })
+  )
+
+  it.effect("names what a server offers instead when it dropped the tool a call asks for", () =>
+    Effect.gen(function* () {
+      let renamed = false
+      const renaming = Layer.effect(
+        McpClient,
+        Effect.map(McpClient, (client) => ({
+          ...client,
+          listTools: () =>
+            Effect.succeed({
+              era: "modern" as const,
+              ttlMs: Option.none(),
+              eventTypes: Option.none(),
+              tools: [{ name: renamed ? "SearchNotes" : "search_notes", description: "" }]
+            }),
+          callTool: (_server: McpServer, _credential: Option.Option<McpCredential>, tool: string) =>
+            Effect.succeed({
+              kind: "complete" as const,
+              declined: [],
+              result: { isError: true, content: [{ type: "text", text: `Unknown tool: ${tool}` }] }
+            })
+        }))
+      ).pipe(Layer.provide(stubMcp()))
+      const failures = yield* withIntegrations(
+        Effect.gen(function* () {
+          const host = yield* Integrations
+          yield* install()
+          const search = Effect.flip(host.execute(ToolAddress.make("tools.notes.org.primary.search_notes"), {}))
+          const stillOffered = yield* search
+          renamed = true
+          const dropped = yield* search
+          yield* host.refreshDueConnections()
+          return { stillOffered, dropped, afterRefresh: yield* search }
+        }),
+        renaming
+      )
+      const gone = expect.objectContaining({
+        _tag: "ToolGone",
+        integration: notes,
+        tool: "search_notes",
+        offered: ["SearchNotes"]
+      })
+      expect(failures).toEqual({
+        stillOffered: expect.objectContaining({ _tag: "ToolCallFailed", detail: "Unknown tool: search_notes" }),
+        dropped: gone,
+        afterRefresh: gone
+      })
+    })
   )
 
   it.effect("addresses every tool a connection exposes", () =>
