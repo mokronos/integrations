@@ -27,12 +27,13 @@ const connection = (integration: string, name: string) => ({
   name: ConnectionName.make(name)
 })
 
-const summary = (
-  integration: string,
-  name: string,
-  tool: string,
-  defaultDecision: "allow" | "require_approval" = "allow"
-) => ({
+const template = {
+  owner: "user" as const,
+  integration: IntegrationSlug.make("mail"),
+  name: ConnectionName.make("own")
+}
+
+const summary = (integration: string, name: string, tool: string, defaultDecision: "allow" | "require_approval") => ({
   address: ToolAddress.make(`tools.${integration}.org.${name}.${tool}`),
   name: ToolName.make(tool),
   description: tool,
@@ -237,11 +238,6 @@ describe("profiles", () => {
   it.effect("pruning drops tools on org connections the catalog no longer has, and keeps delegated ones", () =>
     Effect.gen(function* () {
       const gateway = yield* store
-      const template = {
-        owner: "user" as const,
-        integration: IntegrationSlug.make("mail"),
-        name: ConnectionName.make("own")
-      }
       const profile = yield* createProfile(gateway, "agent", {
         tools: [
           { connection: connection("mail", "primary"), tool: ToolName.make("sendEmail"), decision: "allow" },
@@ -266,15 +262,10 @@ describe("profiles", () => {
   it.effect("forgetting a connection leaves its namesakes: the template and other people's", () =>
     Effect.gen(function* () {
       const gateway = yield* store
-      const own = {
-        owner: "user" as const,
-        integration: IntegrationSlug.make("mail"),
-        name: ConnectionName.make("own")
-      }
-      const ada = { ...own, subject: SubjectId.make("ada") }
-      const grace = { ...own, subject: SubjectId.make("grace") }
+      const ada = { ...template, subject: SubjectId.make("ada") }
+      const grace = { ...template, subject: SubjectId.make("grace") }
       const profile = yield* createProfile(gateway, "agent", {
-        tools: [own, ada, grace].map((held) => ({
+        tools: [template, ada, grace].map((held) => ({
           connection: held,
           tool: ToolName.make("sendEmail"),
           decision: "allow" as const
@@ -284,7 +275,7 @@ describe("profiles", () => {
       yield* forgetConnection({ store: gateway, tenantId: defaultTenantId, connection: ada })
 
       expect((yield* gateway.listProfileTools(profile.id)).map((row) => row.connection)).toEqual(
-        expect.arrayContaining([own, grace])
+        expect.arrayContaining([template, grace])
       )
       expect(yield* gateway.listProfileConnections(defaultTenantId)).toHaveLength(2)
     }).pipe(Effect.provide(testServices))
@@ -293,11 +284,6 @@ describe("profiles", () => {
   it.effect("lists a profile's tools under their aliases, delegated ones marked", () =>
     Effect.gen(function* () {
       const gateway = yield* store
-      const template = {
-        owner: "user" as const,
-        integration: IntegrationSlug.make("mail"),
-        name: ConnectionName.make("own")
-      }
       const profile = yield* createProfile(gateway, "agent", {
         tools: [
           { connection: connection("calendar", "primary"), tool: ToolName.make("createEvent"), decision: "allow" },
@@ -327,11 +313,6 @@ describe("profiles", () => {
   it.effect("tells which enabled tools only read, may destroy, or are safe to repeat", () =>
     Effect.gen(function* () {
       const gateway = yield* store
-      const template = {
-        owner: "user" as const,
-        integration: IntegrationSlug.make("mail"),
-        name: ConnectionName.make("own")
-      }
       const profile = yield* createProfile(gateway, "agent", {
         tools: [
           { connection: connection("mail", "primary"), tool: ToolName.make("readEmail"), decision: "allow" },

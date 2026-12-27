@@ -28,10 +28,8 @@ import {
   ToolName,
   unattributedOrigin
 } from "../src/index.ts"
-import type { ApprovalDecided, GatewayCoreOptions } from "../src/index.ts"
+import type { ApprovalDecided, GatewayCoreOptions, Json } from "../src/index.ts"
 import { openDatabase, temporaryDirectory, testEncryption, testServices } from "./fixtures.ts"
-
-type Json = typeof import("effect").Schema.Json.Type
 
 const sandbox = IntegrationSlug.make("sandbox")
 const runCommand = ToolName.make("run_command")
@@ -58,29 +56,34 @@ const embedded = (options: Pick<GatewayCoreOptions, "hostTools" | "onApprovalDec
     Layer.provideMerge(testServices)
   )
 
+const sandboxAgent = Effect.gen(function* () {
+  const store = yield* GatewayStoreService
+  const integrations = yield* Integrations
+  yield* registerHostIntegration({
+    store,
+    integrations,
+    definition: {
+      slug: sandbox,
+      name: "Sandbox",
+      tools: [{ name: runCommand, description: "Run a shell command" }]
+    }
+  })
+  const profile = yield* store.createProfile({
+    id: yield* newProfileId,
+    tenantId: defaultTenantId,
+    name: "vm-agent",
+    capabilities: [],
+    tools: [{ connection, tool: runCommand, decision: "require_approval" }]
+  })
+  return { store, integrations, profile }
+})
+
 describe("an embedding host", () => {
   it.effect("runs its own tool behind an approval and hears when the approval was decided", () => {
     const seen: Array<HostToolInvocation> = []
     const decided: Array<ApprovalDecided> = []
     return Effect.gen(function* () {
-      const store = yield* GatewayStoreService
-      const integrations = yield* Integrations
-      yield* registerHostIntegration({
-        store,
-        integrations,
-        definition: {
-          slug: sandbox,
-          name: "Sandbox",
-          tools: [{ name: runCommand, description: "Run a shell command" }]
-        }
-      })
-      const profile = yield* store.createProfile({
-        id: yield* newProfileId,
-        tenantId: defaultTenantId,
-        name: "vm-agent",
-        capabilities: [],
-        tools: [{ connection, tool: runCommand, decision: "require_approval" }]
-      })
+      const { store, integrations, profile } = yield* sandboxAgent
 
       const pending = yield* invokeAsProfile(
         { store, integrations },
@@ -124,24 +127,7 @@ describe("an embedding host", () => {
   it.effect("has the reviewer it gave the core layer judge the calls it makes", () => {
     const seen: Array<HostToolInvocation> = []
     return Effect.gen(function* () {
-      const store = yield* GatewayStoreService
-      const integrations = yield* Integrations
-      yield* registerHostIntegration({
-        store,
-        integrations,
-        definition: {
-          slug: sandbox,
-          name: "Sandbox",
-          tools: [{ name: runCommand, description: "Run a shell command" }]
-        }
-      })
-      const profile = yield* store.createProfile({
-        id: yield* newProfileId,
-        tenantId: defaultTenantId,
-        name: "vm-agent",
-        capabilities: [],
-        tools: [{ connection, tool: runCommand, decision: "require_approval" }]
-      })
+      const { profile } = yield* sandboxAgent
 
       const outcome = yield* invokeAsProfile(yield* coreInvokeDependencies(), {
         profile,

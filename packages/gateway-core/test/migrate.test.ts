@@ -1,14 +1,13 @@
 import { describe, expect, it } from "@effect/vitest"
 import { readFileSync } from "node:fs"
 import path from "node:path"
-import { Cause, Context, Effect, Layer, Schema } from "effect"
+import { Cause, Effect, Schema } from "effect"
 import { SqlClient } from "effect/sql"
 import { applyMigrations, integrationMigrationSet } from "@integragents/integrations"
 import type { MigrationSet } from "@integragents/integrations"
 import { applyGatewayMigrations, gatewayMigrationSet } from "../src/migrate.ts"
-import { libsqlLayer } from "../src/store/index.ts"
 import { gatewayMigrations } from "../src/store-migrations.gen.ts"
-import { temporaryDirectory, testServices } from "./fixtures.ts"
+import { openDatabase, temporaryDirectory, testServices } from "./fixtures.ts"
 
 const decodeJournal = Schema.decodeUnknownSync(
   Schema.Struct({
@@ -16,12 +15,8 @@ const decodeJournal = Schema.decodeUnknownSync(
   })
 )
 
-/** A fresh database, torn down with the test's scope. */
 const database = Effect.gen(function* () {
-  const directory = yield* temporaryDirectory("gateway-migrate-")
-  const sql = yield* Effect.map(Layer.build(libsqlLayer(path.join(directory, "gateway.sqlite"))), (context) =>
-    Context.get(context, SqlClient.SqlClient)
-  )
+  const sql = yield* openDatabase(yield* temporaryDirectory("gateway-migrate-"))
   yield* sql.unsafe("PRAGMA foreign_keys = ON")
   return sql
 })
@@ -113,12 +108,11 @@ describe("the declared schema", () => {
        VALUES ('profile', 'tenant', 'profile', '[]', 0)`
     )
 
-  const insertTool = (sql: SqlClient.SqlClient, subject: string | null) =>
+  const insertTool = (sql: SqlClient.SqlClient) =>
     sql.unsafe(
       `INSERT INTO gateway_profile_tool
-         (profile_id, owner, subject, integration, connection_name, tool, decision)
-       VALUES ('profile', 'user', ?, 'gmail', 'work', 'send', 'allow')`,
-      [subject]
+         (profile_id, owner, integration, connection_name, tool, decision)
+       VALUES ('profile', 'user', 'gmail', 'work', 'send', 'allow')`
     )
 
   const total = (sql: SqlClient.SqlClient, table: string) =>
@@ -135,25 +129,12 @@ describe("the declared schema", () => {
     Effect.gen(function* () {
       const sql = yield* seeded()
       yield* insertProfile(sql)
-      yield* insertTool(sql, null)
+      yield* insertTool(sql)
 
-      const again = yield* Effect.result(insertTool(sql, null))
+      const again = yield* Effect.result(insertTool(sql))
 
       expect(again._tag).toBe("Failure")
       expect(yield* total(sql, "gateway_profile_tool")).toBe(1)
-    }).pipe(Effect.provide(testServices))
-  )
-
-  it.effect("keeps subject-scoped routes distinct from the unscoped one", () =>
-    Effect.gen(function* () {
-      const sql = yield* seeded()
-      yield* insertProfile(sql)
-
-      yield* insertTool(sql, null)
-      yield* insertTool(sql, "sebastian")
-      yield* insertTool(sql, "mokronos")
-
-      expect(yield* total(sql, "gateway_profile_tool")).toBe(3)
     }).pipe(Effect.provide(testServices))
   )
 })

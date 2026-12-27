@@ -10,16 +10,16 @@ import {
   diffSnapshots,
   generateLoginHandoff,
   IntegrationSlug,
-  newApprovalId,
   newAuditId,
   newProfileId,
   refreshIntegrationSnapshot,
   runMaintenance,
-  ToolName
+  ToolName,
+  unattributedOrigin
 } from "../src/index.ts"
 import type { ConnectionRef, GatewayStore, ToolCatalogReader, ToolSnapshot } from "../src/index.ts"
 import { BlobStore } from "@integragents/integrations"
-import { gatewayStore, openDatabase, storeOn, temporaryDirectory, testServices } from "./fixtures.ts"
+import { freezeCall, gatewayStore, openDatabase, storeOn, temporaryDirectory, testServices } from "./fixtures.ts"
 
 const store = gatewayStore("gateway-drift-")
 
@@ -158,54 +158,11 @@ describe("catalog drift", () => {
 })
 
 describe("gateway maintenance", () => {
-  const noCaller = {
-    apiKeyId: null,
-    oauthGrantId: null,
-    oauthApplicationId: null,
-    credentialName: null,
-    agent: null
-  }
-
   const connection: ConnectionRef = {
     owner: "org",
     integration: IntegrationSlug.make("tickets"),
     name: ConnectionName.make("default")
   }
-
-  it.effect("turns an undecided approval into an expired one", () =>
-    Effect.gen(function* () {
-      const gateway = yield* store
-      const profile = yield* gateway.createProfile({
-        id: yield* newProfileId,
-        tenantId: defaultTenantId,
-        name: "sales",
-        capabilities: ["provision_connections"],
-        tools: []
-      })
-      const freeze = (tool: string, expiresAt: Date) =>
-        Effect.flatMap(newApprovalId, (id) =>
-          gateway.createApproval({
-            id,
-            tenantId: defaultTenantId,
-            profileId: profile.id,
-            caller: noCaller,
-            alias: Alias.make("tickets"),
-            tool: ToolName.make(tool),
-            arguments: {},
-            groupWindowMinutes: 0,
-            expiresAt
-          })
-        )
-      const stale = yield* freeze("create", new Date((yield* Clock.currentTimeMillis) - 1_000))
-      const fresh = yield* freeze("close", new Date((yield* Clock.currentTimeMillis) + 60_000))
-
-      const result = yield* maintain(gateway)
-
-      expect(result.expiredApprovals).toBe(1)
-      expect((yield* gateway.getApproval(defaultTenantId, stale.id))?.status).toBe("expired")
-      expect((yield* gateway.getApproval(defaultTenantId, fresh.id))?.status).toBe("pending")
-    }).pipe(Effect.provide(testServices))
-  )
 
   it.effect("expires an approval once its window passes, not before", () =>
     Effect.gen(function* () {
@@ -217,15 +174,7 @@ describe("gateway maintenance", () => {
         capabilities: ["provision_connections"],
         tools: []
       })
-      const frozen = yield* gateway.createApproval({
-        id: yield* newApprovalId,
-        tenantId: defaultTenantId,
-        profileId: profile.id,
-        caller: noCaller,
-        alias: Alias.make("tickets"),
-        tool: ToolName.make("create"),
-        arguments: {},
-        groupWindowMinutes: 0,
+      const frozen = yield* freezeCall(gateway, profile.id, {
         expiresAt: new Date((yield* Clock.currentTimeMillis) + 60_000)
       })
 
@@ -261,7 +210,7 @@ describe("gateway maintenance", () => {
         tenantId: defaultTenantId,
         id: yield* newAuditId,
         profileId: null,
-        caller: noCaller,
+        caller: unattributedOrigin.caller,
         authorizedBySubjectId: null,
         alias: Alias.make("tickets"),
         tool: ToolName.make("create"),
