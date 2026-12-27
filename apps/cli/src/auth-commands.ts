@@ -3,14 +3,8 @@ import { Argument, Command, Flag, Prompt } from "effect/cli"
 import { whenPresent } from "@integragents/contracts"
 import { cliError } from "./connection.ts"
 import { jsonOutput, writeStdoutLine } from "./output.ts"
-import {
-  authenticateOperator,
-  connectToControlPlane,
-  loginOperatorInBrowser,
-  logoutOperator,
-  readOperatorSession
-} from "./session.ts"
-import { controlPlaneTask } from "./tasks.ts"
+import { authenticateOperator, loginOperatorInBrowser, logoutOperator, readOperatorSession } from "./session.ts"
+import { controlPlaneTask } from "./control-plane.ts"
 
 const passwordFlag = () =>
   Flag.Redacted("password").pipe(
@@ -87,8 +81,7 @@ export const whoamiCommand = Command.make("whoami", {}, () =>
   Effect.gen(function* () {
     const saved = yield* readOperatorSession()
     if (saved === undefined) return { authenticated: false }
-    const client = yield* connectToControlPlane()
-    return yield* client.request("GET", "/v1/auth/me")
+    return yield* controlPlaneTask((api) => api.auth.whoami())
   }).pipe(Effect.flatMap((result) => writeStdoutLine(jsonOutput(result, false))))
 ).pipe(Command.withDescription("Show the human identity saved for ii"))
 
@@ -101,9 +94,7 @@ const changeEmailCommand = Command.make(
   ({ email, password: provided }) =>
     Effect.gen(function* () {
       const secret = yield* password(provided, "Current password")
-      const result = yield* controlPlaneTask((client) =>
-        client.request("POST", "/v1/auth/email", { email, password: secret })
-      )
+      const result = yield* controlPlaneTask((api) => api.auth.changeEmail({ payload: { email, password: secret } }))
       yield* writeStdoutLine(jsonOutput(result, false))
     })
 ).pipe(Command.withDescription("Change the signed-in human's email address"))
@@ -128,11 +119,8 @@ const changePasswordCommand = Command.make(
     Effect.gen(function* () {
       const currentPassword = initial ? undefined : yield* password(current, "Current password")
       const newPassword = yield* password(next, "New password")
-      const result = yield* controlPlaneTask((client) =>
-        client.request("POST", "/v1/auth/password", {
-          ...whenPresent("currentPassword", currentPassword),
-          newPassword
-        })
+      const result = yield* controlPlaneTask((api) =>
+        api.auth.changePassword({ payload: { ...whenPresent("currentPassword", currentPassword), newPassword } })
       )
       yield* writeStdoutLine(jsonOutput(result, false))
     })
@@ -153,9 +141,7 @@ const deleteAccountCommand = Command.make(
     }
     return Effect.gen(function* () {
       const secret = yield* password(provided, "Current password")
-      const result = yield* controlPlaneTask((client) =>
-        client.request("POST", "/v1/auth/account/delete", { password: secret })
-      )
+      const result = yield* controlPlaneTask((api) => api.auth.deleteAccount({ payload: { password: secret } }))
       yield* logoutOperator()
       yield* writeStdoutLine(jsonOutput(result, false))
     })

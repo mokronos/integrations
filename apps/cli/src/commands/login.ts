@@ -4,8 +4,8 @@ import { DateTime, Duration, Effect, Option } from "effect"
 import { Command, Flag } from "effect/cli"
 import { forgetAgentLogin, loginToGateway, savedLoginIdentity, savedLoginUrl } from "../agent-credentials.ts"
 import { gatewayTask } from "../tasks.ts"
+import { resolveGatewayUrl } from "../connection.ts"
 import { jsonOutput, writeStdoutLine } from "../output.ts"
-import { resolveGatewayUrl } from "../session.ts"
 
 const pendingOutput = (pending: {
   readonly userCode: string
