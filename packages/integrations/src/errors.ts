@@ -38,7 +38,7 @@ export class SpecError extends Schema.TaggedError<SpecError>()("SpecError", {
   cause: Schema.optional(Schema.Defect())
 }) {
   override get message(): string {
-    return `Could not load specification ${this.source}: ${this.detail}`
+    return `Could not load specification ${withoutUrlCredentials(this.source)}: ${this.detail}`
   }
 }
 
@@ -99,7 +99,7 @@ export class EventsRefused extends Schema.TaggedError<EventsRefused>()("EventsRe
   data: Schema.optional(Schema.Json)
 }) {
   override get message(): string {
-    return `${this.method} on ${this.endpoint} was refused (${this.refusal}): ${this.detail}`
+    return `${this.method} on ${serverHost(this.endpoint)} was refused (${this.refusal}): ${this.detail}`
   }
 }
 
