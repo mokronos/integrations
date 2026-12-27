@@ -1,0 +1,118 @@
+[
+  {
+    "task": "fjel-month",
+    "mode": "search",
+    "runs": 3,
+    "correct": 1,
+    "peak": 28590,
+    "totals": [
+      {
+        "dollars": 0.0742137,
+        "seconds": 20.752
+      },
+      {
+        "dollars": 0.055271,
+        "seconds": 18.051000000000002
+      },
+      {
+        "dollars": 0.07207369999999999,
+        "seconds": 59.543
+      }
+    ],
+    "phases": [
+      {
+        "phase": "start",
+        "dollars": 0.0017439999999999999,
+        "seconds": 0,
+        "tokens": 436,
+        "requests": 0
+      },
+      {
+        "phase": "learn",
+        "dollars": 0.004726,
+        "seconds": 11.605666666666666,
+        "tokens": 959,
+        "requests": 1
+      },
+      {
+        "phase": "failed",
+        "dollars": 0,
+        "seconds": 0,
+        "tokens": 0,
+        "requests": 0
+      },
+      {
+        "phase": "work",
+        "dollars": 0.037809699999999995,
+        "seconds": 7.890333333333333,
+        "tokens": 7592.333333333333,
+        "requests": 2
+      },
+      {
+        "phase": "answer",
+        "dollars": 0.022906433333333337,
+        "seconds": 13.286,
+        "tokens": 0,
+        "requests": 1
+      }
+    ]
+  },
+  {
+    "task": "fjel-month",
+    "mode": "code",
+    "runs": 3,
+    "correct": 3,
+    "peak": 26905,
+    "totals": [
+      {
+        "dollars": 0.0686127,
+        "seconds": 33.392
+      },
+      {
+        "dollars": 0.0651729,
+        "seconds": 73.834
+      },
+      {
+        "dollars": 0.040219599999999994,
+        "seconds": 10.435
+      }
+    ],
+    "phases": [
+      {
+        "phase": "start",
+        "dollars": 0.006493333333333333,
+        "seconds": 0,
+        "tokens": 1623.3333333333333,
+        "requests": 0
+      },
+      {
+        "phase": "learn",
+        "dollars": 0.010100666666666668,
+        "seconds": 2.8043333333333336,
+        "tokens": 2367.6666666666665,
+        "requests": 1
+      },
+      {
+        "phase": "failed",
+        "dollars": 0.014945666666666668,
+        "seconds": 17.396333333333335,
+        "tokens": 1281.3333333333333,
+        "requests": 1.3333333333333333
+      },
+      {
+        "phase": "work",
+        "dollars": 0.020160933333333332,
+        "seconds": 14.378,
+        "tokens": 2030,
+        "requests": 2.3333333333333335
+      },
+      {
+        "phase": "answer",
+        "dollars": 0.006301133333333334,
+        "seconds": 4.641666666666667,
+        "tokens": 0,
+        "requests": 1
+      }
+    ]
+  }
+]

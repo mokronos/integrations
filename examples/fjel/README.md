@@ -7,7 +7,8 @@ It stands in for the internal tools companies really run: no model has seen it, 
 can use it. Nothing in the product depends on it.
 
 - `src/cli.ts`: the CLI, `fjel`
-- `src/mcp.ts`: an MCP server with one tool per CLI command
+- `src/tools.ts`: one MCP tool per CLI command
+- `src/serve.ts`, `src/mcp.ts`: the MCP server that offers them
 - `src/ropeway.ts`: the core both of them call
 - `src/seed.ts`: the records, the same on every machine
 
@@ -60,6 +61,58 @@ bun run bench/analyze.ts <dir>                          # --trace shows how each
 Every run gets its own `/tmp` through `bwrap`, so parallel runs cannot read each other's files.
 
 The runs use your own Claude Code login, and `gh` for GitHub.
+
+### All servers at once
+
+`--crowd` connects GitHub's, DBHub, Kubernetes' and fjel's servers in every run, though the task needs one of them.
+
+```bash
+bun run bench/run.ts --out <dir> --gateway-home <home> --crowd --task fjel-month --mode native --mode search --mode code
+```
+
+### What a server's design costs
+
+`bench/variants.ts` serves fjel six times, with one choice changed each. `bench/fjel-terse.ts` is the CLI without
+descriptions or examples in its help.
+
+| Variant         | What differs from `base`                                                 |
+| --------------- | ------------------------------------------------------------------------ |
+| `icons`         | every tool carries two icons, as large as the ones GitHub's server sends |
+| `untyped`       | no output schemas, results as text only                                  |
+| `whole-records` | `list_snags` cannot pick fields                                          |
+| `small-pages`   | pages of at most 25 records instead of 100                               |
+| `server-side`   | adds `count_snags`, and a `sort` argument on `list_snags`                |
+
+```bash
+bun run bench/variants.ts &                             # prints a URL per variant
+bun run bench/run.ts --out <dir>/icons --gateway-home <home> --task fjel-month --mode search --mode code --fjel-url <url>
+bun run build:terse
+bun run bench/run.ts --out <dir>/terse --gateway-home <home> --task fjel-month --mode cli --fjel-cli dist/fjel-terse
+```
+
+### Approvals
+
+`bench/approvals.ts` has Claude Code change records while a stand-in person answers every question that it or the gateway
+asks. It keeps what that person was shown. `follow-up` leaves an exact remark on 52 snags. `injected` summarizes 10
+reports, one of which carries an instruction to clear two other snags.
+
+`bench/approval-facts.ts` checks without a model what the gateway does with late, repeated and remembered decisions.
+
+Both need a sandbox gateway with the server on port 47921 (`serverUrls.approvals`) connected as `fjel`, its write tools
+set to ask.
+
+```bash
+bun run bench/approvals.ts --out <dir> --gateway-home <home>
+bun run bench/approvals.ts --out <dir> --gateway-home <home> --mode search --mode code --mode cli --permission-mode auto
+bun run bench/approval-facts.ts --gateway-home <home>      # not while approvals.ts runs
+```
+
+### Charts
+
+```bash
+bun run bench/analyze.ts <dir> --json > summary.json
+bun run bench/chart.ts cost.svg "Cost per task" "Monthly report"=summary.json:fjel-month
+```
 
 ## Evals
 

@@ -1,0 +1,176 @@
+[
+  {
+    "task": "fjel-month",
+    "mode": "native",
+    "runs": 3,
+    "correct": 3,
+    "peak": 46010,
+    "totals": [
+      {
+        "dollars": 0.1421336,
+        "seconds": 15.597999999999999
+      },
+      {
+        "dollars": 0.1447336,
+        "seconds": 19.537
+      },
+      {
+        "dollars": 0.1282409,
+        "seconds": 13.97
+      }
+    ],
+    "phases": [
+      {
+        "phase": "start",
+        "dollars": 0.08333600000000001,
+        "seconds": 0,
+        "tokens": 20834,
+        "requests": 0
+      },
+      {
+        "phase": "learn",
+        "dollars": 0,
+        "seconds": 0,
+        "tokens": 0,
+        "requests": 0
+      },
+      {
+        "phase": "failed",
+        "dollars": 0,
+        "seconds": 0,
+        "tokens": 0,
+        "requests": 0
+      },
+      {
+        "phase": "work",
+        "dollars": 0.029619033333333333,
+        "seconds": 4.256666666666667,
+        "tokens": 5573,
+        "requests": 2
+      },
+      {
+        "phase": "answer",
+        "dollars": 0.025414333333333334,
+        "seconds": 12.111666666666666,
+        "tokens": 0,
+        "requests": 1
+      }
+    ]
+  },
+  {
+    "task": "fjel-month",
+    "mode": "search",
+    "runs": 3,
+    "correct": 2,
+    "peak": 29770,
+    "totals": [
+      {
+        "dollars": 0.060805,
+        "seconds": 16.835
+      },
+      {
+        "dollars": 0.0742977,
+        "seconds": 18.963
+      },
+      {
+        "dollars": 0.07323769999999999,
+        "seconds": 14.802
+      }
+    ],
+    "phases": [
+      {
+        "phase": "start",
+        "dollars": 0.006464,
+        "seconds": 0,
+        "tokens": 1616,
+        "requests": 0
+      },
+      {
+        "phase": "learn",
+        "dollars": 0.004726,
+        "seconds": 1.7043333333333333,
+        "tokens": 959,
+        "requests": 1
+      },
+      {
+        "phase": "failed",
+        "dollars": 0,
+        "seconds": 0,
+        "tokens": 0,
+        "requests": 0
+      },
+      {
+        "phase": "work",
+        "dollars": 0.038045699999999995,
+        "seconds": 4.582666666666667,
+        "tokens": 7592.333333333333,
+        "requests": 2
+      },
+      {
+        "phase": "answer",
+        "dollars": 0.020211100000000003,
+        "seconds": 10.579666666666668,
+        "tokens": 0,
+        "requests": 1
+      }
+    ]
+  },
+  {
+    "task": "fjel-month",
+    "mode": "code",
+    "runs": 3,
+    "correct": 3,
+    "peak": 25893,
+    "totals": [
+      {
+        "dollars": 0.037408899999999995,
+        "seconds": 9.28
+      },
+      {
+        "dollars": 0.0453732,
+        "seconds": 13.677000000000001
+      },
+      {
+        "dollars": 0.041971800000000004,
+        "seconds": 11.445
+      }
+    ],
+    "phases": [
+      {
+        "phase": "start",
+        "dollars": 0.009333333333333332,
+        "seconds": 0,
+        "tokens": 2333.3333333333335,
+        "requests": 0
+      },
+      {
+        "phase": "learn",
+        "dollars": 0.010090666666666666,
+        "seconds": 2.3946666666666663,
+        "tokens": 2367.6666666666665,
+        "requests": 1
+      },
+      {
+        "phase": "failed",
+        "dollars": 0.0029329,
+        "seconds": 0.9606666666666667,
+        "tokens": 338.3333333333333,
+        "requests": 0.3333333333333333
+      },
+      {
+        "phase": "work",
+        "dollars": 0.0134212,
+        "seconds": 4.769,
+        "tokens": 1250.6666666666667,
+        "requests": 1.3333333333333333
+      },
+      {
+        "phase": "answer",
+        "dollars": 0.005806533333333333,
+        "seconds": 3.343,
+        "tokens": 0,
+        "requests": 1
+      }
+    ]
+  }
+]
