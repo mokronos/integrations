@@ -44,28 +44,31 @@ const withoutOwnDefinitions = (schema: Json): Json => {
   return rest
 }
 
+type DefinitionOf = (name: string) => Json | undefined
+
+/** A server chooses these names, so they are looked up as a map's keys and never as properties. */
+const definitionIn = (definitions: Definitions): DefinitionOf => {
+  const known = new Map(Object.entries(definitions))
+  return (name) => known.get(name)
+}
+
 const reached = (
   referencesOf: (schema: Json) => ReadonlySet<string>,
   schema: Json,
-  definitionOf: (name: string) => Json | undefined
-) => {
-  const found: Record<string, Json> = {}
+  definitionOf: DefinitionOf
+): ReadonlyMap<string, Json> => {
+  const found = new Map<string, Json>()
   const pending = [...referencesOf(schema)]
   while (pending.length > 0) {
     const name = pending.pop()
-    if (name === undefined || Object.hasOwn(found, name)) continue
+    if (name === undefined || found.has(name)) continue
     const definition = definitionOf(name)
     if (definition === undefined) continue
-    found[name] = definition
-    for (const next of referencesOf(definition)) if (!Object.hasOwn(found, next)) pending.push(next)
+    found.set(name, definition)
+    for (const next of referencesOf(definition)) if (!found.has(next)) pending.push(next)
   }
   return found
 }
-
-const definitionIn =
-  (definitions: Definitions) =>
-  (name: string): Json | undefined =>
-    Object.hasOwn(definitions, name) ? definitions[name] : undefined
 
 /** Puts beside a schema every one of these definitions that it reaches; a definition it brings itself wins. */
 export const completeWith = (definitions: Definitions) => {
@@ -73,44 +76,50 @@ export const completeWith = (definitions: Definitions) => {
   const shared = definitionIn(definitions)
   return (schema: Json): Json => {
     if (!isJsonObject(schema)) return schema
-    const own = ownDefinitions(schema)
-    const ownDefinition = definitionIn(own)
+    const own = definitionIn(ownDefinitions(schema))
     const root = withoutOwnDefinitions(schema)
-    const complete = { ...own, ...reached(referencesOf, root, (name) => ownDefinition(name) ?? shared(name)) }
-    return Object.keys(complete).length === 0 ? schema : { ...objectEntries(root), $defs: complete }
+    const complete = reached(referencesOf, root, (name) => own(name) ?? shared(name))
+    return complete.size === 0 ? schema : { ...objectEntries(root), $defs: Object.fromEntries(complete) }
   }
 }
 
 export interface SharedDefinitions {
   readonly definitions: Definitions
-  readonly schemas: ReadonlyArray<Json | undefined>
+  /** Each schema, and whether it left definitions out for `completeWith` to put back. */
+  readonly schemas: ReadonlyArray<{ readonly schema: Json | undefined; readonly shares: boolean }>
 }
 
 const same = (left: Json, right: Json): boolean => left === right || JSON.stringify(left) === JSON.stringify(right)
 
-/**
- * Takes out of each schema the definitions it has in common with the others, so
- * each is kept once. `completeWith` puts them back.
- */
+/** Takes out of each schema the definitions it has in common with the others, so each is kept once. */
 export const shareDefinitions = (schemas: ReadonlyArray<Json | undefined>): SharedDefinitions => {
-  const definitions: Record<string, Json> = {}
-  const shared = definitionIn(definitions)
   const referencesOf = referenceReader(definitionPointer)
-  const separate = (schema: Json | undefined): Json | undefined => {
-    if (schema === undefined) return undefined
-    const own = ownDefinitions(schema)
-    const names = Object.keys(own)
-    if (names.length === 0) return schema
-    const root = withoutOwnDefinitions(schema)
-    // A definition nothing refers to by name could not be found again.
-    if (Object.keys(reached(referencesOf, root, definitionIn(own))).length !== names.length) return schema
-    const different: Record<string, Json> = {}
-    for (const [name, definition] of Object.entries(own)) {
-      const known = shared(name)
-      if (known === undefined) definitions[name] = definition
-      else if (!same(known, definition)) different[name] = definition
+  const candidates = new Map<string, Json>()
+  for (const schema of schemas) {
+    for (const [name, definition] of Object.entries(ownDefinitions(schema ?? null))) {
+      if (!candidates.has(name)) candidates.set(name, definition)
     }
-    return Object.keys(different).length === 0 ? root : { ...objectEntries(root), $defs: different }
   }
-  return { schemas: schemas.map(separate), definitions }
+  const definitions = new Map<string, Json>()
+  const separate = (schema: Json | undefined) => {
+    const whole = { schema, shares: false }
+    if (schema === undefined) return whole
+    const own = new Map(Object.entries(ownDefinitions(schema)))
+    if (own.size === 0) return whole
+    const root = withoutOwnDefinitions(schema)
+    // Unless it reaches exactly what it brought, putting definitions back would make it a different schema.
+    const complete = reached(referencesOf, root, (name) => own.get(name) ?? candidates.get(name))
+    if (complete.size !== own.size || [...complete.keys()].some((name) => !own.has(name))) return whole
+    const different: Array<readonly [string, Json]> = []
+    for (const [name, definition] of own) {
+      const candidate = candidates.get(name)
+      if (candidate !== undefined && same(candidate, definition)) definitions.set(name, candidate)
+      else different.push([name, definition])
+    }
+    return {
+      schema: different.length === 0 ? root : { ...objectEntries(root), $defs: Object.fromEntries(different) },
+      shares: true
+    }
+  }
+  return { schemas: schemas.map(separate), definitions: Object.fromEntries(definitions) }
 }

@@ -68,6 +68,8 @@ export const tool = sqliteTable(
     meta: text("meta"),
     inputSchema: text("input_schema"),
     outputSchema: text("output_schema"),
+    /** Set when the output schema's definitions are kept in `output_definition`. */
+    outputShares: integer("output_shares").notNull().default(0),
     call: text("call").notNull(),
     capturedAt: integer("captured_at").notNull()
   },

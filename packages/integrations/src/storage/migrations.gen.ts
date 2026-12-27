@@ -104,9 +104,10 @@ export const integrationMigrations: ReadonlyArray<Migration> = [
   },
   {
     id: 11,
-    name: "0011_needy_the_hand",
+    name: "0011_regular_iron_fist",
     statements: [
-      "CREATE TABLE `output_definition` (\n\t`integration` text NOT NULL,\n\t`owner` text NOT NULL,\n\t`connection` text NOT NULL,\n\t`name` text NOT NULL,\n\t`schema` text NOT NULL,\n\tPRIMARY KEY(`integration`, `owner`, `connection`, `name`)\n);"
+      "CREATE TABLE `output_definition` (\n\t`integration` text NOT NULL,\n\t`owner` text NOT NULL,\n\t`connection` text NOT NULL,\n\t`name` text NOT NULL,\n\t`schema` text NOT NULL,\n\tPRIMARY KEY(`integration`, `owner`, `connection`, `name`)\n);",
+      "ALTER TABLE `tool` ADD `output_shares` integer DEFAULT 0 NOT NULL;"
     ]
   }
 ]
