@@ -7,7 +7,8 @@ import { defineConfig } from "vitest/config"
  */
 export default defineConfig({
   resolve: {
-    conditions: ["development"]
+    conditions: ["development"],
+    tsconfigPaths: true
   },
   test: {
     include: ["{apps,examples,packages}/**/test/**/*.test.ts", "scripts/**/*.test.ts"],

@@ -35,10 +35,12 @@
     "tw-animate-css": "catalog:"
   },
   "devDependencies": {
+    "@testing-library/react": "^16.3.3",
     "@types/bun": "catalog:",
     "@types/node": "catalog:",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
+    "happy-dom": "^21.0.4",
     "typescript": "catalog:",
     "vite": "catalog:"
   }

@@ -15,6 +15,7 @@ import {
 import { ConnectionIdentity, ToolIdentity } from "@/components/integrations/connection-identity"
 import { integrationHost } from "@integragents/contracts"
 import { IntegrationIcon } from "@/components/integrations/integration-icon"
+import { ErrorNotice } from "@/components/error-notice"
 import { LoadingRows, QueryError } from "@/components/page"
 import { SavedApproval } from "@/components/profiles/saved-approvals"
 import { Badge } from "@/components/ui/badge"
@@ -98,15 +99,28 @@ export function ProfileTools({ profile }: { readonly profile: Profile }) {
   const integrations = useIntegrations()
   const tools = useProfileTools(profile.id)
   const rules = useApprovalRules(profile.id)
-  if (integrations.isPending || tools.isPending) return <LoadingRows rows={4} />
+  if (integrations.data === undefined || tools.data === undefined) {
+    const failed = integrations.error ?? tools.error
+    if (failed === null) return <LoadingRows rows={4} />
+    return (
+      <ErrorNotice
+        title="Could not load this profile's tools"
+        error={failed}
+        onRetry={() => {
+          void integrations.refetch()
+          void tools.refetch()
+        }}
+      />
+    )
+  }
   return (
     <>
       <QueryError error={integrations.error ?? tools.error ?? rules.error} />
       <ToolEditor
-        key={(tools.data ?? []).map((tool) => `${routeKey(tool.connection, tool.tool)}=${tool.decision}`).join("|")}
+        key={tools.data.map((tool) => `${routeKey(tool.connection, tool.tool)}=${tool.decision}`).join("|")}
         profile={profile}
-        integrations={integrations.data ?? []}
-        enabled={tools.data ?? []}
+        integrations={integrations.data}
+        enabled={tools.data}
         rules={rules.data ?? []}
       />
     </>
