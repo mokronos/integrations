@@ -254,10 +254,12 @@ export const AuthLayer = HttpApiBuilder.group(GatewayApi, "auth", (handlers) =>
           if ((yield* capture(store.findLoginByEmail(body.email))) !== undefined) {
             return yield* new AlreadyExists({ resource: "account", id: body.email })
           }
+          const tenantName = body.tenantName?.trim()
           const tenant = yield* capture(
             store.createTenant({
               id: yield* newTenantId,
-              name: body.tenantName ?? body.email.split("@")[0] ?? body.email
+              name:
+                tenantName === undefined || tenantName === "" ? (body.email.split("@")[0] ?? body.email) : tenantName
             })
           )
           const subject = yield* capture(store.createSubject({ id: yield* newSubjectId, tenantId: tenant.id }))

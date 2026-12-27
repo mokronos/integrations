@@ -7,7 +7,7 @@ const unscopedSubject = sql`CASE WHEN subject IS NULL THEN '' ELSE subject END`
 
 export const gatewayTenant = sqliteTable("gateway_tenant", {
   id: text("id").primaryKey(),
-  name: text("name").notNull().unique(),
+  name: text("name").notNull(),
   createdAt: createdAt()
 })
 
@@ -355,7 +355,11 @@ export const gatewayApprovalDestination = sqliteTable(
     createdAt: createdAt(),
     deletedAt: integer("deleted_at")
   },
-  (table) => [uniqueIndex("gateway_approval_destination_name_tenant").on(table.tenantId, table.name)]
+  (table) => [
+    uniqueIndex("gateway_approval_destination_name_tenant")
+      .on(table.tenantId, table.name)
+      .where(sql`deleted_at IS NULL`)
+  ]
 )
 
 export const gatewayProfileApprovalDestination = sqliteTable(

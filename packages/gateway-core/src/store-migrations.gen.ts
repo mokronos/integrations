@@ -314,5 +314,14 @@ export const gatewayMigrations: ReadonlyArray<Migration> = [
     statements: [
       "ALTER TABLE `gateway_tool_snapshot` ADD `fingerprint` text;"
     ]
+  },
+  {
+    id: 30,
+    name: "0030_fantastic_pepper_potts",
+    statements: [
+      "DROP INDEX `gateway_tenant_name_unique`;",
+      "DROP INDEX `gateway_approval_destination_name_tenant`;",
+      "CREATE UNIQUE INDEX `gateway_approval_destination_name_tenant` ON `gateway_approval_destination` (`tenant_id`,`name`) WHERE deleted_at IS NULL;"
+    ]
   }
 ]

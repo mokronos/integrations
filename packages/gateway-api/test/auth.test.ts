@@ -203,6 +203,31 @@ describe("signup", () => {
     }).pipe(Effect.provide(testServices))
   )
 
+  it.effect("accounts may share a workspace name, and one left blank is named after the email", () =>
+    Effect.gen(function* () {
+      const setup_ = yield* setup({ signupOpen: true })
+      const signups = yield* Effect.forEach(
+        [
+          { email: "alice@a.example" },
+          { email: "alice@b.example", tenantName: "  " },
+          { email: "bob@b.example", tenantName: "alice" }
+        ],
+        (body) =>
+          setup_.call("POST", "/v1/auth/signup", {
+            body: { ...body, password: "correct horse battery" },
+            headers: { origin: "http://gateway.test", "sec-fetch-site": "same-origin" }
+          })
+      )
+
+      expect(signups.map(({ status }) => status)).toEqual([201, 201, 201])
+      expect(signups.map(({ body }) => body["tenant"])).toMatchObject([
+        { name: "alice" },
+        { name: "alice" },
+        { name: "alice" }
+      ])
+    }).pipe(Effect.provide(testServices))
+  )
+
   it.effect("rechecks whether signup is open for every account creation", () =>
     Effect.gen(function* () {
       let open = true

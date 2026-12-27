@@ -742,6 +742,13 @@ describe("gateway http surface", () => {
       expect(assigned.body["destinationIds"]).toEqual([destinationId])
       const listed = yield* call("GET", "/v1/approval-destinations")
       expect(listed.body["destinations"]).toHaveLength(1)
+
+      const again = { body: { name: "phone", url: "https://notify.example/elsewhere" } }
+      const duplicate = yield* call("POST", "/v1/approval-destinations", again)
+      expect(duplicate.status).toBe(409)
+      expect(duplicate.body).toMatchObject({ _tag: "AlreadyExists", resource: "approval-destination", id: "phone" })
+      yield* call("DELETE", `/v1/approval-destinations/${destinationId}`)
+      expect((yield* call("POST", "/v1/approval-destinations", again)).status).toBe(201)
     }).pipe(Effect.provide(testServices))
   )
 

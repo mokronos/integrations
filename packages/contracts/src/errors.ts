@@ -144,16 +144,22 @@ export class NotFound extends Schema.TaggedError<NotFound>()(
 export class AlreadyExists extends Schema.TaggedError<AlreadyExists>()(
   "AlreadyExists",
   {
-    resource: Schema.Literals(["account", "profile", "subject"]),
+    resource: Schema.Literals(["account", "profile", "subject", "approval-destination"]),
     id: Schema.String,
     ...presented
   },
   { httpApiStatus: 409 }
 ) {
   override get message(): string {
-    return this.resource === "account"
-      ? `An account for ${this.id} already exists`
-      : `A ${this.resource} named ${this.id} already exists`
+    switch (this.resource) {
+      case "account":
+        return `An account for ${this.id} already exists`
+      case "approval-destination":
+        return `An approval destination named ${this.id} already exists`
+      case "profile":
+      case "subject":
+        return `A ${this.resource} named ${this.id} already exists`
+    }
   }
   override get hint(): string | undefined {
     return this.resource === "account" ? "Sign in instead" : "Pick another name"
