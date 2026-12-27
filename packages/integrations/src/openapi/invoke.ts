@@ -267,6 +267,7 @@ export class OpenApiInvoker extends Context.Service<
           const contentType = response.headers["content-type"] ?? ""
 
           const body = response.stream.pipe(
+            Stream.catchReason("HttpClientError", "EmptyBodyError", () => Stream.empty),
             Stream.timeoutOrElse({
               duration: bodyIdleLimit,
               orElse: () =>
@@ -280,7 +281,6 @@ export class OpenApiInvoker extends Context.Service<
             })
           )
           const readWhole = body.pipe(
-            Stream.catchReason("HttpClientError", "EmptyBodyError", () => Stream.empty),
             Stream.mkUint8Array,
             Effect.map((bytes) => utf8.decode(bytes)),
             Effect.catchTag("HttpClientError", (cause) => unreachable(call, built.url, cause, response.status))
@@ -315,6 +315,11 @@ export class OpenApiInvoker extends Context.Service<
               )
             )
           )
+
+          if (stored.bytes === 0) {
+            yield* blobs.discard(stored.id)
+            return null
+          }
 
           if (textual && stored.bytes <= limit) {
             const bytes = yield* blobs.readAll(stored.id)

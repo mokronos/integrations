@@ -62,4 +62,17 @@ describe("calling an OpenAPI operation", () => {
       expect(requested).toEqual([])
     })
   )
+
+  for (const [described, answer] of [
+    ["204", () => new Response(null, { status: 204 })],
+    ["200 and an empty body of no declared type", () => new Response("", { headers: { "content-length": "0" } })]
+  ] as const) {
+    it.effect(`answers null when the operation succeeds with ${described}`, () =>
+      Effect.gen(function* () {
+        const { call, requested } = upstream(answer)
+        expect(yield* call({ id: "1", name: "v1..2" })).toBeNull()
+        expect(requested).toEqual(["https://items.example/items/1/labels/v1..2"])
+      })
+    )
+  }
 })
