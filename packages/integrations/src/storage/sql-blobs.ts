@@ -64,44 +64,45 @@ export const sqlBlobStore = (sql: SqlClient.SqlClient): BlobStore["Service"] => 
 
   return {
     write: (descriptor, content) =>
-      Effect.gen(function* () {
+      Effect.suspend(() => {
         const id = BlobId.make(randomBytes(16).toString("hex"))
-        const hash = createHash("sha256")
-        let bytes = 0
-        let seq = 0
-        let pending: Uint8Array = new Uint8Array(0)
+        return Effect.gen(function* () {
+          const hash = createHash("sha256")
+          let bytes = 0
+          let seq = 0
+          let pending: Uint8Array = new Uint8Array(0)
 
-        const insert = (data: Uint8Array) =>
-          sql`INSERT INTO blob_chunk (blob, seq, data) VALUES (${id}, ${seq++}, ${data})`.pipe(
+          const insert = (data: Uint8Array) =>
+            sql`INSERT INTO blob_chunk (blob, seq, data) VALUES (${id}, ${seq++}, ${data})`.pipe(
+              Effect.mapError(failure(`Could not write blob ${id}`))
+            )
+
+          yield* Stream.runForEach(content, (chunk) =>
+            Effect.gen(function* () {
+              hash.update(chunk)
+              bytes += chunk.byteLength
+              pending = concat([pending, chunk])
+              while (pending.byteLength >= chunkBytes) {
+                yield* insert(pending.subarray(0, chunkBytes))
+                pending = pending.subarray(chunkBytes)
+              }
+            })
+          )
+          if (pending.byteLength > 0) yield* insert(pending)
+
+          const createdAt = yield* Clock.currentTimeMillis
+          yield* sql`INSERT INTO blob (id, content_type, filename, bytes, created_at)
+          VALUES (${id}, ${descriptor.contentType}, ${descriptor.filename ?? null}, ${bytes}, ${createdAt})`.pipe(
             Effect.mapError(failure(`Could not write blob ${id}`))
           )
-
-        yield* Stream.runForEach(content, (chunk) =>
-          Effect.gen(function* () {
-            hash.update(chunk)
-            bytes += chunk.byteLength
-            pending = concat([pending, chunk])
-            while (pending.byteLength >= chunkBytes) {
-              yield* insert(pending.subarray(0, chunkBytes))
-              pending = pending.subarray(chunkBytes)
-            }
-          })
-        ).pipe(Effect.onError(() => discard(id)))
-        if (pending.byteLength > 0) yield* insert(pending)
-
-        const createdAt = yield* Clock.currentTimeMillis
-        yield* sql`INSERT INTO blob (id, content_type, filename, bytes, created_at)
-          VALUES (${id}, ${descriptor.contentType}, ${descriptor.filename ?? null}, ${bytes}, ${createdAt})`.pipe(
-          Effect.mapError(failure(`Could not write blob ${id}`)),
-          Effect.onError(() => discard(id))
-        )
-        return {
-          id,
-          bytes,
-          sha256: hash.digest("hex"),
-          contentType: descriptor.contentType,
-          filename: descriptor.filename
-        }
+          return {
+            id,
+            bytes,
+            sha256: hash.digest("hex"),
+            contentType: descriptor.contentType,
+            filename: descriptor.filename
+          }
+        }).pipe(Effect.onError(() => discard(id)))
       }),
 
     readAll: (id) =>

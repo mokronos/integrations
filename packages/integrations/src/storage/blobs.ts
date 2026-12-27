@@ -2,7 +2,6 @@ import { createHash, randomBytes } from "node:crypto"
 import {
   closeSync,
   createReadStream,
-  createWriteStream,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -12,10 +11,12 @@ import {
   readSync,
   rmSync,
   statSync,
+  write,
   writeFileSync
 } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
+import { promisify } from "node:util"
 import { Context, Effect, Layer, Schema, Stream } from "effect"
 import { BlobId } from "@integragents/contracts"
 import { SqlClient } from "effect/sql"
@@ -85,6 +86,13 @@ const decodeMetadataFile = Schema.decodeUnknownSync(Schema.fromJsonString(BlobMe
 const storageFailure = (message: string) => (cause: unknown) =>
   new StorageError({ message: `${message}: ${describeCause(cause)}`, cause })
 
+const writeSome = promisify(write)
+
+const writeAll = async (file: number, chunk: Uint8Array): Promise<void> => {
+  let written = 0
+  while (written < chunk.byteLength) written += (await writeSome(file, chunk, written)).bytesWritten
+}
+
 const fileBlobStore = (directory: string): BlobStore["Service"] => {
   const contentPath = (id: BlobId) => path.join(directory, `${id}.bin`)
   const metadataPath = (id: BlobId) => path.join(directory, `${id}.json`)
@@ -108,6 +116,44 @@ const fileBlobStore = (directory: string): BlobStore["Service"] => {
       rmSync(metadataPath(id), { force: true })
     })
 
+  const writeFiles = <E, R>(
+    id: BlobId,
+    descriptor: Pick<BlobMetadata, "contentType" | "filename">,
+    content: Stream.Stream<Uint8Array, E, R>
+  ): Effect.Effect<StoredBlob, StorageError | E, R> =>
+    Effect.gen(function* () {
+      const failed = storageFailure(`Could not write blob ${id}`)
+      const hash = createHash("sha256")
+      let bytes = 0
+      yield* Effect.acquireUseRelease(
+        Effect.try({ try: () => openSync(contentPath(id), "wx", 0o600), catch: failed }),
+        (file) =>
+          Stream.runForEach(content, (chunk) => {
+            hash.update(chunk)
+            bytes += chunk.byteLength
+            // Closing the file under a write in progress could hand its descriptor to another file.
+            return Effect.uninterruptible(Effect.tryPromise({ try: () => writeAll(file, chunk), catch: failed }))
+          }),
+        (file) => Effect.try({ try: () => closeSync(file), catch: failed })
+      )
+      yield* Effect.try({
+        try: () =>
+          writeFileSync(
+            metadataPath(id),
+            JSON.stringify({ contentType: descriptor.contentType, filename: descriptor.filename }),
+            { mode: 0o600 }
+          ),
+        catch: storageFailure(`Could not write blob metadata ${id}`)
+      })
+      return {
+        id,
+        bytes,
+        sha256: hash.digest("hex"),
+        contentType: descriptor.contentType,
+        filename: descriptor.filename
+      }
+    })
+
   return {
     write: (descriptor, content) =>
       Effect.gen(function* () {
@@ -116,49 +162,7 @@ const fileBlobStore = (directory: string): BlobStore["Service"] => {
           try: () => mkdirSync(directory, { recursive: true, mode: 0o700 }),
           catch: storageFailure(`Could not create ${directory}`)
         })
-        const hash = createHash("sha256")
-        const handle = createWriteStream(contentPath(id), { mode: 0o600 })
-        let bytes = 0
-        yield* Stream.runForEach(content, (chunk) =>
-          Effect.callback<void, StorageError>((resume) => {
-            hash.update(chunk)
-            bytes += chunk.byteLength
-            handle.write(chunk, (error) =>
-              resume(
-                error === undefined || error === null
-                  ? Effect.void
-                  : Effect.fail(storageFailure(`Could not write blob ${id}`)(error))
-              )
-            )
-          })
-        ).pipe(
-          Effect.ensuring(
-            Effect.callback<void>((resume) => {
-              handle.end(() => resume(Effect.void))
-            })
-          ),
-          Effect.onError(() => discard(id))
-        )
-        const stored: StoredBlob = {
-          id,
-          bytes,
-          sha256: hash.digest("hex"),
-          contentType: descriptor.contentType,
-          filename: descriptor.filename
-        }
-        yield* Effect.try({
-          try: () =>
-            writeFileSync(
-              metadataPath(id),
-              JSON.stringify({
-                contentType: stored.contentType,
-                filename: stored.filename
-              }),
-              { mode: 0o600 }
-            ),
-          catch: storageFailure(`Could not write blob metadata ${id}`)
-        })
-        return stored
+        return yield* writeFiles(id, descriptor, content).pipe(Effect.onError(() => discard(id)))
       }),
 
     readAll: (id) =>
@@ -184,9 +188,8 @@ const fileBlobStore = (directory: string): BlobStore["Service"] => {
     open: (id) =>
       Effect.map(metadataOf(id), (metadata) => ({
         metadata,
-        content: Stream.fromAsyncIterable(
-          createReadStream(contentPath(id)),
-          storageFailure(`Could not read blob ${id}`)
+        content: Stream.suspend(() =>
+          Stream.fromAsyncIterable(createReadStream(contentPath(id)), storageFailure(`Could not read blob ${id}`))
         ).pipe(Stream.map((chunk: Uint8Array) => new Uint8Array(chunk)))
       })),
 
