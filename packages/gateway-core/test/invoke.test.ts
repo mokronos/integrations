@@ -64,24 +64,10 @@ const definition: HostIntegrationDefinition = {
   ]
 }
 
-const unusedMcp = Layer.succeed(McpClient, {
-  probe: () => Effect.die("unused"),
-  listTools: () => Effect.die("unused"),
-  listResources: () => Effect.die("unused"),
-  readResource: () => Effect.die("unused"),
-  listSkills: () => Effect.die("unused"),
-  getSkill: () => Effect.die("unused"),
-  listEvents: () => Effect.die("unused"),
-  pollEvents: () => Effect.die("unused"),
-  subscribeEvents: () => Effect.die("unused"),
-  unsubscribeEvents: () => Effect.die("unused"),
-  callTool: () => Effect.die("unused")
-})
-
 /** The real integration host with a sandbox integration whose commands land in `seen`; `fail` fails. */
 const hostLayer = (seen: Array<HostToolInvocation>) =>
   Layer.mergeAll(
-    stubbedLayer(Layer.mergeAll(unusedMcp, OpenApiInvoker.unavailableTestLayer)).pipe(
+    stubbedLayer(Layer.mergeAll(Layer.mock(McpClient)({}), Layer.mock(OpenApiInvoker)({}))).pipe(
       Layer.provide(
         HostTools.layer({
           execute: (invocation) =>

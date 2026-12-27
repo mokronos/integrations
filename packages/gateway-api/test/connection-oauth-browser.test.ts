@@ -64,7 +64,6 @@ const manualSetup: OAuthSetup = {
 const notUsed = (member: string) => () => Effect.die(new Error(`${member} is not used by these tests`))
 
 const catalogStore: CatalogStore["Service"] = {
-  revision: () => 0,
   putConnection: () => Effect.void,
   scheduleToolRefresh: notUsed("CatalogStore.scheduleToolRefresh"),
   connectionsDueForRefresh: notUsed("CatalogStore.connectionsDueForRefresh"),
@@ -161,7 +160,6 @@ const operations = (
   const host: Context.Context<OAuthOperations> = Context.empty().pipe(
     Context.add(OAuthFlows, {
       discover: () => Effect.succeed(manualSetup),
-      discoverResource: notUsed("discoverResource"),
       registerClient: notUsed("registerClient"),
       saveClient: () => Effect.succeed(OAuthClientSlug.make("provider-gateway")),
       removeClient: notUsed("removeClient"),

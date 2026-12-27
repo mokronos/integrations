@@ -26,21 +26,7 @@ const definition: HostIntegrationDefinition = {
   ]
 }
 
-const unusedMcp = Layer.succeed(McpClient, {
-  probe: () => Effect.die("unused"),
-  listTools: () => Effect.die("unused"),
-  listResources: () => Effect.die("unused"),
-  readResource: () => Effect.die("unused"),
-  listSkills: () => Effect.die("unused"),
-  getSkill: () => Effect.die("unused"),
-  listEvents: () => Effect.die("unused"),
-  pollEvents: () => Effect.die("unused"),
-  subscribeEvents: () => Effect.die("unused"),
-  unsubscribeEvents: () => Effect.die("unused"),
-  callTool: () => Effect.die("unused")
-})
-
-const catalog = stubbedLayer(Layer.mergeAll(unusedMcp, OpenApiInvoker.unavailableTestLayer))
+const catalog = stubbedLayer(Layer.mergeAll(Layer.mock(McpClient)({}), Layer.mock(OpenApiInvoker)({})))
 
 const withExecutor = (seen: Array<HostToolInvocation>) =>
   catalog.pipe(

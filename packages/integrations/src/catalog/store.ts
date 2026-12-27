@@ -339,11 +339,6 @@ export const CatalogBuild = Context.Reference<string | undefined>("@integragents
 export class CatalogStore extends Context.Service<
   CatalogStore,
   {
-    /**
-     * A number that moves with every change this process makes to integrations, connections, clients and tools, so a host that keeps what it read can
-     * tell when to read again. Read it before reading the catalog: a write during the read then still counts.
-     */
-    readonly revision: () => number
     readonly listIntegrations: () => Effect.Effect<ReadonlyArray<IntegrationRecord>, StorageError>
     readonly findIntegration: (slug: IntegrationSlug) => Effect.Effect<Option.Option<IntegrationRecord>, StorageError>
     readonly putIntegration: (record: IntegrationRecord) => Effect.Effect<void, StorageError>
@@ -411,7 +406,6 @@ export class CatalogStore extends Context.Service<
     Effect.gen(function* () {
       const database = yield* Database
       const build = (yield* CatalogBuild) ?? null
-      let revision = 0
       /** What each connection's output schemas share, read once however many of its tools are described. */
       const completions = new Map<
         string,
@@ -421,10 +415,7 @@ export class CatalogStore extends Context.Service<
       const written = <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A, E> =>
         Effect.ensuring(
           effect,
-          Effect.sync(() => {
-            revision += 1
-            completions.clear()
-          })
+          Effect.sync(() => completions.clear())
         )
       /** A write of what the catalog does not show: pending flows, documents, when to look again. */
       const writeQuietly = (statement: SqlStatement) => Effect.asVoid(database.query(statement))
@@ -911,7 +902,6 @@ export class CatalogStore extends Context.Service<
       )
 
       return {
-        revision: () => revision,
         listIntegrations,
         findIntegration,
         putIntegration,

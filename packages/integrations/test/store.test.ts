@@ -125,11 +125,8 @@ describe("tools", () => {
         capturedAt: 3
       }))
       const reference = { owner: "org" as const, integration: notes, name }
-      const before = store.revision()
       yield* store.replaceTools(reference, listed)
-      const moved = store.revision()
       expect(yield* store.listTools()).toHaveLength(120)
-      expect({ written: moved > before, read: store.revision() === moved }).toEqual({ written: true, read: true })
 
       yield* store.replaceTools(reference, listed.slice(0, 1))
       expect(yield* store.listTools()).toEqual(listed.slice(0, 1))

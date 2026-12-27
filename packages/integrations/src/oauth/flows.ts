@@ -17,7 +17,7 @@ import {
 } from "../storage/credentials.ts"
 import type { CredentialKey, StoredTokens } from "../storage/credentials.ts"
 import { boundScopes, OAuthProtocol, preferredAuthMethod, suppliedAuthMethod } from "./protocol.ts"
-import type { AuthorizingServer, ClientCredentials, Protocol, TokenResponse } from "./protocol.ts"
+import type { AuthorizingServer, ClientCredentials, TokenResponse } from "./protocol.ts"
 
 /** How an integration says it authorizes, as recorded on its auth method. */
 export type OAuthMethodSettings = NonNullable<AuthMethod["oauth"]>
@@ -109,8 +109,6 @@ export class OAuthFlows extends Context.Service<
   OAuthFlows,
   {
     readonly discover: (settings: OAuthMethodSettings) => Effect.Effect<OAuthSetup, OAuthError>
-    /** The protected resource metadata and challenge `endpoint` publishes, if any. */
-    readonly discoverResource: Protocol["discoverResource"]
     readonly registerClient: (
       options: RegisterClientOptions
     ) => Effect.Effect<OAuthClientSlug, OAuthError | StorageError>
@@ -506,7 +504,6 @@ export class OAuthFlows extends Context.Service<
 
       return {
         discover,
-        discoverResource: protocol.discoverResource,
         registerClient,
         saveClient,
         removeClient,

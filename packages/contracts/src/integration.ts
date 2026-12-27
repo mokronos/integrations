@@ -39,8 +39,7 @@ export const Integration = Schema.Struct({
   canRemove: Schema.Boolean,
   canRefresh: Schema.Boolean,
   authMethods: Schema.Array(AuthMethod),
-  displayUrl: Schema.optional(Schema.String),
-  family: Schema.optional(Schema.String)
+  displayUrl: Schema.optional(Schema.String)
 })
 export type Integration = typeof Integration.Type
 
@@ -60,40 +59,3 @@ export const McpProbe = Schema.Struct({
   instructions: Schema.NullOr(Schema.String)
 })
 export type McpProbe = typeof McpProbe.Type
-
-export const OpenApiPreview = Schema.Struct({
-  title: Schema.NullOr(Schema.String),
-  description: Schema.NullOr(Schema.String),
-  version: Schema.NullOr(Schema.String),
-  operationCount: Schema.Number,
-  operations: Schema.Array(
-    Schema.Struct({
-      operationId: Schema.String,
-      method: Schema.Literals(["get", "put", "post", "delete", "patch", "head", "options", "trace"]),
-      path: Schema.String,
-      summary: Schema.NullOr(Schema.String),
-      tags: Schema.Array(Schema.String),
-      deprecated: Schema.Boolean
-    })
-  ),
-  tags: Schema.Array(Schema.String),
-  servers: Schema.Array(
-    Schema.Struct({
-      url: Schema.String,
-      description: Schema.NullOr(Schema.String)
-    })
-  ),
-  securitySchemes: Schema.Array(
-    Schema.Struct({
-      name: Schema.String,
-      type: Schema.Literals(["http", "apiKey", "oauth2", "openIdConnect"]),
-      scheme: Schema.NullOr(Schema.String),
-      bearerFormat: Schema.NullOr(Schema.String),
-      in: Schema.NullOr(Schema.Literals(["header", "query", "cookie"])),
-      headerName: Schema.NullOr(Schema.String),
-      description: Schema.NullOr(Schema.String),
-      openIdConnectUrl: Schema.NullOr(Schema.String)
-    })
-  )
-})
-export type OpenApiPreview = typeof OpenApiPreview.Type

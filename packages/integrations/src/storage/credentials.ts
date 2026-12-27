@@ -63,42 +63,6 @@ export class CredentialStore extends Context.Service<
       CredentialStore,
       Effect.map(SqlClient.SqlClient, (sql) => sqlCredentialStore(sql, encryption))
     )
-
-  static readonly memoryLayer: Layer.Layer<CredentialStore> = Layer.effect(
-    CredentialStore,
-    Effect.sync(() => {
-      const values = new Map<string, string>()
-      const claims = new Map<string, { readonly claim: string; readonly at: number }>()
-      return {
-        get: (key) => Effect.sync(() => Option.fromNullishOr(values.get(key))),
-        set: (key, value) =>
-          Effect.sync(() => {
-            values.set(key, value)
-            claims.delete(key)
-          }),
-        remove: (key) =>
-          Effect.sync(() => {
-            values.delete(key)
-            claims.delete(key)
-          }),
-        claim: (key, claim, at) =>
-          Effect.sync((): CredentialClaim => {
-            if (!values.has(key)) return { _tag: "Missing" }
-            const held = claims.get(key)
-            if (held !== undefined) return { _tag: "Held", since: held.at }
-            claims.set(key, { claim, at })
-            return { _tag: "Claimed" }
-          }),
-        settleClaim: (key, claim, value) =>
-          Effect.sync(() => {
-            if (claims.get(key)?.claim !== claim) return false
-            claims.delete(key)
-            if (Option.isSome(value)) values.set(key, value.value)
-            return true
-          })
-      }
-    })
-  )
 }
 
 const sqlCredentialStore = (sql: SqlClient.SqlClient, encryption: Encryption): CredentialStore["Service"] => {

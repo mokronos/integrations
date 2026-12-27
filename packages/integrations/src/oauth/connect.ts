@@ -65,11 +65,6 @@ export const saveOAuthClient = Effect.fn("OAuthConnect.saveClient")(function* (o
   })
 })
 
-export const removeOAuthClient = Effect.fn("OAuthConnect.removeClient")(function* (slug: string) {
-  const oauth = yield* OAuthFlows
-  return yield* oauth.removeClient({ owner: defaultOwner, slug: yield* decodeId(OAuthClientSlug, "client", slug) })
-})
-
 interface StartOAuthFlowOptions {
   readonly client: string
   readonly integration: string

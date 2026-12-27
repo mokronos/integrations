@@ -11,12 +11,10 @@ export const IntegrationSearchQuery = Schema.Struct({
 export type IntegrationSearchQuery = typeof IntegrationSearchQuery.Type
 
 export const IntegrationSearchSurface = Schema.Struct({
-  type: Schema.Literals(["http", "openapi", "graphql", "mcp", "cli"]),
+  type: Schema.Literals(["openapi", "graphql", "mcp", "cli"]),
   slug: Schema.String,
   name: Schema.String,
-  url: Schema.optional(Schema.String),
-  transports: Schema.optional(Schema.Array(Schema.String)),
-  command: Schema.optional(Schema.String)
+  url: Schema.optional(Schema.String)
 })
 export type IntegrationSearchSurface = typeof IntegrationSearchSurface.Type
 

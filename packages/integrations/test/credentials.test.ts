@@ -80,7 +80,7 @@ describe("stored tokens", () => {
 
       yield* store.set(key, encodeTokens({ accessToken: "a2", refreshToken: "r2" }))
       expect(Option.getOrNull(yield* readTokens(store, key))).toEqual({ accessToken: "a2", refreshToken: "r2" })
-    }).pipe(Effect.provide(CredentialStore.memoryLayer))
+    }).pipe(Effect.provide(sqlStore))
   )
 
   it.effect("reads a connection with no grant as having none", () =>
@@ -90,6 +90,6 @@ describe("stored tokens", () => {
       const held = yield* readTokens(store, connectionCredentialKey("org.notes.absent"))
 
       expect(Option.isNone(held)).toBe(true)
-    }).pipe(Effect.provide(CredentialStore.memoryLayer))
+    }).pipe(Effect.provide(sqlStore))
   )
 })

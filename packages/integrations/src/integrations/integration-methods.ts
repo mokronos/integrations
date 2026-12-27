@@ -6,7 +6,7 @@ import { captureHostTools } from "../catalog/capture.ts"
 import { AuthTemplateSlug } from "../catalog/ids.ts"
 import { CatalogStore } from "../catalog/store.ts"
 import type { ConnectionReference } from "../catalog/store.ts"
-import { SpecError, StorageError } from "../errors.ts"
+import type { StorageError } from "../errors.ts"
 import type { HostIntegrationDefinition } from "../host-tools.ts"
 import { SpecCache } from "../openapi/cache.ts"
 import { resolveServer } from "../openapi/compile.ts"
@@ -24,8 +24,6 @@ export interface AddOpenApiOptions {
   readonly spec: string
   readonly slug: IntegrationSlug
   readonly name?: string
-  readonly description?: string
-  readonly baseUrl?: string
 }
 
 const hostAuthMethod = { id: "none", label: "Run by the host", kind: "none", template: "none" } as const
@@ -60,24 +58,14 @@ export const integrationMethods = (
       const spec = yield* specs.compileUrl(options.spec)
       const now = yield* Clock.currentTimeMillis
       const name = options.name ?? Option.getOrElse(spec.title, () => new URL(options.spec).hostname)
-      const server = resolveServer(spec, {
-        baseUrl: Option.fromNullishOr(options.baseUrl),
-        specSource: Option.some(options.spec)
-      })
-      if (Option.isNone(server)) {
-        return yield* new SpecError({
-          source: options.spec,
-          detail: "The document declares no server, and none was configured"
-        })
-      }
       yield* store.putIntegration({
         slug: options.slug,
         name,
-        description: options.description ?? Option.getOrElse(spec.description, () => ""),
+        description: Option.getOrElse(spec.description, () => ""),
         kind: "openapi",
         specSource: options.spec,
         specFormat: "openapi",
-        baseUrl: server.value,
+        baseUrl: resolveServer(spec, options.spec),
         displayUrl: options.spec,
         authMethods: openApiAuthMethods(spec.securitySchemes),
         createdAt: now

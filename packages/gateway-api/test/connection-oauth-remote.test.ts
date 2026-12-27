@@ -73,7 +73,6 @@ const fakeAuth = (
           resource: undefined,
           scopes: []
         }),
-      discoverResource: dies("discoverResource"),
       registerClient: (options) => {
         record.redirectUri = options.redirectUri
         return Effect.succeed(OAuthClientSlug.make(`client-${options.slug}`))

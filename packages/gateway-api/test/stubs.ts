@@ -54,7 +54,6 @@ export const catalogStoreFake = (overrides: Partial<CatalogStore["Service"]> = {
 })
 
 const catalogStore: CatalogStore["Service"] = {
-  revision: () => 0,
   listIntegrations: dies("CatalogStore.listIntegrations"),
   findIntegration: dies("CatalogStore.findIntegration"),
   putIntegration: dies("CatalogStore.putIntegration"),
@@ -114,7 +113,6 @@ export const stubIntegrationsContext = (
       readResource: dies("McpClient.readResource"),
       listSkills: dies("McpClient.listSkills"),
       getSkill: dies("McpClient.getSkill"),
-      listEvents: dies("McpClient.listEvents"),
       pollEvents: dies("McpClient.pollEvents"),
       subscribeEvents: dies("McpClient.subscribeEvents"),
       unsubscribeEvents: dies("McpClient.unsubscribeEvents"),
@@ -130,7 +128,6 @@ export const stubIntegrationsContext = (
     Context.add(OpenApiInvoker, { call: dies("OpenApiInvoker.call") }),
     Context.add(OAuthFlows, {
       discover: dies("OAuthFlows.discover"),
-      discoverResource: dies("OAuthFlows.discoverResource"),
       registerClient: dies("OAuthFlows.registerClient"),
       saveClient: dies("OAuthFlows.saveClient"),
       removeClient: dies("OAuthFlows.removeClient"),

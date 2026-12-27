@@ -142,12 +142,7 @@ class Requests extends Context.Service<
         if (found.call.kind !== "http") throw new Error(`${name} is not an HTTP call`)
         return found.call
       }
-      const defaultServer = Option.getOrThrow(
-        resolveServer(spec, {
-          baseUrl: Option.none(),
-          specSource: Option.some(specSource)
-        })
-      )
+      const defaultServer = resolveServer(spec, specSource)
       return {
         build: (name: string, input: Record<string, Json>, server = defaultServer) => {
           const call = httpCall(name)
