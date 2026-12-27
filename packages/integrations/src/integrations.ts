@@ -2,7 +2,6 @@ import { Context, Effect, Layer } from "effect"
 import type { Option } from "effect"
 import type {
   Connection,
-  ConnectionName,
   ConnectionOwner,
   EventPoll,
   EventPollResult,
@@ -23,6 +22,7 @@ import type {
 } from "@integragents/contracts"
 import type { AuthTemplateSlug } from "./catalog/ids.ts"
 import { CatalogStore } from "./catalog/store.ts"
+import type { ConnectionReference, ToolFilter } from "./catalog/store.ts"
 import type { StorageError } from "./errors.ts"
 import type { NotFound } from "@integragents/contracts"
 import type { HostIntegrationDefinition, ToolCallContext } from "./host-tools.ts"
@@ -41,13 +41,7 @@ import type { AddMcpOptions, AddOpenApiOptions } from "./integrations/integratio
 import { toolMethods } from "./integrations/tool-methods.ts"
 import { resourceMethods } from "./integrations/resource-methods.ts"
 import { eventMethods } from "./integrations/event-methods.ts"
-import type { ConnectionReference } from "./integrations/resource-methods.ts"
-import type { ToolExecution, ToolFilter, ToolTarget } from "./integrations/tool-methods.ts"
-
-export type { IntegrationFailure } from "./integrations/access.ts"
-export type { CreateConnectionOptions } from "./integrations/connection-methods.ts"
-export type { AddMcpOptions, AddOpenApiOptions } from "./integrations/integration-methods.ts"
-export type { ToolExecution, ToolFilter, ToolTarget } from "./integrations/tool-methods.ts"
+import type { ToolExecution, ToolTarget } from "./integrations/tool-methods.ts"
 
 export class Integrations extends Context.Service<
   Integrations,
@@ -64,18 +58,12 @@ export class Integrations extends Context.Service<
       readonly integration?: IntegrationSlug
       readonly owner?: ConnectionOwner
     }) => Effect.Effect<ReadonlyArray<Connection>, StorageError>
-    readonly removeConnection: (reference: {
-      readonly owner: ConnectionOwner
-      readonly integration: IntegrationSlug
-      readonly name: ConnectionName
-    }) => Effect.Effect<void, StorageError>
+    readonly removeConnection: (reference: ConnectionReference) => Effect.Effect<void, StorageError>
     /** Asks every MCP connection whose tool list is due for it again; answers those whose tools changed. */
     readonly refreshDueConnections: () => Effect.Effect<ReadonlyArray<ConnectionReference>, StorageError>
-    readonly refreshConnection: (reference: {
-      readonly owner: ConnectionOwner
-      readonly integration: IntegrationSlug
-      readonly name: ConnectionName
-    }) => Effect.Effect<ReadonlyArray<Tool>, IntegrationFailure>
+    readonly refreshConnection: (
+      reference: ConnectionReference
+    ) => Effect.Effect<ReadonlyArray<Tool>, IntegrationFailure>
     /** The client id of the OAuth app a person registered for one auth method of the integration. */
     readonly savedOAuthClientId: (
       integration: IntegrationSlug,

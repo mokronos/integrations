@@ -7,7 +7,7 @@ import {
   CredentialStore,
   connectionCredentialKey,
   oauthClientCredentialKey,
-  writeTokens
+  encodeTokens
 } from "../src/storage/credentials.ts"
 import { McpError } from "../src/errors.ts"
 import { Integrations } from "../src/integrations.ts"
@@ -249,8 +249,7 @@ describe("the catalog", () => {
         oauthClientOwner: "org",
         createdAt: now
       })
-      yield* writeTokens(
-        credentials,
+      yield* credentials.set(
         connectionCredentialKey(
           connectionAddress({
             owner: "org",
@@ -258,7 +257,7 @@ describe("the catalog", () => {
             connection: primary
           })
         ),
-        { accessToken: "expired", expiresAt: now - 1 }
+        encodeTokens({ accessToken: "expired", expiresAt: now - 1 })
       )
       const connections = yield* (yield* Integrations).listConnections()
       const connection = connections[0]
@@ -307,10 +306,9 @@ describe("the catalog", () => {
             oauthClientOwner: "org",
             createdAt: now
           })
-          yield* writeTokens(
-            credentials,
+          yield* credentials.set(
             connectionCredentialKey(connectionAddress({ owner: "org", integration: notes, connection: name })),
-            { accessToken: "revoked" }
+            encodeTokens({ accessToken: "revoked" })
           )
           yield* host.refreshConnection({ owner: "org", integration: notes, name })
           const [tool] = yield* store.listTools({ integration: notes, connection: name })
@@ -363,8 +361,7 @@ describe("the catalog", () => {
         oauthClientOwner: "org",
         createdAt: now
       })
-      yield* writeTokens(
-        credentials,
+      yield* credentials.set(
         connectionCredentialKey(
           connectionAddress({
             owner: "org",
@@ -372,7 +369,7 @@ describe("the catalog", () => {
             connection: primary
           })
         ),
-        { accessToken: "current", expiresAt: tokenExpiry }
+        encodeTokens({ accessToken: "current", expiresAt: tokenExpiry })
       )
       const connections = yield* (yield* Integrations).listConnections()
       const connection = connections[0]
@@ -414,8 +411,7 @@ describe("the catalog", () => {
         oauthClientOwner: "org",
         createdAt: now
       })
-      yield* writeTokens(
-        credentials,
+      yield* credentials.set(
         connectionCredentialKey(
           connectionAddress({
             owner: "org",
@@ -423,7 +419,7 @@ describe("the catalog", () => {
             connection: primary
           })
         ),
-        { accessToken: "current", refreshToken: "renew", expiresAt: now + 3_600_000 }
+        encodeTokens({ accessToken: "current", refreshToken: "renew", expiresAt: now + 3_600_000 })
       )
       const connections = yield* (yield* Integrations).listConnections()
       const connection = connections[0]

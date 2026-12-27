@@ -1,4 +1,4 @@
-import { buildRequest, dotSegmentArguments } from "./request.ts"
+import { buildRequest, dotSegmentArguments, jsonContentType } from "./request.ts"
 import type { FormPart, RequestBody } from "./request.ts"
 import { Context, Effect, Layer, Option, Schema, Stream } from "effect"
 import { HttpClient, HttpClientRequest } from "effect/http"
@@ -58,7 +58,6 @@ const applyCredential = (
     }
   })
 
-const jsonContentType = /^application\/(?:[\w.+-]+\+)?json\b/i
 const ndjsonContentType = /^application\/(?:x-)?nd-?json\b/i
 
 const decodeBody = (contentType: string, body: string): Json => {
@@ -136,7 +135,7 @@ const upstreamFailure = (request: string, status: number, contentType: string, b
   })
 }
 
-export interface OpenApiCall {
+interface OpenApiCall {
   readonly integration: string
   readonly call: HttpCall
   readonly tool: string

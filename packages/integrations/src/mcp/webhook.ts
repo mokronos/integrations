@@ -4,6 +4,7 @@ import { Base64 } from "effect/encoding"
 import {
   EventCursor,
   EventTermination,
+  parseJsonString,
   utf8Bytes,
   utf8Text,
   WebhookSecret,
@@ -99,7 +100,6 @@ const ControlEnvelope = Schema.Union([
 const decodeControl = Schema.decodeUnknownOption(ControlEnvelope)
 const Typed = Schema.Struct({ type: Schema.String })
 const decodeTyped = Schema.decodeUnknownOption(Typed)
-const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json))
 
 const rejected = (rejection: WebhookRejection, detail: string) => new WebhookRejected({ rejection, detail })
 
@@ -162,7 +162,7 @@ const deliveryOf = (
   subscriptionId: string,
   webhookId: string
 ): Effect.Effect<WebhookDelivery, WebhookRejected> => {
-  const parsed = decodeJson(body)
+  const parsed = parseJsonString(body)
   if (Option.isNone(parsed)) return Effect.fail(rejected("malformed_body", "the body is not JSON"))
   const envelope = { subscriptionId, webhookId }
   // A body with a top-level `type` is a control envelope; one without is an event.

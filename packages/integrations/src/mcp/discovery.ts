@@ -7,7 +7,7 @@ import type { SessionPool } from "./session.ts"
 import { hostOf, refusedDestination, transportCode } from "../unreachable.ts"
 import { serviceName, slugify } from "@integragents/contracts"
 import { parseJsonString, type Json } from "@integragents/contracts"
-import { McpProbe } from "@integragents/contracts"
+import type { McpProbe } from "@integragents/contracts"
 import { asMcpError, connectTimeout, failure, httpFailure, PROTOCOL_VERSION, requestMeta } from "./session.ts"
 
 interface McpAuthority {
@@ -122,18 +122,6 @@ const probeDiscovery = (client: HttpClient.HttpClient, endpoint: string): Effect
       })
     )
 
-const fallbackName = (endpoint: string): string => {
-  const parsed = Option.getOrUndefined(Option.liftThrowable(() => new URL(endpoint))())
-  return parsed === undefined ? endpoint : serviceName(parsed.hostname)
-}
-
-const describeProbe = (endpoint: string, probe: McpProbe) =>
-  Schema.decodeUnknownEffect(McpProbe)(probe).pipe(
-    Effect.mapError(
-      (cause) => new McpError({ endpoint, reason: "protocol", detail: "Could not describe probe", cause })
-    )
-  )
-
 const authorityFields = (authority: Option.Option<McpAuthority>) => ({
   requiresOAuth: Option.isSome(authority),
   supportsDynamicRegistration: Option.match(authority, {
@@ -163,12 +151,12 @@ const unansweredForNow: ReadonlySet<OAuthError["reason"]> = new Set(["unavailabl
 
 /** What an endpoint says about itself before any credential is attached. */
 export const probeServer = (client: HttpClient.HttpClient, protocol: Protocol, sessions: SessionPool) =>
-  Effect.fnUntraced(function* (endpoint: string) {
+  Effect.fnUntraced(function* (endpoint: string): Effect.fn.Return<McpProbe, McpError> {
     const [discovery, inspected] = yield* Effect.all(
       [probeDiscovery(client, endpoint), Effect.result(inspectAuthority(protocol, endpoint))],
       { concurrency: "unbounded" }
     )
-    const name = fallbackName(endpoint)
+    const name = serviceName(new URL(endpoint).hostname)
     const slug = Option.getOrElse(slugify(name), () => "mcp")
     const ambientAuthority = Result.getSuccess(inspected)
 
@@ -176,7 +164,7 @@ export const probeServer = (client: HttpClient.HttpClient, protocol: Protocol, s
       if (Result.isFailure(inspected) && unansweredForNow.has(inspected.failure.reason)) {
         return yield* new McpError({ endpoint, reason: "unavailable", detail: inspected.failure.detail })
       }
-      return yield* describeProbe(endpoint, {
+      return {
         connected: false,
         requiresAuthentication: true,
         ...authorityFields(ambientAuthority),
@@ -185,7 +173,7 @@ export const probeServer = (client: HttpClient.HttpClient, protocol: Protocol, s
         era: null,
         serverName: null,
         instructions: null
-      })
+      }
     }
 
     const modern = discovery.kind === "described" && discovery.result.supportedVersions.includes(PROTOCOL_VERSION)
@@ -196,7 +184,7 @@ export const probeServer = (client: HttpClient.HttpClient, protocol: Protocol, s
         }
       : yield* describeLegacySession(sessions, endpoint)
 
-    return yield* describeProbe(endpoint, {
+    return {
       connected: true,
       requiresAuthentication: Option.isSome(ambientAuthority),
       ...authorityFields(ambientAuthority),
@@ -205,5 +193,5 @@ export const probeServer = (client: HttpClient.HttpClient, protocol: Protocol, s
       era: modern ? "modern" : "legacy",
       serverName: described.serverName,
       instructions: described.instructions
-    })
+    }
   })

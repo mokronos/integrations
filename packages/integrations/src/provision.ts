@@ -1,4 +1,4 @@
-import { Effect, Option, Schema } from "effect"
+import { Effect, Option } from "effect"
 import { InvalidInput, whenPresent } from "@integragents/contracts"
 import type { DiscoveryFailed } from "@integragents/contracts"
 import { requiresAuthentication } from "./catalog/auth-methods.ts"
@@ -9,7 +9,7 @@ import type { SpecCache } from "./openapi/cache.ts"
 type ClassifyServices = McpClient | SpecCache
 import { Integrations } from "./integrations.ts"
 import { AuthTemplateSlug } from "./catalog/ids.ts"
-import type { IntegrationFailure } from "./integrations.ts"
+import type { IntegrationFailure } from "./integrations/access.ts"
 import type { StorageError } from "./errors.ts"
 import {
   ConnectionName,
@@ -21,43 +21,34 @@ import {
 } from "@integragents/contracts"
 
 export const installClassified = Effect.fn("Integrations.install")(function* (
-  classification: EndpointClassification
+  classified: EndpointClassification
 ): Effect.fn.Return<Integration, IntegrationFailure, Integrations> {
   const host = yield* Integrations
-  const decoded = yield* Schema.decodeUnknownEffect(EndpointClassification)(classification).pipe(
-    Effect.mapError(
-      (cause) =>
-        new InvalidInput({
-          field: "classification",
-          problem: `Could not read the endpoint classification: ${String(cause)}`
-        })
-    )
-  )
-  const slug = IntegrationSlug.make(decoded.slug)
+  const slug = IntegrationSlug.make(classified.slug)
   const existing = yield* host.findIntegration(slug)
   if (Option.isSome(existing)) {
-    if (existing.value.displayUrl !== undefined && existing.value.displayUrl !== decoded.endpoint) {
+    if (existing.value.displayUrl !== undefined && existing.value.displayUrl !== classified.endpoint) {
       return yield* new InvalidInput({
         field: "slug",
         problem:
-          `${decoded.slug} is already installed and points at ${existing.value.displayUrl}. ` +
+          `${classified.slug} is already installed and points at ${existing.value.displayUrl}. ` +
           `Discover this URL under a different name.`
       })
     }
     return existing.value
   }
 
-  if (decoded.kind === "mcp") {
-    yield* host.addMcp({ endpoint: decoded.endpoint, name: decoded.name, slug, probe: decoded.probe })
+  if (classified.kind === "mcp") {
+    yield* host.addMcp({ endpoint: classified.endpoint, name: classified.name, slug, probe: classified.probe })
   } else {
-    yield* host.addOpenApi({ spec: decoded.endpoint, slug, name: decoded.name })
+    yield* host.addOpenApi({ spec: classified.endpoint, slug, name: classified.name })
   }
 
   const installed = yield* host.findIntegration(slug)
   if (Option.isNone(installed)) {
     return yield* new InvalidInput({
       field: "slug",
-      problem: `The catalog did not persist integration ${decoded.slug}`
+      problem: `The catalog did not persist integration ${classified.slug}`
     })
   }
   return installed.value

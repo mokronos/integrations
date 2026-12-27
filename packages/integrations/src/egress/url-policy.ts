@@ -84,7 +84,7 @@ const unwrap = (address: ipaddr.IPv4 | ipaddr.IPv6) =>
 export const isPublicAddress = (value: string): boolean =>
   ipaddr.isValid(value) && unwrap(ipaddr.parse(value)).range() === "unicast"
 
-export const isLoopbackAddress = (value: string): boolean =>
+const isLoopbackAddress = (value: string): boolean =>
   ipaddr.isValid(value) && unwrap(ipaddr.parse(value)).range() === "loopback"
 
 const internalSuffixes = [".internal", ".local", ".localdomain", ".lan", ".home.arpa"]

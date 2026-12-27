@@ -1,19 +1,20 @@
 export { Integrations } from "./integrations.ts"
 export { fromInvocationError } from "./integrations/tool-methods.ts"
-export type {
-  AddMcpOptions,
-  AddOpenApiOptions,
-  CreateConnectionOptions,
-  IntegrationFailure,
-  ToolExecution,
-  ToolFilter,
-  ToolTarget
-} from "./integrations.ts"
+export type { IntegrationFailure } from "./integrations/access.ts"
+export type { CreateConnectionOptions } from "./integrations/connection-methods.ts"
+export type { AddMcpOptions, AddOpenApiOptions } from "./integrations/integration-methods.ts"
+export type { ToolExecution, ToolTarget } from "./integrations/tool-methods.ts"
 export { HostIntegrationDefinition, HostToolDefinition, HostToolError, HostTools } from "./host-tools.ts"
 export type { HostToolInvocation, ToolCallContext } from "./host-tools.ts"
-export type { ConnectionReference } from "./integrations/resource-methods.ts"
 export { CatalogStore, ClientAuthMethod } from "./catalog/store.ts"
-export type { ConnectionRecord, IntegrationRecord, OAuthClientRecord, OAuthFlowRecord } from "./catalog/store.ts"
+export type {
+  ConnectionRecord,
+  ConnectionReference,
+  IntegrationRecord,
+  OAuthClientRecord,
+  OAuthFlowRecord,
+  ToolFilter
+} from "./catalog/store.ts"
 export { McpClient } from "./mcp/client.ts"
 export type { McpCallResult, McpCredential, McpServer, McpToolListing } from "./mcp/client.ts"
 export {
@@ -115,5 +116,5 @@ export { convertGoogleDiscovery, isGoogleDiscoveryUrl } from "./openapi/google-d
 export { normalizeOutputSchema, normalizeToolResult } from "./mcp/result.ts"
 export { jsonSchemaIssues } from "./json-schema.ts"
 
-export { search as searchRegistry, searchIntegrations } from "./registry.ts"
+export { searchIntegrations } from "./registry.ts"
 export type { SearchIntegrationsOptions } from "./registry.ts"

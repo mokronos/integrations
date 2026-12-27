@@ -1,10 +1,11 @@
 import { Clock, Effect, Option } from "effect"
 import { ConnectionName, InvalidInput, whenPresent } from "@integragents/contracts"
-import type { ConnectionOwner, Integration, IntegrationSlug, McpProbe } from "@integragents/contracts"
+import type { IntegrationSlug, McpProbe } from "@integragents/contracts"
 import { mcpAuthMethods, openApiAuthMethods } from "../catalog/auth-methods.ts"
 import { captureHostTools } from "../catalog/capture.ts"
 import { AuthTemplateSlug } from "../catalog/ids.ts"
 import { CatalogStore } from "../catalog/store.ts"
+import type { ConnectionReference } from "../catalog/store.ts"
 import { SpecError, StorageError } from "../errors.ts"
 import type { HostIntegrationDefinition } from "../host-tools.ts"
 import { SpecCache } from "../openapi/cache.ts"
@@ -32,11 +33,7 @@ const hostAuthMethod = { id: "none", label: "Run by the host", kind: "none", tem
 const defaultHostConnection = ConnectionName.make("default")
 
 export const integrationMethods = (
-  removeConnection: (reference: {
-    readonly owner: ConnectionOwner
-    readonly integration: IntegrationSlug
-    readonly name: ConnectionName
-  }) => Effect.Effect<void, StorageError>
+  removeConnection: (reference: ConnectionReference) => Effect.Effect<void, StorageError>
 ) =>
   Effect.gen(function* () {
     const store = yield* CatalogStore
@@ -108,14 +105,13 @@ export const integrationMethods = (
       }
       const now = yield* Clock.currentTimeMillis
       const name = definition.connection ?? defaultHostConnection
-      const held = yield* store.listConnections({ integration: definition.slug, owner: "org", name })
       yield* store.putIntegration({
         slug: definition.slug,
         name: definition.name,
         description: definition.description ?? "",
         kind: "host",
         authMethods: [hostAuthMethod],
-        createdAt: Option.match(existing, { onNone: () => now, onSome: (record) => record.createdAt })
+        createdAt: now
       })
       yield* store.putConnection({
         owner: "org",
@@ -123,7 +119,7 @@ export const integrationMethods = (
         name,
         template: AuthTemplateSlug.make(hostAuthMethod.template),
         provider: "host",
-        createdAt: held[0]?.createdAt ?? now
+        createdAt: now
       })
       const captured = yield* captureHostTools(
         { owner: "org", integration: definition.slug, connection: name },
@@ -157,15 +153,10 @@ export const integrationMethods = (
 
     return {
       listIntegrations: Effect.fn("Integrations.listIntegrations")(function* () {
-        const records = yield* store.listIntegrations()
-        return yield* Effect.forEach(records, toIntegration)
+        return (yield* store.listIntegrations()).map(toIntegration)
       }),
       findIntegration: Effect.fn("Integrations.findIntegration")(function* (slug: IntegrationSlug) {
-        const found = yield* store.findIntegration(slug)
-        return yield* Option.match(found, {
-          onNone: () => Effect.succeed(Option.none<Integration>()),
-          onSome: (record) => Effect.map(toIntegration(record), Option.some)
-        })
+        return Option.map(yield* store.findIntegration(slug), toIntegration)
       }),
       addMcp,
       addOpenApi,

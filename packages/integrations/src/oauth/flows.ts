@@ -1,32 +1,25 @@
-import { Clock, Context, Effect, Layer, Option, Schema } from "effect"
+import { Clock, Context, Effect, Layer, Option } from "effect"
 import type * as oauth from "oauth4webapi"
 import { connectionAddress, ConnectionName, IntegrationSlug, randomUuid, whenPresent } from "@integragents/contracts"
-import type { ConnectionOwner } from "@integragents/contracts"
+import type { AuthMethod, ConnectionOwner } from "@integragents/contracts"
 import { CatalogStore } from "../catalog/store.ts"
-import type { ClientAuthMethod, ConnectionRecord, OAuthClientRecord } from "../catalog/store.ts"
+import type { ClientAuthMethod, ConnectionRecord, OAuthClientRecord, OAuthClientReference } from "../catalog/store.ts"
 import { AuthTemplateSlug, OAuthClientSlug, OAuthState } from "../catalog/ids.ts"
 import type { Egress } from "../egress/egress.ts"
 import { OAuthError, StorageError } from "../errors.ts"
 import {
   connectionCredentialKey,
   CredentialStore,
+  encodeTokens,
   oauthClientCredentialKey,
-  readTokens,
-  StoredTokens
+  readTokens
 } from "../storage/credentials.ts"
-import type { CredentialKey } from "../storage/credentials.ts"
+import type { CredentialKey, StoredTokens } from "../storage/credentials.ts"
 import { boundScopes, OAuthProtocol, preferredAuthMethod, suppliedAuthMethod } from "./protocol.ts"
-import type { ClientCredentials, Protocol, TokenResponse } from "./protocol.ts"
+import type { AuthorizingServer, ClientCredentials, Protocol, TokenResponse } from "./protocol.ts"
 
 /** How an integration says it authorizes, as recorded on its auth method. */
-export interface OAuthMethodSettings {
-  readonly discoveryUrl?: string | undefined
-  readonly authorizationUrl?: string | undefined
-  readonly tokenUrl?: string | undefined
-  readonly resource?: string | null | undefined
-  readonly scopes?: ReadonlyArray<string> | undefined
-  readonly registrationEndpoint?: string | undefined
-}
+export type OAuthMethodSettings = NonNullable<AuthMethod["oauth"]>
 
 /** What an authorization will ask for, worked out from discovery or the configured endpoints. */
 export interface OAuthSetup {
@@ -37,7 +30,7 @@ export interface OAuthSetup {
   readonly scopes: ReadonlyArray<string>
 }
 
-export interface StartOptions {
+interface StartOptions {
   readonly owner: ConnectionOwner
   readonly clientOwner: ConnectionOwner
   readonly client: OAuthClientSlug
@@ -48,7 +41,21 @@ export interface StartOptions {
   readonly scopes: ReadonlyArray<string>
 }
 
-export interface CompletedAuthorization {
+interface RegisterClientOptions extends OAuthClientReference {
+  readonly integration: IntegrationSlug
+  readonly setup: OAuthSetup
+  readonly redirectUri: string
+}
+
+interface SaveClientOptions extends OAuthClientReference {
+  readonly integration: IntegrationSlug
+  readonly setup: OAuthSetup
+  readonly clientId: string
+  readonly clientSecret?: string | undefined
+  readonly tokenAuthMethod?: ClientAuthMethod
+}
+
+interface CompletedAuthorization {
   readonly owner: ConnectionOwner
   readonly integration: IntegrationSlug
   readonly connection: ConnectionName
@@ -59,7 +66,7 @@ export interface CompletedAuthorization {
   readonly expiresAt: Option.Option<number>
 }
 
-export interface OAuthAccess {
+interface OAuthAccess {
   readonly value: string
   readonly expiresAt?: number
 }
@@ -80,14 +87,12 @@ const claimPollInterval = "100 millis"
 const minimumStateLength = 32
 const expiredWithoutRefresh = "The access token expired and no refresh token is available"
 
-const serverOf = (client: OAuthClientRecord): oauth.AuthorizationServer => ({
+const serverOf = (client: OAuthClientRecord): AuthorizingServer => ({
   issuer: client.issuer ?? new URL(client.tokenUrl).origin,
   authorization_endpoint: client.authorizationUrl,
   token_endpoint: client.tokenUrl,
   authorization_response_iss_parameter_supported: client.issParameterSupported
 })
-
-const encodeTokens = Schema.encodeSync(Schema.fromJsonString(StoredTokens))
 
 const failure = (stage: OAuthError["stage"], reason: OAuthError["reason"], detail: string) =>
   new OAuthError({ stage, reason, detail })
@@ -105,31 +110,16 @@ export class OAuthFlows extends Context.Service<
     readonly discover: (settings: OAuthMethodSettings) => Effect.Effect<OAuthSetup, OAuthError>
     /** The protected resource metadata and challenge `endpoint` publishes, if any. */
     readonly discoverResource: Protocol["discoverResource"]
-    readonly registerClient: (options: {
-      readonly owner: ConnectionOwner
-      readonly slug: OAuthClientSlug
-      readonly integration: IntegrationSlug
-      readonly setup: OAuthSetup
-      readonly redirectUri: string
-    }) => Effect.Effect<OAuthClientSlug, OAuthError | StorageError>
+    readonly registerClient: (
+      options: RegisterClientOptions
+    ) => Effect.Effect<OAuthClientSlug, OAuthError | StorageError>
     /** Records a client the gateway did not register itself: one a person created, or its metadata document. */
-    readonly saveClient: (options: {
-      readonly owner: ConnectionOwner
-      readonly slug: OAuthClientSlug
-      readonly integration: IntegrationSlug
-      readonly setup: OAuthSetup
-      readonly clientId: string
-      readonly clientSecret?: string | undefined
-      readonly tokenAuthMethod?: ClientAuthMethod
-    }) => Effect.Effect<OAuthClientSlug, StorageError>
+    readonly saveClient: (options: SaveClientOptions) => Effect.Effect<OAuthClientSlug, StorageError>
     /**
      * Forgets a client and its secret. Connections authorized through it, like those of a client replaced under a new
      * client id, need authorizing again: the provider issued their grants to a client the gateway no longer holds.
      */
-    readonly removeClient: (reference: {
-      readonly owner: ConnectionOwner
-      readonly slug: OAuthClientSlug
-    }) => Effect.Effect<void, StorageError>
+    readonly removeClient: (reference: OAuthClientReference) => Effect.Effect<void, StorageError>
     readonly start: (
       options: StartOptions
     ) => Effect.Effect<{ readonly authorizationUrl: string; readonly state: OAuthState }, OAuthError | StorageError>
@@ -159,24 +149,21 @@ export class OAuthFlows extends Context.Service<
       const credentials = yield* CredentialStore
       const protocol = yield* OAuthProtocol
 
-      const clientSecret = (record: OAuthClientRecord) =>
-        credentials.get(oauthClientCredentialKey(record.owner, record.slug))
-
       const requireClient = Effect.fn("OAuthFlows.requireClient")(function* (
         stage: OAuthError["stage"],
-        reference: { readonly owner: ConnectionOwner; readonly slug: OAuthClientSlug }
+        reference: OAuthClientReference
       ) {
         const found = yield* store.findOAuthClient(reference)
         if (Option.isNone(found)) {
           return yield* failure(stage, "invalid_client", `No OAuth client ${reference.owner}/${reference.slug}`)
         }
-        const secret = yield* clientSecret(found.value)
-        const credentials: ClientCredentials = {
+        const secret = yield* credentials.get(oauthClientCredentialKey(reference.owner, reference.slug))
+        const client: ClientCredentials = {
           clientId: found.value.clientId,
           clientSecret: Option.getOrUndefined(secret),
           tokenAuthMethod: found.value.tokenAuthMethod ?? "client_secret_post"
         }
-        return { record: found.value, credentials }
+        return { record: found.value, credentials: client }
       })
 
       const discover = Effect.fn("OAuthFlows.discover")(function* (settings: OAuthMethodSettings) {
@@ -262,22 +249,13 @@ export class OAuthFlows extends Context.Service<
         }
       })
 
-      const removeClient = Effect.fn("OAuthFlows.removeClient")(function* (reference: {
-        readonly owner: ConnectionOwner
-        readonly slug: OAuthClientSlug
-      }) {
+      const removeClient = Effect.fn("OAuthFlows.removeClient")(function* (reference: OAuthClientReference) {
         yield* store.removeOAuthClient(reference)
         yield* credentials.remove(oauthClientCredentialKey(reference.owner, reference.slug))
         yield* store.requireReconnectThrough(reference, "The OAuth app it was authorized through was removed")
       })
 
-      const registerClient = Effect.fn("OAuthFlows.registerClient")(function* (options: {
-        readonly owner: ConnectionOwner
-        readonly slug: OAuthClientSlug
-        readonly integration: IntegrationSlug
-        readonly setup: OAuthSetup
-        readonly redirectUri: string
-      }) {
+      const registerClient = Effect.fn("OAuthFlows.registerClient")(function* (options: RegisterClientOptions) {
         if (options.setup.server.registration_endpoint === undefined) {
           return yield* failure("register", "unsupported", "The provider does not offer dynamic client registration")
         }
@@ -301,15 +279,7 @@ export class OAuthFlows extends Context.Service<
         return options.slug
       })
 
-      const saveClient = Effect.fn("OAuthFlows.saveClient")(function* (options: {
-        readonly owner: ConnectionOwner
-        readonly slug: OAuthClientSlug
-        readonly integration: IntegrationSlug
-        readonly setup: OAuthSetup
-        readonly clientId: string
-        readonly clientSecret?: string | undefined
-        readonly tokenAuthMethod?: ClientAuthMethod
-      }) {
+      const saveClient = Effect.fn("OAuthFlows.saveClient")(function* (options: SaveClientOptions) {
         const secret =
           options.clientSecret === undefined || options.clientSecret.length === 0 ? undefined : options.clientSecret
         const record = yield* clientRecord({

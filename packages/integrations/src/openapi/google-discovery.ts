@@ -15,7 +15,6 @@ const DiscoveryParameter = Schema.Struct({
   type: Schema.optional(Schema.String),
   format: Schema.optional(Schema.String),
   enum: Schema.optional(Schema.Array(Schema.String)),
-  enumDescriptions: Schema.optional(Schema.Array(Schema.String)),
   default: Schema.optional(Schema.String),
   pattern: Schema.optional(Schema.String)
 })
@@ -30,16 +29,9 @@ const DiscoveryMethod = Schema.Struct({
   description: Schema.optional(Schema.String),
   deprecated: Schema.optional(Schema.Boolean),
   parameters: Schema.optional(Schema.Record(Schema.String, DiscoveryParameter)),
-  parameterOrder: Schema.optional(Schema.Array(Schema.String)),
   request: Schema.optional(DiscoverySchemaRef),
   response: Schema.optional(DiscoverySchemaRef),
-  scopes: Schema.optional(Schema.Array(Schema.String)),
-  supportsMediaUpload: Schema.optional(Schema.Boolean),
-  mediaUpload: Schema.optional(
-    Schema.Struct({
-      accept: Schema.optional(Schema.Array(Schema.String))
-    })
-  )
+  scopes: Schema.optional(Schema.Array(Schema.String))
 })
 type DiscoveryMethod = typeof DiscoveryMethod.Type
 
@@ -49,7 +41,6 @@ const DiscoveryResource = Schema.Struct({
 })
 
 const DiscoveryDocument = Schema.Struct({
-  kind: Schema.optional(Schema.String),
   name: Schema.optional(Schema.String),
   title: Schema.optional(Schema.String),
   version: Schema.optional(Schema.String),

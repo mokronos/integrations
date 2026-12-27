@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto"
 import { Clock, Effect, Schema, Stream } from "effect"
 import { SqlClient } from "effect/sql"
 import type { SqlError } from "effect/sql"
-import { BlobId, NotFound } from "@integragents/contracts"
+import { BlobId, concatBytes, NotFound } from "@integragents/contracts"
 import { StorageError } from "../errors.ts"
 import type { BlobMetadata, BlobStore } from "./blobs.ts"
 
@@ -19,16 +19,6 @@ const MetadataRows = Schema.Array(
     bytes: Schema.Number
   })
 )
-
-const concat = (chunks: ReadonlyArray<Uint8Array>): Uint8Array => {
-  const joined = new Uint8Array(chunks.reduce((total, chunk) => total + chunk.byteLength, 0))
-  let offset = 0
-  for (const chunk of chunks) {
-    joined.set(chunk, offset)
-    offset += chunk.byteLength
-  }
-  return joined
-}
 
 const failure = (message: string) => (cause: SqlError.SqlError | Schema.SchemaError) =>
   new StorageError({ message: `${message}: ${cause.message}`, cause })
@@ -81,7 +71,7 @@ export const sqlBlobStore = (sql: SqlClient.SqlClient): BlobStore["Service"] => 
             Effect.gen(function* () {
               hash.update(chunk)
               bytes += chunk.byteLength
-              pending = concat([pending, chunk])
+              pending = concatBytes([pending, chunk])
               while (pending.byteLength >= chunkBytes) {
                 yield* insert(pending.subarray(0, chunkBytes))
                 pending = pending.subarray(chunkBytes)
@@ -108,13 +98,13 @@ export const sqlBlobStore = (sql: SqlClient.SqlClient): BlobStore["Service"] => 
     readAll: (id) =>
       metadataOf(id).pipe(
         Effect.flatMap((metadata) => chunks(id, chunkCount(metadata.bytes))),
-        Effect.map(concat)
+        Effect.map(concatBytes)
       ),
 
     readPrefix: (id, bytes) =>
       metadataOf(id).pipe(
         Effect.flatMap(() => chunks(id, chunkCount(bytes))),
-        Effect.map((read) => concat(read).subarray(0, bytes))
+        Effect.map((read) => concatBytes(read).subarray(0, bytes))
       ),
 
     open: (id) =>

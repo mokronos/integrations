@@ -21,13 +21,15 @@ export const StoredTokens = Schema.Struct({
 })
 export type StoredTokens = typeof StoredTokens.Type
 
+export const encodeTokens = Schema.encodeSync(Schema.fromJsonString(StoredTokens))
+
 const SealedRow = Schema.Struct({ sealed: Schema.String })
 const decodeSealedRows = Schema.decodeUnknownEffect(Schema.Array(SealedRow))
 const ClaimRow = Schema.Struct({ claimed_at: Schema.NullOr(Schema.Number) })
 const decodeClaimRows = Schema.decodeUnknownEffect(Schema.Array(ClaimRow))
 
 /** Whether the caller now holds a credential's one claim, someone else does, or there is nothing to claim. */
-export type CredentialClaim =
+type CredentialClaim =
   | { readonly _tag: "Claimed" }
   | { readonly _tag: "Held"; readonly since: number }
   | { readonly _tag: "Missing" }
@@ -197,9 +199,3 @@ export const readTokens = (
       })
     )
   )
-
-export const writeTokens = (
-  store: CredentialStore["Service"],
-  key: CredentialKey,
-  tokens: StoredTokens
-): Effect.Effect<void, StorageError> => store.set(key, JSON.stringify(tokens))

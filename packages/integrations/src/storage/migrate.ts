@@ -23,7 +23,7 @@ const decodeApplied = Schema.decodeUnknownSync(Schema.Array(AppliedRow))
  * Either it was migrated by a newer build, or an applied migration was
  * rewritten under us; both mean the safe move is to stop rather than guess.
  */
-const assertLedgerIsKnown = (set: MigrationSet, applied: ReadonlyArray<{ id: number; name: string }>): void => {
+const assertLedgerIsKnown = (set: MigrationSet, applied: ReadonlyArray<typeof AppliedRow.Type>): void => {
   const known = new Map(set.migrations.map((migration) => [migration.id, migration.name]))
   for (const { id, name } of applied) {
     const expected = known.get(id)
@@ -57,8 +57,7 @@ export const applyMigrations = Effect.fn("Migrations.apply")(function* (
   yield* sql.unsafe(
     `CREATE TABLE IF NOT EXISTS ${set.ledger} (id INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at INTEGER NOT NULL)`
   )
-  const rows = yield* sql.unsafe<{ id: number; name: string }>(`SELECT id, name FROM ${set.ledger} ORDER BY id`)
-  const applied = decodeApplied(rows.map((row) => ({ id: row.id, name: row.name })))
+  const applied = decodeApplied(yield* sql.unsafe(`SELECT id, name FROM ${set.ledger} ORDER BY id`))
   assertLedgerIsKnown(set, applied)
   const done = new Set(applied.map((row) => row.id))
 

@@ -1,4 +1,4 @@
-import { Cache, Context, Duration, Effect, Layer, Option } from "effect"
+import { Cache, Context, Duration, Effect, Exit, Layer, Option } from "effect"
 import { HttpClient, HttpClientResponse } from "effect/http"
 import { CatalogStore } from "../catalog/store.ts"
 import type { IntegrationRecord } from "../catalog/store.ts"
@@ -90,22 +90,13 @@ export class SpecCache extends Context.Service<
         })
       })
 
-      const compiled = yield* Cache.make({
-        capacity,
-        lookup: Effect.fn("SpecCache.compile")(function* (source: string) {
+      const compiled = yield* Cache.makeWith(
+        Effect.fn("SpecCache.compile")(function* (source: string) {
           const openapi = yield* toOpenApi(source, yield* textOf(source))
           return yield* compileSpec(source, openapi)
-        })
-      })
-
-      /**
-       * A Cache holds the lookup's exit, so a failed compile would otherwise
-       * stay failed. Dropping the entry keeps a transient fetch error from
-       * outliving the request that hit it, while concurrent callers still
-       * share the one in-flight lookup.
-       */
-      const get = (source: string) =>
-        Cache.get(compiled, source).pipe(Effect.tapError(() => Cache.invalidate(compiled, source)))
+        }),
+        { capacity, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) }
+      )
 
       const load = Effect.fn("SpecCache.load")(function* (record: IntegrationRecord) {
         const source = record.specSource
@@ -115,14 +106,14 @@ export class SpecCache extends Context.Service<
             detail: "This integration records no specification source"
           })
         }
-        return yield* get(source)
+        return yield* Cache.get(compiled, source)
       })
 
       const forget = Effect.fn("SpecCache.forget")((source: string) =>
         Effect.andThen(store.removeSpecDocument(source), Cache.invalidate(compiled, source))
       )
 
-      return { load, compileUrl: get, forget }
+      return { load, compileUrl: (url) => Cache.get(compiled, url), forget }
     })
   )
 }

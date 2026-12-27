@@ -39,7 +39,7 @@ const reportedField = (message: string): string | undefined =>
   /^"response" body "([a-z_]+)" property/.exec(message)?.[1]
 
 /** Maps a library or transport failure to what may be shown: codes, statuses, field names. */
-export const protocolFailure =
+const protocolFailure =
   (stage: Stage) =>
   // oxlint-disable-next-line anti-slop/no-unknown-parameters
   (error: unknown): OAuthError => {
@@ -206,16 +206,11 @@ const RegisteredClient = Schema.Struct({
   token_endpoint_auth_method: Schema.optional(Schema.String)
 })
 
-export interface Challenge {
+export type AuthorizingServer = oauth.AuthorizationServer & { readonly authorization_endpoint: string }
+
+interface Challenge {
   readonly resourceMetadata: URL | undefined
   readonly scopes: ReadonlyArray<string> | undefined
-}
-
-export interface RegisteredClient {
-  readonly clientId: string
-  readonly clientSecret: string | undefined
-  readonly secretExpiresAt: number | undefined
-  readonly tokenAuthMethod: ClientAuthMethod
 }
 
 export interface ClientCredentials {
@@ -670,11 +665,11 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
               ? undefined
               : decoded.client_secret_expires_at * 1000,
           tokenAuthMethod: input.tokenAuthMethod
-        } satisfies RegisteredClient
+        }
       }).pipe(Effect.withSpan("OAuth.register")),
 
     authorizationRequest: (input: {
-      readonly server: oauth.AuthorizationServer
+      readonly server: AuthorizingServer
       readonly client: ClientCredentials
       readonly redirectUri: string
       readonly scopes: ReadonlyArray<string>
@@ -682,19 +677,11 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
       readonly withNonce: boolean
     }) =>
       Effect.gen(function* () {
-        const endpoint = input.server.authorization_endpoint
-        if (endpoint === undefined) {
-          return yield* new OAuthError({
-            stage: "start",
-            reason: "unsupported",
-            detail: "the provider has no authorization endpoint"
-          })
-        }
         const state = oauth.generateRandomState()
         const codeVerifier = oauth.generateRandomCodeVerifier()
         const nonce = input.withNonce ? oauth.generateRandomNonce() : undefined
         const codeChallenge = yield* request("start", () => oauth.calculatePKCECodeChallenge(codeVerifier))
-        const url = new URL(endpoint)
+        const url = new URL(input.server.authorization_endpoint)
         url.searchParams.set("response_type", "code")
         url.searchParams.set("client_id", input.client.clientId)
         url.searchParams.set("redirect_uri", input.redirectUri)

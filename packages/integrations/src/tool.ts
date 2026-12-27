@@ -9,10 +9,8 @@ import {
   ToolIcon,
   ToolMeta
 } from "@integragents/contracts"
-export { HttpMethod, ParameterLocation } from "@integragents/contracts"
 
-export const McpCall = Schema.Struct({ kind: Schema.Literal("mcp"), tool: Schema.String })
-export type McpCall = typeof McpCall.Type
+const McpCall = Schema.Struct({ kind: Schema.Literal("mcp"), tool: Schema.String })
 
 export const CallParameter = Schema.Struct({
   argument: Schema.String,
@@ -44,8 +42,7 @@ export const HttpCall = Schema.Struct({
 export type HttpCall = typeof HttpCall.Type
 
 /** A tool the embedding host runs itself; `handler` is what its executor dispatches on. */
-export const HostCall = Schema.Struct({ kind: Schema.Literal("host"), handler: Schema.String })
-export type HostCall = typeof HostCall.Type
+const HostCall = Schema.Struct({ kind: Schema.Literal("host"), handler: Schema.String })
 
 export const ToolCall = Schema.Union([McpCall, HttpCall, HostCall])
 export type ToolCall = typeof ToolCall.Type

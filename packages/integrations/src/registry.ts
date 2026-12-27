@@ -5,16 +5,8 @@ import {
   IntegrationSearchResponse,
   IntegrationSearchSurface,
   InvalidInput,
-  RegistryUnavailable
-} from "@integragents/contracts"
-import { whenPresent } from "@integragents/contracts"
-
-export {
-  IntegrationSearchKind,
-  IntegrationSearchMatch,
-  IntegrationSearchQuery,
-  IntegrationSearchResponse,
-  IntegrationSearchSurface
+  RegistryUnavailable,
+  whenPresent
 } from "@integragents/contracts"
 
 export interface SearchIntegrationsOptions {
@@ -64,18 +56,17 @@ const fetchText = Effect.fn("Registry.fetchText")((url: URL) =>
   )
 )
 
-export const search = Effect.fn("Registry.search")(function* (
+export const searchIntegrations = Effect.fn("Registry.search")(function* (
   query: IntegrationSearchQuery,
   options: SearchIntegrationsOptions = {}
 ) {
   const decoded = yield* decodeQuery(query).pipe(
     Effect.mapError((failure) => InvalidInput.fromSchemaError("query", failure))
   )
-  const text = decoded.q.trim()
   const registryUrl = options.registryUrl ?? integrationsRegistryUrl
 
   const url = new URL("/api/search", registryUrl)
-  url.searchParams.set("q", text)
+  url.searchParams.set("q", decoded.q)
   if (decoded.kind !== undefined) url.searchParams.set("kind", decoded.kind)
   if (decoded.limit !== undefined) url.searchParams.set("limit", String(decoded.limit))
 
@@ -96,7 +87,5 @@ export const search = Effect.fn("Registry.search")(function* (
           }
         ]
   )
-  return { query: text, results } satisfies IntegrationSearchResponse
+  return { query: decoded.q, results } satisfies IntegrationSearchResponse
 })
-
-export { search as searchIntegrations }

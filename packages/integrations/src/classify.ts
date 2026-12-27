@@ -2,40 +2,24 @@ import { Effect, Option, Result } from "effect"
 import { DiscoveryFailed, serviceName, slugify } from "@integragents/contracts"
 import type { EndpointClassification } from "@integragents/contracts"
 import { withoutTypedCredentials } from "./errors.ts"
-import type { McpError } from "./errors.ts"
+import type { McpError, SpecError } from "./errors.ts"
 import { McpClient } from "./mcp/client.ts"
 import { SpecCache } from "./openapi/cache.ts"
 
-const hostNameOf = (url: string): string =>
-  Option.getOrElse(Option.liftThrowable(() => serviceName(new URL(url).hostname))(), () => url)
+const asMcp = Effect.fnUntraced(function* (url: string): Effect.fn.Return<EndpointClassification, McpError, McpClient> {
+  const mcp = yield* McpClient
+  const probe = yield* mcp.probe(url)
+  return { kind: "mcp", endpoint: url, name: probe.name, slug: probe.slug, probe }
+})
 
-const asMcp = (url: string): Effect.Effect<EndpointClassification, McpError, McpClient> =>
-  Effect.gen(function* () {
-    const mcp = yield* McpClient
-    const probe = yield* mcp.probe(url)
-    const classified: EndpointClassification = {
-      kind: "mcp",
-      endpoint: url,
-      name: probe.name,
-      slug: probe.slug,
-      probe
-    }
-    return classified
-  })
-
-const asOpenApi = (url: string): Effect.Effect<EndpointClassification, string, SpecCache> =>
-  Effect.gen(function* () {
-    const specs = yield* SpecCache
-    const spec = yield* specs.compileUrl(url)
-    const name = Option.getOrElse(spec.title, () => hostNameOf(url))
-    const classified: EndpointClassification = {
-      kind: "openapi",
-      endpoint: url,
-      name,
-      slug: Option.getOrElse(slugify(name), () => "api")
-    }
-    return classified
-  }).pipe(Effect.mapError((cause) => cause.detail))
+const asOpenApi = Effect.fnUntraced(function* (
+  url: string
+): Effect.fn.Return<EndpointClassification, SpecError, SpecCache> {
+  const specs = yield* SpecCache
+  const spec = yield* specs.compileUrl(url)
+  const name = Option.getOrElse(spec.title, () => serviceName(new URL(url).hostname))
+  return { kind: "openapi", endpoint: url, name, slug: Option.getOrElse(slugify(name), () => "api") }
+})
 
 /** Only http(s) URLs are probed; `host/path` or `host:port/path` is a URL with its scheme left out. */
 const isHttpUrl = (url: string): boolean => {
@@ -66,6 +50,6 @@ export const classify = Effect.fn("Discovery.classify")(function* (url: string) 
     url: reported,
     reason: "not-recognized",
     mcp: mcp.failure.detail,
-    openapi: openapi.failure
+    openapi: openapi.failure.detail
   })
 })
