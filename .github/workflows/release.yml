@@ -104,7 +104,7 @@ jobs:
         run: bun run scripts/release-version.ts verify --version "${{ needs.preflight.outputs.version }}"
 
   packages:
-    needs: [preflight, verify]
+    needs: preflight
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -140,7 +140,7 @@ jobs:
   # Every platform is compiled on one Linux runner, so no release waits for a
   # macOS machine to be free before its binaries exist.
   build:
-    needs: [preflight, verify]
+    needs: preflight
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -204,9 +204,10 @@ jobs:
       runner: ${{ matrix.runner }}
 
   release:
-    needs: [preflight, packages, smoke-linux, smoke-macos]
+    needs: [preflight, verify, packages, smoke-linux, smoke-macos]
     if: >-
       !cancelled() &&
+      needs.verify.result == 'success' &&
       needs.packages.result == 'success' &&
       needs.smoke-linux.result == 'success' &&
       contains(fromJSON('["success", "cancelled"]'), needs.smoke-macos.result)
