@@ -52,7 +52,8 @@ const startWith = Effect.fn("startWith")(function* (settings: OAuthMethodSetting
     integration,
     connection,
     template: AuthTemplateSlug.make("oauth2"),
-    redirectUri
+    redirectUri,
+    scopes: setup.scopes
   })
   return { setup, authorization: new URL(started.authorizationUrl) }
 })

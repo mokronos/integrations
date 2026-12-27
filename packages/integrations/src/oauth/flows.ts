@@ -45,6 +45,7 @@ export interface StartOptions {
   readonly connection: ConnectionName
   readonly template: AuthTemplateSlug
   readonly redirectUri: string
+  readonly scopes: ReadonlyArray<string>
 }
 
 export interface CompletedAuthorization {
@@ -327,9 +328,9 @@ export class OAuthFlows extends Context.Service<
           server: serverOf(client.record),
           client: client.credentials,
           redirectUri: options.redirectUri,
-          scopes: client.record.scopes,
+          scopes: options.scopes,
           resource: client.record.resource,
-          withNonce: client.record.issuer !== undefined && client.record.scopes.includes("openid")
+          withNonce: client.record.issuer !== undefined && options.scopes.includes("openid")
         })
         const state = OAuthState.make(began.state)
         yield* store.putOAuthFlow({
@@ -343,7 +344,7 @@ export class OAuthFlows extends Context.Service<
           codeVerifier: began.codeVerifier,
           redirectUri: options.redirectUri,
           ...whenPresent("resource", client.record.resource),
-          scopes: client.record.scopes,
+          scopes: options.scopes,
           ...whenPresent("nonce", began.nonce)
         })
         return { authorizationUrl: began.authorizationUrl, state }
@@ -417,7 +418,8 @@ export class OAuthFlows extends Context.Service<
           template: flow.template,
           clientOwner: flow.clientOwner,
           client: flow.clientSlug,
-          scope: Option.fromNullishOr(tokens.scope),
+          // A provider that grants exactly what was asked for need not repeat it (RFC 6749, 5.1).
+          scope: Option.filter(Option.some(tokens.scope ?? flow.scopes.join(" ")), (scope) => scope !== ""),
           expiresAt: tokens.refreshToken === undefined ? Option.fromNullishOr(tokens.expiresAt) : Option.none()
         } satisfies CompletedAuthorization
       })

@@ -84,6 +84,7 @@ export interface StartOAuthFlowOptions {
   readonly connection: string
   readonly template: string
   readonly redirectUri: string
+  readonly scopes: ReadonlyArray<string>
   /** Who the resulting connection belongs to. The OAuth client stays the organisation's. */
   readonly owner?: ConnectionOwner
 }
@@ -107,7 +108,8 @@ export const startOAuthFlow = Effect.fn("OAuthConnect.start")(function* (
     integration,
     connection,
     template,
-    redirectUri: options.redirectUri
+    redirectUri: options.redirectUri,
+    scopes: options.scopes
   })
   return {
     status: "redirect",
