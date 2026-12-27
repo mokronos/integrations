@@ -36,6 +36,7 @@ jobs:
       is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
       make_latest: ${{ steps.meta.outputs.make_latest }}
       ref: ${{ steps.meta.outputs.ref }}
+      packages: ${{ steps.npm.outputs.packages }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -62,6 +63,29 @@ jobs:
               --version "${DISPATCH_TAG:-$GITHUB_REF_NAME}"
             echo "ref=${DISPATCH_TAG:-$GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
           fi
+      # Trusted publishing cannot create a package, so a name npm has never seen
+      # would fail after the GitHub release is already public.
+      - id: npm
+        name: Check that every package exists on npm
+        run: |
+          set -euo pipefail
+          names=()
+          missing=()
+          while read -r directory; do
+            name="$(jq -r .name "$directory/package.json")"
+            names+=("$name")
+            status="$(curl -sS --retry 3 -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/$name")"
+            case "$status" in
+              200) ;;
+              404) missing+=("$name") ;;
+              *) echo "::error::npm answered $status for $name"; exit 1 ;;
+            esac
+          done < <(bun run scripts/release-version.ts packages)
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Not on npm yet: ${missing[*]}. Publish a first version by hand and add this workflow as its trusted publisher."
+            exit 1
+          fi
+          echo "packages=${names[*]}" >> "$GITHUB_OUTPUT"
 
   verify:
     needs: preflight
@@ -113,84 +137,86 @@ jobs:
           path: ${{ runner.temp }}/packages/*.tgz
           if-no-files-found: error
 
+  # Every platform is compiled on one Linux runner, so no release waits for a
+  # macOS machine to be free before its binaries exist.
   build:
     needs: [preflight, verify]
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      matrix:
-        include:
-          - asset: integrations-linux-x64
-            runner: ubuntu-24.04
-            target: bun-linux-x64-baseline
-          - asset: integrations-linux-arm64
-            runner: ubuntu-24.04-arm
-            target: bun-linux-arm64
-          - asset: integrations-darwin-x64
-            runner: macos-15-intel
-            target: bun-darwin-x64
-          - asset: integrations-darwin-arm64
-            runner: macos-15
-            target: bun-darwin-arm64
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
         with:
           ref: ${{ needs.preflight.outputs.ref }}
-      - uses: ./.github/actions/setup
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile --os '*' --cpu '*'
       - name: Stamp release version
         run: bun run scripts/release-version.ts apply --version "${{ needs.preflight.outputs.version }}"
       - run: bun run build:control-plane
-      - name: Build standalone executable
-        run: |
-          mkdir -p "${{ runner.temp }}/archive"
-          bun run release:build \
-            --target "${{ matrix.target }}" \
-            --outfile "${{ runner.temp }}/archive/integrations"
-      - name: Smoke-test executable
+      - name: Build standalone executables
         run: |
           set -euo pipefail
-          ln -s "${{ runner.temp }}/archive/integrations" "${{ runner.temp }}/i"
-          ln -s "${{ runner.temp }}/archive/integrations" "${{ runner.temp }}/ii"
-          "${{ runner.temp }}/i" --help >/dev/null
-          "${{ runner.temp }}/ii" --help >/dev/null
-          test_home="${{ runner.temp }}/smoke-home"
-          INTEGRATIONS_HOME="$test_home" "${{ runner.temp }}/ii" serve --port 24788 >"${{ runner.temp }}/gateway.log" 2>&1 &
-          gateway_pid=$!
-          trap 'kill "$gateway_pid" 2>/dev/null || true' EXIT
-          attempt=0
-          while [ "$attempt" -lt 40 ]; do
-            if curl -fsS http://127.0.0.1:24788/ | grep -q '<div id="root">'; then
-              break
-            fi
-            attempt=$((attempt + 1))
-            sleep 0.25
-          done
-          if [ "$attempt" -lt 40 ]; then
-            exit 0
-          fi
-          cat "${{ runner.temp }}/gateway.log"
-          exit 1
-      - name: Package executable
-        run: tar -C "${{ runner.temp }}/archive" -czf "${{ runner.temp }}/${{ matrix.asset }}.tar.gz" integrations
+          while read -r asset target; do
+            bun run release:build --target "$target" --outfile "${{ runner.temp }}/$asset/integrations"
+            tar -C "${{ runner.temp }}/$asset" -czf "${{ runner.temp }}/$asset.tar.gz" integrations
+          done <<'TARGETS'
+          integrations-linux-x64 bun-linux-x64-baseline
+          integrations-linux-arm64 bun-linux-arm64
+          integrations-darwin-x64 bun-darwin-x64
+          integrations-darwin-arm64 bun-darwin-arm64
+          TARGETS
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.asset }}
-          path: ${{ runner.temp }}/${{ matrix.asset }}.tar.gz
+          name: executables
+          path: ${{ runner.temp }}/integrations-*.tar.gz
           if-no-files-found: error
 
+  smoke:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - asset: integrations-linux-x64
+            runner: ubuntu-24.04
+          - asset: integrations-linux-arm64
+            runner: ubuntu-24.04-arm
+          - asset: integrations-darwin-x64
+            runner: macos-15-intel
+    uses: ./.github/workflows/smoke-executable.yml
+    with:
+      asset: ${{ matrix.asset }}
+      runner: ${{ matrix.runner }}
+
+  # GitHub cancels a job no runner picks up within 15 minutes, which happens for
+  # Apple silicon. `release` accepts that cancellation, and only that.
+  smoke-darwin-arm64:
+    needs: build
+    uses: ./.github/workflows/smoke-executable.yml
+    with:
+      asset: integrations-darwin-arm64
+      runner: macos-15
+
   release:
-    needs: [preflight, build, packages]
+    needs: [preflight, packages, smoke, smoke-darwin-arm64]
+    if: >-
+      !cancelled() &&
+      needs.packages.result == 'success' &&
+      needs.smoke.result == 'success' &&
+      contains(fromJSON('["success", "cancelled"]'), needs.smoke-darwin-arm64.result)
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - if: needs.smoke-darwin-arm64.result == 'cancelled'
+        run: echo "::warning::No macOS arm64 runner was available, so integrations-darwin-arm64 ships without a smoke test."
       - uses: actions/checkout@v6
         with:
           ref: ${{ needs.preflight.outputs.ref }}
       - uses: actions/download-artifact@v4
         with:
-          pattern: integrations-*
+          name: executables
           path: ${{ runner.temp }}/release
-          merge-multiple: true
       - uses: actions/download-artifact@v4
         with:
           name: npm-packages
@@ -234,6 +260,7 @@ jobs:
 
   publish:
     needs: [preflight, release]
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -260,12 +287,19 @@ jobs:
           else
             dist_tag=next
           fi
-          for tarball in "${{ runner.temp }}"/packages/*.tgz; do
-            npm publish "$tarball" --tag "$dist_tag"
+          version="${{ needs.preflight.outputs.version }}"
+          for name in ${{ needs.preflight.outputs.packages }}; do
+            if npm view "$name@$version" version >/dev/null 2>&1; then
+              echo "$name@$version is already published"
+              continue
+            fi
+            tarball="${name#@}"
+            npm publish "${{ runner.temp }}/packages/${tarball/\//-}-$version.tgz" --tag "$dist_tag"
           done
 
   image:
     needs: [preflight, release]
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

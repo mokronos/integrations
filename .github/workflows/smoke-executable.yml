@@ -1,0 +1,42 @@
+name: Smoke-test executable
+
+on:
+  workflow_call:
+    inputs:
+      asset:
+        required: true
+        type: string
+      runner:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ${{ inputs.runner }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: executables
+          path: ${{ runner.temp }}
+      - name: Smoke-test executable
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          cd "${{ runner.temp }}"
+          tar -xzf "${{ inputs.asset }}.tar.gz"
+          ln -s integrations i
+          ln -s integrations ii
+          ./i --help >/dev/null
+          ./ii --help >/dev/null
+          INTEGRATIONS_HOME="$PWD/smoke-home" ./ii serve --port 24788 >gateway.log 2>&1 &
+          gateway_pid=$!
+          trap 'kill "$gateway_pid" 2>/dev/null || true' EXIT
+          for _ in $(seq 40); do
+            if curl -fsS http://127.0.0.1:24788/ | grep -q '<div id="root">'; then exit 0; fi
+            sleep 0.25
+          done
+          cat gateway.log
+          exit 1
