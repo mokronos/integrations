@@ -57,6 +57,10 @@ const base = (approval: PendingApproval) => ({
   pollIntervalMs
 })
 
+/** Whether a call the caller holds is decided in its client; otherwise only the dashboard decides it. */
+const decidesInClient = (caller: McpCaller): boolean =>
+  caller.profile.approvalMethod === "elicitation" && caller.elicitation.form
+
 /** What `tasks/get` says of an approval, given what the asking client can put to its human. */
 export const taskOf = (
   caller: McpCaller,
@@ -65,7 +69,7 @@ export const taskOf = (
   Effect.gen(function* () {
     switch (approval.status) {
       case "pending": {
-        if (caller.profile.approvalMethod === "elicitation" && caller.elicitation.form) {
+        if (decidesInClient(caller)) {
           const request = inputRequired.elicit({
             message: approvalMessage({
               alias: approval.alias,
@@ -199,7 +203,7 @@ export const serveTasks = (server: McpServer, run: TaskRun, callerOf: (context: 
             yield* answerQuestion(caller, approval, approval.question, context.mcpReq.inputResponses)
             return {}
           }
-          if (approval.status !== "pending") return {}
+          if (approval.status !== "pending" || !decidesInClient(caller)) return {}
           const answer = inputResponse(context.mcpReq.inputResponses, approvalKeyOf(approval.id))
           if (answer.kind !== "elicit" || answer.action === "cancel") return {}
           const accepted = answer.action === "accept"

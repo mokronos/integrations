@@ -634,6 +634,37 @@ describe("gateway http surface", () => {
     }).pipe(Effect.provide(testServices))
   )
 
+  it.effect(
+    "a client decides its own held call only where the profile asks in the app and the client can show it",
+    () =>
+      Effect.gen(function* () {
+        const { handle, key, calls, store, profile } = yield* setup({ decision: "require_approval" })
+        const tasksOnly = { extensions: { "io.modelcontextprotocol/tasks": {} } }
+        const withForms = { ...tasksOnly, elicitation: { form: {} } }
+        for (const [approvalMethod, capabilities] of [
+          ["none", withForms],
+          ["link", withForms],
+          ["elicitation", tasksOnly]
+        ] as const) {
+          yield* store.updateProfileSettings(defaultTenantId, profile.id, { ...profile, approvalMethod })
+          const send = rawMcp(handle, key.secret, capabilities)
+          const created = yield* send("tools/call", {
+            name: "user___sebastian___gmail___work__sendEmail",
+            arguments: { to: "a@b.c" }
+          })
+          const taskId = String(Schema.decodeUnknownSync(JsonBody)(created["result"])["taskId"])
+          yield* send("tasks/update", {
+            taskId,
+            inputResponses: { [`integrations/approval/${taskId}`]: { action: "accept", content: { remember: true } } }
+          })
+        }
+
+        expect(calls).toEqual([])
+        expect(yield* store.listApprovals(defaultTenantId)).toMatchObject([{ status: "pending" }])
+        expect(yield* store.listApprovalRules(profile.id)).toEqual([])
+      }).pipe(Effect.provide(testServices))
+  )
+
   it.effect("publishes its own skill and each connection's skills in one listing a host can verify", () =>
     Effect.gen(function* () {
       const triage = "---\nname: triage\ndescription: Sort the inbox.\n---\n\nArchive what is old.\n"
