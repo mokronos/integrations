@@ -1,6 +1,15 @@
-import { Cause, Context, Effect, Exit, Layer, Option, Result, Schema, Scope } from "effect"
+import { ByteSize, Cause, Context, Effect, Exit, Layer, Option, Result, Schema, Scope } from "effect"
 import { FileSystem, Path } from "effect"
-import { Etag, HttpClient, HttpEffect, HttpMiddleware, HttpPlatform, HttpRouter, HttpServerRequest } from "effect/http"
+import {
+  Etag,
+  HttpClient,
+  HttpEffect,
+  HttpMiddleware,
+  HttpPlatform,
+  HttpRouter,
+  HttpServerError,
+  HttpServerRequest
+} from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
 import { HttpApiSchemaError } from "effect/http-api/HttpApiError"
 import { GatewayApi } from "./api.ts"
@@ -79,17 +88,24 @@ export interface GatewayHandlerOptions extends GatewaySettings {
   readonly errorCapture?: ErrorSink
 }
 
-const bodyLimitLayer = (limits: { readonly request: number; readonly upload: number }) =>
+interface BodyLimits {
+  readonly request: number
+  readonly upload: number
+}
+
+// Blob uploads are the one route whose whole purpose is a large body.
+const bodyLimitOf = (limits: BodyLimits, request: HttpServerRequest.HttpServerRequest): number =>
+  new URL(request.url, "http://localhost").pathname === "/v1/blobs" ? limits.upload : limits.request
+
+const bodyLimitLayer = (limits: BodyLimits) =>
   HttpRouter.use((router) =>
     router.addGlobalMiddleware((httpEffect) =>
       Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) => {
         const declared = Schema.decodeUnknownOption(NonNegativeIntFromString)(request.headers["content-length"])
-        // Blob uploads are the one route whose whole purpose is a large body.
-        const maxBytes =
-          new URL(request.url, "http://localhost").pathname === "/v1/blobs" ? limits.upload : limits.request
-        return Option.getOrElse(declared, () => 0) > maxBytes
-          ? Effect.succeed(errorResponse(new PayloadTooLarge({ limitBytes: maxBytes })))
-          : httpEffect
+        const limitBytes = bodyLimitOf(limits, request)
+        return Option.getOrElse(declared, () => 0) > limitBytes
+          ? Effect.succeed(errorResponse(new PayloadTooLarge({ limitBytes })))
+          : Effect.provideService(httpEffect, HttpServerRequest.MaxBodySize, ByteSize.bytes(limitBytes))
       })
     )
   )
@@ -119,7 +135,7 @@ const requestPart = (kind: HttpApiSchemaError["kind"]): string => {
   }
 }
 
-const failureLayer = () =>
+const failureLayer = (limits: BodyLimits) =>
   HttpRouter.use((router) =>
     router.addGlobalMiddleware((httpEffect) =>
       Effect.catchCauseIf(
@@ -132,6 +148,15 @@ const failureLayer = () =>
           if (schemaError !== undefined) {
             return Effect.succeed(
               errorResponse(InvalidInput.fromSchemaError(requestPart(schemaError.kind), schemaError.cause))
+            )
+          }
+          const unread =
+            Result.isSuccess(defect) && defect.success instanceof HttpServerError.HttpServerError
+              ? defect.success.reason
+              : undefined
+          if (unread?._tag === "RequestParseError" && unread.reason === "BodyTooLarge") {
+            return Effect.succeed(
+              errorResponse(new PayloadTooLarge({ limitBytes: bodyLimitOf(limits, unread.request) }))
             )
           }
           return Effect.map(undeclaredFailure(cause), errorResponse)
@@ -181,13 +206,12 @@ export const gatewayAppLayer = (options: GatewayHandlerOptions) => {
     Etag.layerWeak,
     Path.layer
   )
-  const base = failureLayer().pipe(
-    Layer.provideMerge(
-      bodyLimitLayer({
-        request: options.maxBodyBytes ?? defaultMaxBodyBytes,
-        upload: options.maxUploadBytes ?? defaultMaxUploadBytes
-      })
-    ),
+  const limits = {
+    request: options.maxBodyBytes ?? defaultMaxBodyBytes,
+    upload: options.maxUploadBytes ?? defaultMaxUploadBytes
+  }
+  const base = failureLayer(limits).pipe(
+    Layer.provideMerge(bodyLimitLayer(limits)),
     Layer.provideMerge(options.compressJson === true ? compressionLayer : Layer.empty),
     Layer.provideMerge(platform),
     Layer.provideMerge(errorCapture)
