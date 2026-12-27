@@ -301,7 +301,7 @@ export const schemaCommand = (runGateway: GatewayTask) =>
     "schema",
     {
       alias: Argument.String("alias").pipe(Argument.withDescription("Connection alias, as listed by `i tools`")),
-      tool: Argument.String("tool").pipe(Argument.withDescription("Tool name")),
+      tool: Argument.String("tool").pipe(Argument.withSchema(ToolName), Argument.withDescription("Tool name")),
       verbose: Flag.Boolean("verbose").pipe(
         Flag.withDefault(false),
         Flag.withAlias("v"),
@@ -316,17 +316,14 @@ export const schemaCommand = (runGateway: GatewayTask) =>
             group: "delegated",
             endpoint: "listTools"
           })
-          const listed = yield* listTools({ query: { schemas: false } })
-          const { connection, tool: name } = yield* locateTool(listed.tools, { alias, tool })
-          const described = yield* listTools({
-            query: {
-              schemas: true,
-              integration: connection.integration,
-              connection: connection.name,
-              tool: ToolName.make(name)
-            }
-          })
-          return yield* locateTool(described.tools, { alias, tool })
+          const named = yield* listTools({ query: { schemas: true, tool } })
+          return yield* locateTool(named.tools, { alias, tool }).pipe(
+            Effect.catchTag("NotFound", () =>
+              Effect.flatMap(listTools({ query: { schemas: false } }), ({ tools }) =>
+                locateTool(tools, { alias, tool })
+              )
+            )
+          )
         })
       ).pipe(
         Effect.flatMap((found) => {
