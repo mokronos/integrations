@@ -397,6 +397,18 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
       return fromGet.resourceMetadata === undefined && fromPost.scopes !== undefined ? fromPost : fromGet
     }).pipe(Effect.scoped)
 
+  /** Metadata a server fails to answer for now says nothing about whether it publishes any. */
+  const answered = (response: Response) =>
+    response.status >= 500 || response.status === 429
+      ? Effect.fail(
+          new OAuthError({
+            stage: "discover",
+            reason: "unavailable",
+            detail: `the OAuth metadata answered HTTP ${response.status}`
+          })
+        )
+      : Effect.succeed(response)
+
   const metadataDocument = (stage: Stage, url: URL) =>
     request(stage, (settings) =>
       settings[oauth.customFetch](url.href, {
@@ -437,7 +449,7 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
                 }
             )
       for (const candidate of candidates) {
-        const response = yield* candidate.response
+        const response = yield* Effect.flatMap(candidate.response, answered)
         if (response.status === 404 && advertised === undefined) continue
         if (!response.ok) {
           return yield* new OAuthError({
@@ -507,9 +519,9 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
       )
       const oauth2 = yield* request("discover", (settings) =>
         oauth.discoveryRequest(issuer, { ...settings, algorithm: "oauth2" })
-      )
+      ).pipe(Effect.flatMap(answered))
       if (oauth2.status !== 404) return yield* processedServer(issuer, oauth2)
-      const oidc = yield* Fiber.join(asking)
+      const oidc = yield* Effect.flatMap(Fiber.join(asking), answered)
       if (oidc.status === 404) {
         return yield* new OAuthError({
           stage: "discover",

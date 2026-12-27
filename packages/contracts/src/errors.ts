@@ -620,6 +620,7 @@ export type OAuthStage = typeof OAuthStage.Type
 
 export const OAuthFailureReason = Schema.Literals([
   "request",
+  "unavailable",
   "timeout",
   "destination_blocked",
   "metadata_missing",
@@ -674,12 +675,13 @@ export class OAuthFailed extends Schema.TaggedError<OAuthFailed>()(
       case "destination_blocked":
         return "The provider's OAuth endpoints are not public HTTPS URLs the gateway may call"
       case "request":
+      case "unavailable":
       case "invalid_response":
         return "Try again later"
     }
   }
   override get retryable(): boolean {
-    return this.reason === "request" || this.reason === "invalid_response"
+    return this.reason === "request" || this.reason === "unavailable" || this.reason === "invalid_response"
   }
 }
 
