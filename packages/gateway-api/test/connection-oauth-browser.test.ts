@@ -40,7 +40,6 @@ const connected: Connection = {
   expiresAt: null,
   identityLabel: null,
   description: null,
-  missingOAuthScopes: [],
   status: "connected"
 }
 

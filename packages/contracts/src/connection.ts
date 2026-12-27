@@ -14,7 +14,6 @@ export const Connection = Schema.Struct({
   oauthClient: Schema.optional(Schema.NullOr(Schema.String)),
   oauthClientOwner: Schema.optional(Schema.NullOr(ConnectionOwner)),
   oauthScope: Schema.optional(Schema.NullOr(Schema.String)),
-  missingOAuthScopes: Schema.optional(Schema.Array(Schema.String)),
   expiresAt: Schema.optional(Schema.NullOr(Schema.Number)),
   status: Schema.Literals(["connected", "reauthorization_required"]),
   /** Why the connection needs authorizing again, as a person reads it. */
