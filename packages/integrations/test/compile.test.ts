@@ -425,6 +425,51 @@ describe("Google Discovery", () => {
     })
   )
 
+  it.effect("keeps every method apart whose resource name spans path segments", () =>
+    Effect.gen(function* () {
+      const resourceName = { type: "string", location: "path", required: true, description: "The resource name." }
+      const method = (id: string, path: string, flatPath: string, parameter: string) => ({
+        id,
+        path,
+        flatPath,
+        httpMethod: "GET",
+        parameters: { [parameter]: resourceName }
+      })
+      const converted = yield* convertGoogleDiscovery(
+        "chat",
+        JSON.stringify({
+          name: "chat",
+          rootUrl: "https://chat.googleapis.com/",
+          servicePath: "",
+          resources: {
+            spaces: {
+              methods: {
+                get: method("chat.spaces.get", "v1/{+name}", "v1/spaces/{spacesId}", "name"),
+                message: method(
+                  "chat.spaces.messages.get",
+                  "v1/{+name}",
+                  "v1/spaces/{spacesId}/messages/{messagesId}",
+                  "name"
+                ),
+                query: method("chat.query", "queries/{+queryId}", "queries/{queriesId}", "queryId")
+              }
+            }
+          }
+        })
+      )
+      const compiled = yield* compileSpec("chat", converted)
+      expect(compiled.operations.map(({ name, path, locations }) => [name, path, locations])).toEqual([
+        ["chat.query", "/queries/{queryId}", { queryId: "path" }],
+        ["chat.spaces.get", "/v1/spaces/{spacesId}", { spacesId: "path" }],
+        [
+          "chat.spaces.messages.get",
+          "/v1/spaces/{spacesId}/messages/{messagesId}",
+          { spacesId: "path", messagesId: "path" }
+        ]
+      ])
+    })
+  )
+
   it.effect("drops a global parameter the path does not mention", () =>
     Effect.gen(function* () {
       const converted = yield* convertGoogleDiscovery("gmail", discovery)

@@ -24,6 +24,8 @@ type DiscoveryParameter = typeof DiscoveryParameter.Type
 const DiscoveryMethod = Schema.Struct({
   id: Schema.optional(Schema.String),
   path: Schema.String,
+  /** `path` with every segment spelled out, where a resource name in it spans several. */
+  flatPath: Schema.optional(Schema.String),
   httpMethod: Schema.String,
   description: Schema.optional(Schema.String),
   deprecated: Schema.optional(Schema.Boolean),
@@ -122,13 +124,44 @@ const parameterSchema = (parameter: DiscoveryParameter): Json => {
     : base
 }
 
+/** The path of a method with one parameter per segment, which also tells apart methods on different resources. */
+const pathTemplate = (method: DiscoveryMethod): string => {
+  const path = method.path.replaceAll("{+", "{")
+  const flat = method.path === path ? path : (method.flatPath ?? path)
+  const template = flat.split("/").length === path.split("/").length ? path : flat
+  return `/${template.replace(/^\//, "")}`
+}
+
+/** The parameters only the spelled-out path names, described by the resource name each is a part of. */
+const segmentParameters = (
+  declared: Readonly<Record<string, DiscoveryParameter>>,
+  template: string
+): Readonly<Record<string, DiscoveryParameter>> => {
+  const names = [...template.matchAll(/\{([^{}]+)\}/g)].flatMap(([, name]) => name ?? [])
+  const spanning = Object.entries(declared)
+    .filter(([name, parameter]) => parameter.location === "path" && !names.includes(name))
+    .map(([name, parameter]) => `${name}: ${parameter.description ?? ""}`)
+  return Object.fromEntries(
+    names
+      .filter((name) => declared[name] === undefined)
+      .map((name) => [
+        name,
+        {
+          type: "string",
+          location: "path",
+          description: [`The {${name}} segment of ${template}, without slashes.`, ...spanning].join(" ")
+        }
+      ])
+  )
+}
+
 const openApiParameters = (
   parameters: Readonly<Record<string, DiscoveryParameter>>,
-  pathTemplate: string
+  template: string
 ): ReadonlyArray<Json> =>
   Object.entries(parameters).flatMap(([name, parameter]) => {
     const inPath = parameter.location === "path"
-    if (inPath && !pathTemplate.includes(`{${name}}`)) return []
+    if (inPath && !template.includes(`{${name}}`)) return []
     return [
       {
         name,
@@ -193,9 +226,10 @@ const convertDocument = (document: DiscoveryDocument): Json => {
   const paths: Record<string, Record<string, Json>> = {}
 
   for (const method of methods) {
-    const path = `/${method.path.replace(/^\//, "")}`
+    const path = pathTemplate(method)
     const verb = method.httpMethod.toLowerCase()
-    const parameters = openApiParameters({ ...globalParameters, ...method.parameters }, path)
+    const declared = { ...globalParameters, ...method.parameters }
+    const parameters = openApiParameters({ ...segmentParameters(declared, path), ...declared }, path)
     const body = requestBody(method)
     const operation = {
       operationId: method.id ?? `${verb}${path.replace(/[^A-Za-z0-9]+/g, "_")}`,
