@@ -6,6 +6,12 @@ import { Schema } from "effect"
 
 export const defaultGatewayPort = 4788
 
+/** Where a gateway bound to `host` answers on its own machine; one bound to every address is reached over loopback. */
+export const gatewayOrigin = (host: string, port: number): string => {
+  const reachable = host === "0.0.0.0" || host === "::" ? "127.0.0.1" : host
+  return `http://${reachable.includes(":") && !reachable.startsWith("[") ? `[${reachable}]` : reachable}:${port}`
+}
+
 export const integrationsHome = (environment: NodeJS.ProcessEnv = process.env): string => {
   const configured = environment["INTEGRATIONS_HOME"]
   return configured === undefined || configured.length === 0
