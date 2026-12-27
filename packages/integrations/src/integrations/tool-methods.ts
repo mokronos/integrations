@@ -162,6 +162,11 @@ export const toolMethods = (access: ConnectionAccess) =>
       return records.map(toToolSummary)
     })
 
+    const offeredToolSummaries = Effect.fn("Integrations.offeredToolSummaries")(function* () {
+      const records = yield* store.listOfferedToolListings()
+      return records.map(toToolSummary)
+    })
+
     const describeTools = Effect.fn("Integrations.describeTools")(function* (addresses: ReadonlyArray<ToolAddress>) {
       const records = yield* store.findTools(addresses)
       return records.map(toTool)
@@ -306,5 +311,5 @@ export const toolMethods = (access: ConnectionAccess) =>
       }).pipe(Effect.mapError(asCallFailure(tool)))
     })
 
-    return { toolSummaries, listTools, describeTool, describeTools, execute }
+    return { toolSummaries, offeredToolSummaries, listTools, describeTool, describeTools, execute }
   })

@@ -374,6 +374,8 @@ export class CatalogStore extends Context.Service<
     readonly listTools: (filter?: ToolFilter) => Effect.Effect<ReadonlyArray<IntegrationTool>, StorageError>
     /** Tools without their schemas, which is all it takes to list, search or allow them. */
     readonly listToolListings: (filter?: ToolFilter) => Effect.Effect<ReadonlyArray<ToolListing>, StorageError>
+    /** The organisation's tools, and each tool of the connections people named alike once, from the last person who has it. */
+    readonly listOfferedToolListings: () => Effect.Effect<ReadonlyArray<ToolListing>, StorageError>
     readonly findTool: (address: ToolAddress) => Effect.Effect<Option.Option<IntegrationTool>, StorageError>
     readonly findTools: (
       addresses: ReadonlyArray<ToolAddress>
@@ -747,6 +749,17 @@ export class CatalogStore extends Context.Service<
         return yield* Effect.forEach(rows, listingRows.decode)
       })
 
+      const listOfferedToolListings = Effect.fn("CatalogStore.listOfferedToolListings")(function* () {
+        const rows = yield* database.query({
+          sql: `SELECT ${listingColumns} FROM tool WHERE owner = 'org' OR address IN (
+                  SELECT address FROM (
+                    SELECT address, MAX(owner) FROM tool WHERE owner <> 'org' GROUP BY integration, connection, name
+                  )
+                ) ORDER BY integration, owner, connection, name`
+        })
+        return yield* Effect.forEach(rows, listingRows.decode)
+      })
+
       const completionFor = Effect.fnUntraced(function* (tool: ToolListing) {
         const key = connectionAddress(tool)
         const known = completions.get(key)
@@ -936,6 +949,7 @@ export class CatalogStore extends Context.Service<
         takeOAuthFlow,
         listTools,
         listToolListings,
+        listOfferedToolListings,
         findTool,
         findTools,
         replaceTools,

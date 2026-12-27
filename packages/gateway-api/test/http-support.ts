@@ -184,6 +184,7 @@ const stubIntegrations = (
       getSkill: (_reference, uri) =>
         Effect.succeed(Option.fromNullishOr((behaviour.skills ?? []).find((skill) => skill.uri === uri))),
       toolSummaries: () => readFromCatalog(behaviour.catalog ?? (behaviour.tools ?? []).map(stubTool)),
+      offeredToolSummaries: () => readFromCatalog(behaviour.catalog ?? (behaviour.tools ?? []).map(stubTool)),
       listTools: () => Effect.succeed((behaviour.tools ?? []).map(stubTool)),
       describeTool: (target) => Effect.succeed(describedTool(String(target))),
       describeTools: (addresses) =>
