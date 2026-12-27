@@ -90,7 +90,8 @@ const catalogStore: CatalogStore["Service"] = {
   listEventTypes: notUsed("CatalogStore.listEventTypes"),
   replaceEventTypes: notUsed("CatalogStore.replaceEventTypes"),
   findSpecDocument: notUsed("CatalogStore.findSpecDocument"),
-  putSpecDocument: notUsed("CatalogStore.putSpecDocument")
+  putSpecDocument: notUsed("CatalogStore.putSpecDocument"),
+  removeSpecDocument: notUsed("CatalogStore.removeSpecDocument")
 }
 
 const integrations: Integrations["Service"] = {

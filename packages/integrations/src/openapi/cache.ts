@@ -3,6 +3,7 @@ import { HttpClient, HttpClientResponse } from "effect/http"
 import { CatalogStore } from "../catalog/store.ts"
 import type { IntegrationRecord } from "../catalog/store.ts"
 import { describeCause, SpecError } from "../errors.ts"
+import type { StorageError } from "../errors.ts"
 import { refusedDestination } from "../unreachable.ts"
 import { convertGoogleDiscovery, googleDiscoveryFetchUrl, isGoogleDiscoveryUrl } from "./google-discovery.ts"
 import { compileSpec } from "./compile.ts"
@@ -19,6 +20,8 @@ export class SpecCache extends Context.Service<
   {
     readonly load: (record: IntegrationRecord) => Effect.Effect<CompiledSpec, SpecError>
     readonly compileUrl: (url: string) => Effect.Effect<CompiledSpec, SpecError>
+    /** Drops the stored document, so the next integration made from it reads what is published by then. */
+    readonly forget: (source: string) => Effect.Effect<void, StorageError>
   }
 >()("@integragents/integrations/SpecCache") {
   static readonly layer: Layer.Layer<SpecCache, never, CatalogStore | HttpClient.HttpClient> = Layer.effect(
@@ -115,7 +118,11 @@ export class SpecCache extends Context.Service<
         return yield* get(source)
       })
 
-      return { load, compileUrl: get }
+      const forget = Effect.fn("SpecCache.forget")((source: string) =>
+        Effect.andThen(store.removeSpecDocument(source), Cache.invalidate(compiled, source))
+      )
+
+      return { load, compileUrl: get, forget }
     })
   )
 }

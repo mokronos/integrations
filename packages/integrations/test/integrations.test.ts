@@ -1153,6 +1153,54 @@ describe("tools", () => {
   )
 })
 
+describe("an OpenAPI document that changed", () => {
+  const source = "https://pets.example.com/openapi.json"
+  const publish = (operationId: string) =>
+    Effect.flatMap(CatalogStore, (store) =>
+      store.putSpecDocument(
+        source,
+        JSON.stringify({
+          openapi: "3.0.3",
+          info: { title: "Pets", version: "1" },
+          paths: { "/pets": { get: { operationId, responses: { "200": { description: "ok" } } } } }
+        })
+      )
+    )
+  const add = (name: string) =>
+    Effect.gen(function* () {
+      const host = yield* Integrations
+      const slug = IntegrationSlug.make(name)
+      yield* host.addOpenApi({ spec: source, slug })
+      yield* host.createConnection({
+        owner: "org",
+        integration: slug,
+        name: primary,
+        template: AuthTemplateSlug.make("none")
+      })
+      return (yield* host.listTools({ integration: slug })).map((tool) => String(tool.name))
+    })
+
+  it.effect("is read again once every integration made from it is gone", () =>
+    withIntegrations(
+      Effect.gen(function* () {
+        const host = yield* Integrations
+        const store = yield* CatalogStore
+        yield* publish("listPets")
+        yield* add("pets")
+        yield* add("more_pets")
+
+        yield* host.removeIntegration(IntegrationSlug.make("pets"))
+        expect(Option.isSome(yield* store.findSpecDocument(source))).toBe(true)
+        yield* host.removeIntegration(IntegrationSlug.make("more_pets"))
+        expect(Option.isNone(yield* store.findSpecDocument(source))).toBe(true)
+
+        yield* publish("listAllPets")
+        expect(yield* add("pets")).toEqual(["listAllPets"])
+      })
+    )
+  )
+})
+
 describe("recompiling OpenAPI tools", () => {
   const source = "https://items.example.com/openapi.json"
   const items = IntegrationSlug.make("items")
