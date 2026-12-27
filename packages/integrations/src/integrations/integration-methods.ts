@@ -64,7 +64,6 @@ export const integrationMethods = (
         description: Option.getOrElse(spec.description, () => ""),
         kind: "openapi",
         specSource: options.spec,
-        specFormat: "openapi",
         baseUrl: resolveServer(spec, options.spec),
         displayUrl: options.spec,
         authMethods: openApiAuthMethods(spec.securitySchemes),
