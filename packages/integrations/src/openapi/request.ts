@@ -230,8 +230,6 @@ export const buildRequest = (options: BuildRequestOptions): BuiltRequest => {
           .filter((entry) => entry !== undefined && entry.length > 0)
           .join("; ")
         break
-      case "body":
-        break
     }
   }
 

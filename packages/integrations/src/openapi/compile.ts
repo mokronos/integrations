@@ -7,15 +7,10 @@ import { describeCause, SpecError } from "../errors.ts"
 import { HttpMethod } from "@integragents/contracts"
 import type { HttpMethod as HttpMethodType, ParameterLocation as ParameterLocationType } from "@integragents/contracts"
 import { completeWith, definitionPointer, referenceReader } from "../definitions.ts"
+import { WireLocation } from "../tool.ts"
 import type { CallParameter, FieldEncoding } from "../tool.ts"
 import { adaptInputs, type AdaptationContext } from "./adaptations/index.ts"
-import {
-  assembleInputs,
-  inputSchemaOf,
-  WireLocation,
-  type OperationInput,
-  type WireParameter
-} from "./operation-inputs.ts"
+import { assembleInputs, inputSchemaOf, type OperationInput, type WireParameter } from "./operation-inputs.ts"
 import {
   asJson,
   isJsonBoolean,

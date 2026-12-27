@@ -1,17 +1,10 @@
-import { Option, Schema } from "effect"
+import { Option } from "effect"
 import { whenPresent, type Json } from "@integragents/contracts"
 import type { ParameterLocation } from "@integragents/contracts"
 import type { CallParameter } from "../tool.ts"
 
-export const WireLocation = Schema.Literals(["path", "query", "header", "cookie"])
-
-export interface WireParameter {
-  readonly name: string
-  readonly location: typeof WireLocation.Type
-  readonly style: string
-  readonly explode: boolean
-  readonly required: boolean
-}
+/** A parameter as the document declares it, before an argument name is chosen for it. */
+export type WireParameter = Omit<CallParameter, "argument">
 
 export type OperationInput =
   | {
