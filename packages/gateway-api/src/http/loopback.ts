@@ -33,46 +33,12 @@ export interface LoopbackBootstrap {
   readonly remoteAddress: string | undefined
 }
 
-interface BorrowHeaders {
-  readonly host: string | null
-  readonly origin: string | null
-  readonly secFetchSite: string | null
-}
-
-const headersOf = (get: (name: string) => string | null): BorrowHeaders => ({
-  host: get("host"),
-  origin: get("origin"),
-  secFetchSite: get("sec-fetch-site")
-})
-
-export const mayBorrowLocalCredential = (request: Request, bootstrap: LoopbackBootstrap): boolean => {
-  const headers = headersOf((name) => request.headers.get(name))
-  return mayBorrow(headers, bootstrap)
-}
-
-export const mayBorrowLocalCredentialHeaders = (
-  headers: Readonly<Record<string, string | undefined>>,
-  bootstrap: LoopbackBootstrap
-): boolean =>
-  mayBorrow(
-    {
-      host: headers["host"] ?? null,
-      origin: headers["origin"] ?? null,
-      secFetchSite: headers["sec-fetch-site"] ?? null
-    },
-    bootstrap
-  )
-
-const mayBorrow = (headers: ReturnType<typeof headersOf>, bootstrap: LoopbackBootstrap): boolean => {
+export const mayBorrowLocalCredential = ({ headers }: Request, bootstrap: LoopbackBootstrap): boolean => {
   if (!bootstrap.boundToLoopback) return false
   if (!isLoopbackAddress(bootstrap.remoteAddress)) return false
-  if (!isLoopbackHostHeader(headers.host)) return false
+  if (!isLoopbackHostHeader(headers.get("host"))) return false
+  if (headers.get("sec-fetch-site")?.trim().toLowerCase() !== "same-origin") return false
 
-  if (headers.secFetchSite?.trim().toLowerCase() !== "same-origin") {
-    return false
-  }
-
-  const origin = headers.origin
-  if (origin === null) return true
-  return originsFor(bootstrap.port).includes(origin.trim().toLowerCase())
+  const origin = headers.get("origin")
+  return origin === null || originsFor(bootstrap.port).includes(origin.trim().toLowerCase())
 }

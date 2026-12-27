@@ -109,12 +109,7 @@ export const NotAuthorized = Schema.Struct({
   tool: ToolName,
   message: Schema.String
 })
-export const AuthorizationDenied = Schema.Union([
-  AuthorizationUnknownKey,
-  AuthorizationKeyRevoked,
-  AuthorizationProfileRevoked,
-  NotAuthorized
-])
+export const AuthorizationDenied = Schema.Union([AuthorizationProfileRevoked, NotAuthorized])
 export type AuthorizationDenied = typeof AuthorizationDenied.Type
 export const Authorization = Schema.Union([Authorized, AuthorizationDenied])
 export type Authorization = typeof Authorization.Type

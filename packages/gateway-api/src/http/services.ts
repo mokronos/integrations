@@ -7,7 +7,6 @@ import type { WebAssets } from "../web-assets.ts"
 export interface SignInPolicy {
   readonly signupOpen: () => Effect.Effect<boolean, GatewayStoreError>
   readonly secureCookies: boolean
-  readonly sessionTtlHours?: number
   readonly google?: GoogleIdentityOAuth
 }
 
@@ -42,7 +41,4 @@ export class BackgroundScope extends Context.Service<BackgroundScope, Scope.Scop
 export class ControlPlaneAssets extends Context.Service<
   ControlPlaneAssets,
   { readonly assets: WebAssets | undefined }
->()("@integragents/gateway-api/ControlPlaneAssets") {
-  static readonly layerOf = (assets: WebAssets | undefined): Layer.Layer<ControlPlaneAssets> =>
-    Layer.succeed(ControlPlaneAssets, { assets })
-}
+>()("@integragents/gateway-api/ControlPlaneAssets") {}

@@ -12,7 +12,7 @@ import {
 import type { Authorization, Authorized, ConnectionRef, ProfileCapability, SubjectId, ToolName } from "../domain.ts"
 import { hashApiKey } from "../keys.ts"
 import { Effect, Schema } from "effect"
-import { profileActsFor, whenPresent, type CryptoServices } from "@integragents/contracts"
+import { profileActsFor, type CryptoServices } from "@integragents/contracts"
 import type { ProfileStore } from "../store/index.ts"
 import type { GatewayStoreError } from "../store/index.ts"
 
@@ -50,22 +50,6 @@ export const authenticateKey = Effect.fn("Authorization.authenticateKey")(functi
 
   yield* store.touchApiKey(resolved.key.id)
   return { status: "authenticated", profile, key: resolved.key } satisfies AuthenticatedProfile
-})
-
-export const authorizeInvocation = Effect.fn("Authorization.authorizeInvocation")(function* (
-  store: ProfileStore,
-  input: {
-    readonly secret: string
-    readonly alias: string
-    readonly tool: ToolName
-  }
-): Effect.fn.Return<Authorization, GatewayStoreError, CryptoServices> {
-  const authentication = yield* authenticateKey(store, input.secret)
-  if (authentication.status !== "authenticated") return authentication
-  return yield* authorizeProfileInvocation(store, authentication.profile, {
-    ...input,
-    ...whenPresent("subject", authentication.key.subjectId ?? undefined)
-  })
 })
 
 /** Names only what the profile holds: a connection of another profile reads the same as one that does not exist. */

@@ -1,5 +1,6 @@
 export {
   gatewayStore,
+  oauthSessionStore,
   openDatabase,
   openStore,
   storeOn,

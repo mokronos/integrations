@@ -1,5 +1,4 @@
 import { Effect, Schema } from "effect"
-import { randomUuid } from "@integragents/contracts"
 import {
   AuthSession,
   ExternalIdentity,
@@ -17,7 +16,7 @@ import { now, operation, stored } from "./sql.ts"
 import type { GatewayStoreError, StoreQueries } from "./sql.ts"
 
 export interface CreateTenantInput {
-  readonly id?: TenantId
+  readonly id: TenantId
   readonly name: string
 }
 
@@ -32,9 +31,8 @@ export type IdentityOAuthStateRecord = typeof IdentityOAuthStateRow.Type
 
 /** Tenants, the people in them, and how those people sign in. */
 export interface IdentityStore {
-  createTenant(input?: CreateTenantInput): Effect.Effect<Tenant, GatewayStoreError>
+  createTenant(input: CreateTenantInput): Effect.Effect<Tenant, GatewayStoreError>
   listTenants(): Effect.Effect<ReadonlyArray<Tenant>, GatewayStoreError>
-  findTenantById(id: TenantId): Effect.Effect<Tenant | undefined, GatewayStoreError>
   deleteTenant(id: TenantId): Effect.Effect<void, GatewayStoreError>
 
   createSubject(input: CreateSubjectInput): Effect.Effect<Subject, GatewayStoreError>
@@ -60,13 +58,11 @@ export interface IdentityStore {
     readonly subjectId: SubjectId
     readonly tenantId: TenantId
     readonly expiresAt: Date
-  }): Effect.Effect<AuthSession, GatewayStoreError>
+  }): Effect.Effect<void, GatewayStoreError>
   findLiveSession(tokenHash: SessionTokenHash): Effect.Effect<AuthSession | undefined, GatewayStoreError>
   revokeSession(tokenHash: SessionTokenHash): Effect.Effect<void, GatewayStoreError>
-  revokeSubjectSessions(
-    subjectId: SubjectId,
-    exceptTokenHash?: SessionTokenHash
-  ): Effect.Effect<number, GatewayStoreError>
+  /** Signs the person out everywhere but in the session kept. */
+  revokeSubjectSessions(subjectId: SubjectId, keptTokenHash: SessionTokenHash): Effect.Effect<number, GatewayStoreError>
   deleteExpiredSessions(now: Date): Effect.Effect<number, GatewayStoreError>
 
   createExternalIdentity(input: {
@@ -75,7 +71,7 @@ export interface IdentityStore {
     readonly subjectId: SubjectId
     readonly tenantId: TenantId
     readonly email: string
-  }): Effect.Effect<ExternalIdentity, GatewayStoreError>
+  }): Effect.Effect<void, GatewayStoreError>
   findExternalIdentity(
     provider: IdentityProvider,
     providerSubject: string
@@ -85,7 +81,7 @@ export interface IdentityStore {
   createLoginHandoff(input: {
     readonly requestHash: LoginHandoffHash
     readonly expiresAt: Date
-  }): Effect.Effect<LoginHandoff, GatewayStoreError>
+  }): Effect.Effect<void, GatewayStoreError>
   getLoginHandoff(requestHash: LoginHandoffHash): Effect.Effect<LoginHandoff | undefined, GatewayStoreError>
   completeLoginHandoff(input: {
     readonly requestHash: LoginHandoffHash
@@ -188,20 +184,19 @@ export const identityStore = (db: StoreQueries): IdentityStore => ({
     operation(
       "createTenant",
       Effect.gen(function* () {
-        const id = input?.id ?? TenantId.make(yield* randomUuid)
         yield* db.run("INSERT INTO gateway_tenant (id, name, created_at) VALUES (?, ?, ?)", [
-          id,
-          input?.name ?? "Untitled",
+          input.id,
+          input.name,
           yield* now
         ])
-        return yield* stored(db.one(TenantRow, "SELECT * FROM gateway_tenant WHERE id = ?", [id]), `tenant ${id}`)
+        return yield* stored(
+          db.one(TenantRow, "SELECT * FROM gateway_tenant WHERE id = ?", [input.id]),
+          `tenant ${input.id}`
+        )
       })
     ),
 
   listTenants: () => operation("listTenants", db.all(TenantRow, "SELECT * FROM gateway_tenant ORDER BY created_at")),
-
-  findTenantById: (id) =>
-    operation("findTenantById", db.one(TenantRow, "SELECT * FROM gateway_tenant WHERE id = ?", [id])),
 
   deleteTenant: (id) => operation("deleteTenant", db.run("DELETE FROM gateway_tenant WHERE id = ?", [id])),
 
@@ -282,7 +277,6 @@ export const identityStore = (db: StoreQueries): IdentityStore => ({
           "INSERT INTO gateway_session (token_hash, subject_id, tenant_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
           [input.tokenHash, input.subjectId, input.tenantId, yield* now, millis(input.expiresAt)]
         )
-        return yield* stored(db.one(SessionRow, sessionQuery, [input.tokenHash]), "session")
       })
     ),
 
@@ -297,15 +291,13 @@ export const identityStore = (db: StoreQueries): IdentityStore => ({
   revokeSession: (tokenHash) =>
     operation("revokeSession", db.run("DELETE FROM gateway_session WHERE token_hash = ?", [tokenHash])),
 
-  revokeSubjectSessions: (subjectId, exceptTokenHash) =>
+  revokeSubjectSessions: (subjectId, keptTokenHash) =>
     operation(
       "revokeSubjectSessions",
-      exceptTokenHash === undefined
-        ? db.changed("DELETE FROM gateway_session WHERE subject_id = ? RETURNING token_hash", [subjectId])
-        : db.changed("DELETE FROM gateway_session WHERE subject_id = ? AND token_hash != ? RETURNING token_hash", [
-            subjectId,
-            exceptTokenHash
-          ])
+      db.changed("DELETE FROM gateway_session WHERE subject_id = ? AND token_hash != ? RETURNING token_hash", [
+        subjectId,
+        keptTokenHash
+      ])
     ),
 
   deleteExpiredSessions: (at) =>
@@ -324,14 +316,6 @@ export const identityStore = (db: StoreQueries): IdentityStore => ({
        VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT (provider, provider_subject) DO UPDATE SET email = excluded.email`,
           [input.provider, input.providerSubject, input.subjectId, input.tenantId, input.email, yield* now]
-        )
-        return yield* stored(
-          db.one(
-            ExternalIdentityRow,
-            "SELECT * FROM gateway_external_identity WHERE provider = ? AND provider_subject = ?",
-            [input.provider, input.providerSubject]
-          ),
-          `${input.provider} identity`
         )
       })
     ),
@@ -363,10 +347,6 @@ export const identityStore = (db: StoreQueries): IdentityStore => ({
          (request_hash, subject_id, tenant_id, email, created_at, expires_at, collected_at)
        VALUES (?, NULL, NULL, NULL, ?, ?, NULL)`,
           [input.requestHash, yield* now, millis(input.expiresAt)]
-        )
-        return yield* stored(
-          db.one(LoginHandoffRow, "SELECT * FROM gateway_login_handoff WHERE request_hash = ?", [input.requestHash]),
-          "login handoff"
         )
       })
     ),

@@ -365,7 +365,7 @@ export interface McpGatewayOptions {
   readonly httpClient: Layer.Layer<HttpClient.HttpClient>
   readonly telemetry: Layer.Layer<never>
   readonly errorCapture?: ErrorSink
-  readonly oauth?: Pick<McpOAuthHandle, "authenticate" | "challenge">
+  readonly oauth: Pick<McpOAuthHandle, "authenticate" | "challenge">
 }
 
 /** The credential behind an MCP request: one of the profile's keys, or an OAuth app acting for a person. */
@@ -644,7 +644,7 @@ export const createMcpGatewayHandler = (options: McpGatewayOptions): McpGatewayH
       capture(authenticateKey(options.store, secret)).pipe(Effect.withSpan("Mcp.authenticate", spanOptionsFor(request)))
     )
   const resolve = async (secret: string, request: Request | undefined) => {
-    if (secret.startsWith("igoa_") && options.oauth !== undefined) {
+    if (secret.startsWith("igoa_")) {
       const oauth = await options.oauth.authenticate(secret)
       return oauth === undefined
         ? undefined
@@ -692,14 +692,11 @@ export const createMcpGatewayHandler = (options: McpGatewayOptions): McpGatewayH
     handle: async (request) => {
       const secret = presentedSecret(request)
       if (secret === undefined || secret.length === 0) {
-        return errorResponse(new Unauthorized({ code: "missing-credential" }), options.oauth?.challenge() ?? "Bearer")
+        return errorResponse(new Unauthorized({ code: "missing-credential" }), options.oauth.challenge())
       }
       const authentication = await resolve(secret, request)
       if (authentication === undefined) {
-        return errorResponse(
-          new Unauthorized({ code: "invalid-token" }),
-          options.oauth?.challenge("invalid_token") ?? "Bearer"
-        )
+        return errorResponse(new Unauthorized({ code: "invalid-token" }), options.oauth.challenge("invalid_token"))
       }
       if ("status" in authentication) {
         return errorResponse(refusedKey(authentication.status), "Bearer")

@@ -9,7 +9,7 @@ import { AuthTemplateSlug, OAuthClientSlug, OAuthError, OAuthState } from "@inte
 import type { OAuthSetup } from "@integragents/integrations"
 import { createOAuthSessions, OAuthFlowError } from "@integragents/gateway-core"
 import type { OAuthOperations } from "@integragents/gateway-core"
-import { testServices } from "./fixtures.ts"
+import { oauthSessionStore, testServices } from "./fixtures.ts"
 import { stubIntegrationsContext } from "./stubs.ts"
 import { authorizeInBrowser } from "../src/connection-oauth-browser.ts"
 
@@ -286,7 +286,10 @@ describe("shutting down while an authorization is in flight", () => {
   it.live("stop() cancels the flow and releases its listener", () =>
     Effect.gen(function* () {
       const auth = operations()
-      const sessions = createOAuthSessions(auth.host, { authorizeLocally: authorizeInBrowser })
+      const sessions = createOAuthSessions(auth.host, {
+        store: yield* oauthSessionStore,
+        authorizeLocally: authorizeInBrowser
+      })
 
       const session = yield* sessions.start(request)
       expect(session.state.status).toBe("pending")

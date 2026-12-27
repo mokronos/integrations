@@ -15,7 +15,7 @@ const buildOutput = Effect.fnUntraced(function* () {
   return directory
 })
 
-const served = Effect.flatMap(buildOutput(), (directory) => createWebAssets({ directories: [directory] }))
+const served = Effect.flatMap(buildOutput(), (directory) => createWebAssets(directory))
 
 const ask = (assets: WebAssets, pathname: string): Effect.Effect<Response | undefined> =>
   assets.respond.pipe(
@@ -55,7 +55,7 @@ describe("control plane assets", () => {
     Effect.gen(function* () {
       const empty = yield* temporaryDirectory("web-assets-missing-")
 
-      const assets = yield* createWebAssets({ directories: [path.join(empty, "nope")] })
+      const assets = yield* createWebAssets(path.join(empty, "nope"))
       const response = yield* ask(assets, "/")
 
       expect(assets.directory).toBeUndefined()

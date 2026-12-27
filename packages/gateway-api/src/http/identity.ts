@@ -1,14 +1,12 @@
-import { Context, Effect, Option } from "effect"
+import { Context, Effect } from "effect"
 import { HttpServerResponse } from "effect/http"
-import { Forbidden, GatewayFailure, RateLimited, Unauthorized } from "@integragents/contracts"
+import { Forbidden, RateLimited, Unauthorized } from "@integragents/contracts"
 import type { Profile, ProfileCapability, ProfileId, SubjectId, TenantId } from "@integragents/contracts"
 import type { ApiKey, CallOrigin, OAuthActor } from "@integragents/gateway-core/domain"
 // By subpath: the API definition is imported by browser clients, and the
 // gateway-core index reaches the store.
 import { keyOrigin, oauthOrigin, SessionTokenHash } from "@integragents/gateway-core/domain"
 import { errorResponse } from "./error-response.ts"
-
-export { Forbidden, GatewayFailure, RateLimited, Unauthorized }
 
 /** Why a presented API key was refused: it is unknown or revoked, or its profile is. */
 export type KeyRefusal = "unknown-key" | "key-revoked" | "profile-revoked"
@@ -101,12 +99,6 @@ export const requireTenant: Effect.Effect<TenantId, Forbidden, Identity> = Effec
 export const callerProfileId: Effect.Effect<ProfileId | undefined, never, Identity> = Effect.map(Identity, (caller) =>
   caller.kind === "key" || caller.kind === "local" || caller.kind === "grant" ? caller.profile.id : undefined
 )
-
-export const currentSession: Effect.Effect<
-  Option.Option<{ readonly email: string; readonly subjectId: SubjectId; readonly tokenHash: SessionTokenHash }>,
-  never,
-  Identity
-> = Effect.map(Identity, (caller) => (caller.kind === "session" ? Option.some(caller) : Option.none()))
 
 export const decidedBy: Effect.Effect<string | null, never, Identity> = Effect.map(Identity, (caller) =>
   caller.kind === "session" ? caller.email : caller.kind === "local" ? `local:${caller.profile.name}` : null

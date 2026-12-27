@@ -38,7 +38,7 @@ export interface OAuthStore {
   findOAuthApplicationById(id: OAuthApplicationId): Effect.Effect<OAuthApplication | undefined, GatewayStoreError>
   createOAuthAuthorizationRequest(
     input: Omit<OAuthAuthorizationRequest, "createdAt" | "consumedAt">
-  ): Effect.Effect<OAuthAuthorizationRequest, GatewayStoreError>
+  ): Effect.Effect<void, GatewayStoreError>
   getOAuthAuthorizationRequest(id: string): Effect.Effect<OAuthAuthorizationRequest | undefined, GatewayStoreError>
   consumeOAuthAuthorizationRequest(id: string): Effect.Effect<OAuthAuthorizationRequest | undefined, GatewayStoreError>
   findOrCreateOAuthGrant(input: {
@@ -355,10 +355,6 @@ export const oauthStore = (db: StoreQueries): OAuthStore => ({
             yield* now,
             millis(input.expiresAt)
           ]
-        )
-        return yield* stored(
-          db.one(AuthorizationRequestRow, "SELECT * FROM gateway_oauth_authorization_request WHERE id = ?", [input.id]),
-          "OAuth authorization request"
         )
       })
     ),

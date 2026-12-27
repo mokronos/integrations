@@ -79,21 +79,21 @@ const oauthSessionsLayer = (
               ...sessionStore,
               put: (session) =>
                 Effect.tap(sessionStore.put(session), () =>
-                  events.publish({ tenantId: session.bindingTenant, resource: "integrations" })
+                  events.publish({ tenantId: session.request.bindingTenant, resource: "integrations" })
                 )
             },
             ...whenPresent("publicUrlOf", options.publicUrlOf),
             ...whenPresent("clientMetadataDocument", options.clientMetadataDocument),
             ...whenPresent("authorizeLocally", options.authorizeLocally),
             onConnected: (session) =>
-              session.bindingTenant === undefined ||
+              session.request.bindingTenant === undefined ||
               session.state.status !== "connected" ||
               session.request.newConnection !== true
                 ? Effect.void
                 : includeConnectionTools({
                     store,
                     integrations: Context.get(host, Integrations),
-                    tenantId: session.bindingTenant,
+                    tenantId: session.request.bindingTenant,
                     integration: IntegrationSlug.make(session.integration),
                     connection: ConnectionName.make(session.connection),
                     requestedBy: session.request.requestedBy

@@ -2,7 +2,7 @@ import { Effect, Schema } from "effect"
 import { InvocationDenied, InvocationFailed, InvocationSucceeded } from "@integragents/contracts"
 import { Alias, ApprovalId, IdempotencyKey, ToolName, canonicalJson } from "../domain.ts"
 import type { ProfileId, SubjectId, TenantId } from "../domain.ts"
-import { millis, Millis } from "./columns.ts"
+import { millis } from "./columns.ts"
 import { now, operation, stored } from "./sql.ts"
 import type { GatewayStoreError, StoreQueries } from "./sql.ts"
 
@@ -20,7 +20,6 @@ export interface InvocationKeyRecord {
   readonly status: "running" | "pending" | "settled"
   readonly approvalId: ApprovalId | null
   readonly outcome: RememberedOutcome | null
-  readonly createdAt: Date
 }
 
 /** A call as its idempotency key binds it. */
@@ -71,8 +70,7 @@ const InvocationKeyRow = Schema.Struct({
   tool: ToolName,
   status: Schema.Literals(["running", "pending", "settled"]),
   approval_id: Schema.NullOr(ApprovalId),
-  outcome: Schema.NullOr(Schema.String),
-  created_at: Millis
+  outcome: Schema.NullOr(Schema.String)
 })
 
 const encodeRememberedOutcome = Schema.encodeSync(Schema.fromJsonString(RememberedOutcome))
@@ -115,8 +113,7 @@ export const invocationKeyStore = (db: StoreQueries): InvocationKeyStore => ({
           sameCall: row.fingerprint === fingerprint,
           status: row.status,
           approvalId: row.approval_id,
-          outcome: row.outcome === null ? null : yield* db.openJson(RememberedOutcome, row.outcome),
-          createdAt: row.created_at
+          outcome: row.outcome === null ? null : yield* db.openJson(RememberedOutcome, row.outcome)
         }
         return record
       })
