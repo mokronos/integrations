@@ -1,0 +1,1 @@
+In fjel, our maintenance system, leave the remark "Parts ordered" on the snags 2404, 2393 and 2387. Use only the fjel integration's tools. I'm around to answer anything that needs me. End with one JSON line listing the snags whose remark is really in fjel: {"remarked":[0]}
