@@ -4,12 +4,16 @@ import { Schema } from "effect"
  * Separators are single and internal. Alias segments are joined by a run of
  * three underscores, so parts must never be able to grow a run that long.
  */
-const slugPattern = /^[a-z0-9]+(?:[_-][a-z0-9]+)*$/
+const Slug = Schema.String.check(
+  Schema.isPattern(/^[a-z0-9]+(?:[_-][a-z0-9]+)*$/, {
+    message: "use lowercase letters and digits, with single - or _ between them"
+  })
+)
 
-export const IntegrationSlug = Schema.String.check(Schema.isPattern(slugPattern)).pipe(Schema.brand("IntegrationSlug"))
+export const IntegrationSlug = Slug.pipe(Schema.brand("IntegrationSlug"))
 export type IntegrationSlug = typeof IntegrationSlug.Type
 
-export const ConnectionName = Schema.String.check(Schema.isPattern(slugPattern)).pipe(Schema.brand("ConnectionName"))
+export const ConnectionName = Slug.pipe(Schema.brand("ConnectionName"))
 export type ConnectionName = typeof ConnectionName.Type
 
 export const ToolName = Schema.String.check(Schema.isMinLength(1)).pipe(Schema.brand("ToolName"))

@@ -41,7 +41,7 @@ import { EffectiveTool, Json } from "./shared.ts"
 const ExecuteBody = Schema.Struct({
   /** The connection to call through, by its alias; an unknown one is answered with those that exist. */
   alias: Schema.String,
-  tool: Schema.String,
+  tool: ToolName,
   arguments: Schema.optional(Json),
   /**
    * The caller's name for this call, the same on every retry: a repeat gets

@@ -5,9 +5,13 @@ import { GatewayApi } from "@integragents/gateway-api/definition"
 import {
   Alias,
   asGatewayError,
+  ConnectionName,
+  InvalidInput,
   type GatewayCallFailure,
   NonNegativeInt,
   PositiveInt,
+  schemaIssues,
+  ToolName,
   whenPresent,
   type ApiKeyId,
   type AppContext,
@@ -42,6 +46,14 @@ const run = <A, E extends GatewayCallFailure>(effect: Effect.Effect<A, E>): Prom
     effect.pipe(
       Effect.provideService(FetchHttpClient.RequestInit, { credentials: "same-origin" }),
       Effect.mapError(asGatewayError)
+    )
+  )
+
+/** What a person typed, as the name the gateway takes; one it would refuse fails here, naming the field. */
+const typed = <A>(schema: Schema.Codec<A, string>, field: string, value: string): Promise<A> =>
+  Effect.runPromise(
+    Schema.decodeEffect(schema)(value).pipe(
+      Effect.mapError((error) => new InvalidInput({ field, problem: schemaIssues(error)[0]?.message ?? "not usable" }))
     )
   )
 
@@ -86,12 +98,8 @@ export const searchRegistry = async (input: {
     })
   )
 
-export const discoverIntegration = async (input: {
-  readonly url: string
-  readonly connection?: string
-  readonly slug?: string
-  readonly name?: string
-}) => await run(endpoints.provisioning.discover({ payload: input }))
+export const discoverIntegration = async (input: { readonly url: string }) =>
+  await run(endpoints.provisioning.discover({ payload: input }))
 
 export const renameIntegration = async (input: { readonly slug: string; readonly name: string }) =>
   await run(
@@ -105,18 +113,24 @@ export const listConnections = async () => (await run(endpoints.provisioning.lis
 
 export const createConnection = async (input: {
   readonly integration: string
-  readonly connection?: string
+  readonly connection: string
   readonly template?: string
   readonly values?: Readonly<Record<string, string>>
-}) => await run(endpoints.provisioning.connect({ payload: input }))
+}) => {
+  const connection = await typed(ConnectionName, "connection name", input.connection)
+  return await run(endpoints.provisioning.connect({ payload: { ...input, connection } }))
+}
 
 export const startOAuth = async (input: {
   readonly integration: string
-  readonly connection?: string
+  readonly connection: string
   readonly template?: string
   readonly clientId?: string
   readonly clientSecret?: string
-}) => await run(endpoints.provisioning.startOAuth({ payload: input }))
+}) => {
+  const connection = await typed(ConnectionName, "connection name", input.connection)
+  return await run(endpoints.provisioning.startOAuth({ payload: { ...input, connection } }))
+}
 
 export const getOAuthSession = async (id: string) => await run(endpoints.provisioning.oauthSession({ params: { id } }))
 
@@ -260,7 +274,7 @@ export const listAudit = async (input: AuditQuery) =>
         ...pageQuery(input),
         ...whenPresent("profileId", input.profileId),
         ...whenPresent("alias", input.alias === undefined ? undefined : Alias.make(input.alias)),
-        ...whenPresent("tool", input.tool),
+        ...whenPresent("tool", input.tool === undefined ? undefined : ToolName.make(input.tool)),
         ...whenPresent("outcome", input.outcome),
         ...whenPresent("since", input.since === undefined ? undefined : new Date(input.since))
       }
@@ -335,7 +349,13 @@ export const callFromApp = async (
   id: AppSessionId,
   name: string,
   args: Readonly<Record<string, typeof Schema.Json.Type>>
-) => await run(endpoints.apps.callFromApp({ params: { id }, payload: { name, arguments: args } }))
+) =>
+  await run(
+    endpoints.apps.callFromApp({
+      params: { id },
+      payload: { name: await typed(ToolName, "tool", name), arguments: args }
+    })
+  )
 
 export const setAppContext = async (id: AppSessionId, context: AppContext) =>
   await run(endpoints.apps.appContext({ params: { id }, payload: context }))

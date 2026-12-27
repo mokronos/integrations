@@ -5,6 +5,7 @@ import { Argument, Command, Flag } from "effect/cli"
 import { cliError, openBrowser } from "../connection.ts"
 import {
   Connection,
+  ConnectionName,
   InvalidInput,
   NotFound,
   SubjectId,
@@ -35,7 +36,8 @@ const offsetFlag = () =>
 
 const connectionFlag = () =>
   Flag.String("connection").pipe(
-    Flag.withDefault("default"),
+    Flag.withSchema(ConnectionName),
+    Flag.withDefault(ConnectionName.make("default")),
     Flag.withDescription("Connection name (default: default)")
   )
 
@@ -296,7 +298,10 @@ export const disconnectCommand = (runGateway: GatewayTask) =>
     "disconnect",
     {
       integration: Argument.String("integration"),
-      connection: connectionFlag(),
+      connection: Flag.String("connection").pipe(
+        Flag.withDefault("default"),
+        Flag.withDescription("Connection name (default: default)")
+      ),
       subject: Flag.String("subject").pipe(
         Flag.withSchema(SubjectId),
         Flag.optional,

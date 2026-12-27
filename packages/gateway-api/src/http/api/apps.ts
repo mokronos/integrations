@@ -8,7 +8,8 @@ import {
   Forbidden,
   IntegrationError,
   NotFound,
-  ResourceContents
+  ResourceContents,
+  ToolName
 } from "@integragents/contracts"
 import { Authority } from "../middleware.ts"
 import { RequiredAccess } from "../identity.ts"
@@ -30,7 +31,7 @@ export const AppsGroup = HttpApiGroup.make("apps")
   .add(
     HttpApiEndpoint.post("callFromApp", "/v1/app-sessions/:id/call", {
       params: { id: AppSessionId },
-      payload: Schema.Struct({ name: Schema.String, arguments: Schema.optional(Schema.Record(Schema.String, Json)) }),
+      payload: Schema.Struct({ name: ToolName, arguments: Schema.optional(Schema.Record(Schema.String, Json)) }),
       success: Json,
       error: [NotFound, Forbidden]
     }).annotate(RequiredAccess, "human")

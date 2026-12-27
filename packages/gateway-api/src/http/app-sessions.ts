@@ -148,11 +148,11 @@ export const callFromApp = (
   tenantId: Profile["tenantId"],
   id: AppSessionId,
   person: string,
-  call: { readonly name: string; readonly arguments: Json }
+  call: { readonly name: ToolName; readonly arguments: Json }
 ) =>
   Effect.gen(function* () {
     const { session, caller, profile } = yield* sessionIn(tenantId, id)
-    const tool = ToolName.make(call.name)
+    const tool = call.name
     const ui = yield* toolUiFor(profile, session.alias, tool)
     if (ui?.visibility !== undefined && !ui.visibility.includes("app")) {
       return yield* new Forbidden({ code: "not-permitted" })

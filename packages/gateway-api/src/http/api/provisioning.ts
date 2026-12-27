@@ -4,11 +4,13 @@ import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api"
 import { IntegrationError, NotImplemented, OAuthClientSubmission, OAuthSessionView } from "@integragents/contracts"
 import {
   Connection,
+  ConnectionName,
   ConnectionOwner,
   Integration,
   IntegrationDiscovery,
   IntegrationSearchKind,
   IntegrationSearchResponse,
+  IntegrationSlug,
   IntegrationValidationReport,
   IntegrationOverview,
   PositiveInt,
@@ -22,8 +24,8 @@ import { Json } from "./shared.ts"
 
 const DiscoverBody = Schema.Struct({
   url: Schema.String,
-  connection: Schema.optional(Schema.String),
-  slug: Schema.optional(Schema.String),
+  connection: Schema.optional(ConnectionName),
+  slug: Schema.optional(IntegrationSlug),
   name: Schema.optional(Schema.String)
 })
 
@@ -31,14 +33,14 @@ const RenameIntegrationBody = Schema.Struct({ name: Schema.String })
 
 const ConnectBody = Schema.Struct({
   integration: Schema.String,
-  connection: Schema.optional(Schema.String),
+  connection: Schema.optional(ConnectionName),
   template: Schema.optional(Schema.String),
   values: Schema.optional(Schema.Record(Schema.String, Schema.String))
 })
 
 const OAuthStartBody = Schema.Struct({
   integration: Schema.String,
-  connection: Schema.optional(Schema.String),
+  connection: Schema.optional(ConnectionName),
   template: Schema.optional(Schema.String),
   clientId: Schema.optional(Schema.String),
   clientSecret: Schema.optional(Schema.String),
@@ -103,7 +105,7 @@ export const ProvisioningGroup = HttpApiGroup.make("provisioning")
   .add(
     HttpApiEndpoint.get("describeTool", "/v1/integrations/:slug/tools/:tool", {
       params: { slug: Schema.String, tool: Schema.String },
-      query: { owner: Schema.optional(ConnectionOwner), connection: Schema.optional(Schema.String) },
+      query: { owner: Schema.optional(ConnectionOwner), connection: Schema.optional(ConnectionName) },
       success: Tool,
       error: IntegrationError.members
     }).annotate(RequiredAccess, "provisioning")

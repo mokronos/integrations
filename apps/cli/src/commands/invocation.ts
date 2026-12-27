@@ -11,7 +11,7 @@ import { exitCodes, ReportedFailure } from "../failure.ts"
 import type { GatewayCallFailure, GatewayTransport } from "@integragents/client"
 import { Effect, FileSystem, Option, Schema } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
-import { IdempotencyKey, InvocationOutcome, whenPresent, whenTrue } from "@integragents/contracts"
+import { IdempotencyKey, InvocationOutcome, ToolName, whenPresent, whenTrue } from "@integragents/contracts"
 import type { IntegrationsCliError } from "../connection.ts"
 import { cliError, thrownMessage } from "../connection.ts"
 import { jsonOutput, withNext, writeStdoutLine } from "../output.ts"
@@ -206,7 +206,7 @@ export const executeCommand = Command.make(
   "execute",
   {
     alias: Argument.String("alias").pipe(Argument.withDescription("Connection alias, as listed by `i tools`")),
-    tool: Argument.String("tool").pipe(Argument.withDescription("Tool name")),
+    tool: Argument.String("tool").pipe(Argument.withSchema(ToolName), Argument.withDescription("Tool name")),
     json: Argument.String("json").pipe(Argument.optional, Argument.withDescription("Arguments as JSON (default: {})")),
     file: Flag.String("file").pipe(Flag.optional, Flag.withDescription("Read the JSON input from a file")),
     pages: Flag.String("pages").pipe(

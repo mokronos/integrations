@@ -7,7 +7,6 @@ import { NotFound, NotImplemented } from "@integragents/contracts"
 import type { GatewayError } from "@integragents/contracts"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
-import { ConnectionName } from "@integragents/contracts"
 import {
   clientMetadataPath,
   connectionRefOf,
@@ -100,7 +99,7 @@ export const ProvisioningLayer = HttpApiBuilder.group(GatewayApi, "provisioning"
               integration: slug,
               name: request.params["tool"],
               ...whenPresent("owner", request.query["owner"]),
-              ...whenPresentMap("connection", request.query["connection"], (c) => ConnectionName.make(c))
+              ...whenPresent("connection", request.query["connection"])
             })
           )
         })

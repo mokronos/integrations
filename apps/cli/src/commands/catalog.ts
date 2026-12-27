@@ -37,7 +37,8 @@ const offsetFlag = () =>
 
 const connectionFlag = () =>
   Flag.String("connection").pipe(
-    Flag.withDefault("default"),
+    Flag.withSchema(ConnectionName),
+    Flag.withDefault(ConnectionName.make("default")),
     Flag.withDescription("Connection name (default: default)")
   )
 
@@ -85,6 +86,7 @@ export const discoverCommand = (runGateway: GatewayTask) =>
       url: Argument.String("url").pipe(Argument.withDescription("MCP endpoint or OpenAPI document URL")),
       connection: connectionFlag(),
       slug: Flag.String("slug").pipe(
+        Flag.withSchema(IntegrationSlug),
         Flag.optional,
         Flag.withDescription("Address it as this instead of a name derived from the URL")
       ),
