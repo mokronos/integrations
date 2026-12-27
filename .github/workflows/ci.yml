@@ -31,18 +31,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - uses: docker/setup-buildx-action@v3
-      - id: bun
-        run: echo "version=$(cat .bun-version)" >> "$GITHUB_OUTPUT"
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: docker/Dockerfile
-          build-args: BUN_VERSION=${{ steps.bun.outputs.version }}
-          tags: integrations:ci
-          load: true
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+      - run: docker build -f docker/Dockerfile --build-arg BUN_VERSION="$(cat .bun-version)" -t integrations:ci .
       - name: Smoke-test image
         run: |
           set -euo pipefail
