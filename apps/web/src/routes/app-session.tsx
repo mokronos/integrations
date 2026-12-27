@@ -16,20 +16,13 @@ import type { AppSession, ResourceContents } from "@integragents/contracts"
 
 import { LoadingRows, Page, QueryError } from "@/components/page"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { contentSecurityPolicy, ViewDomains } from "@/lib/app-policy"
 import * as gateway from "@/lib/gateway"
 
-const Domains = Schema.optional(Schema.Array(Schema.String))
 const ViewMeta = Schema.Struct({
   ui: Schema.optional(
     Schema.Struct({
-      csp: Schema.optional(
-        Schema.Struct({
-          connectDomains: Domains,
-          resourceDomains: Domains,
-          frameDomains: Domains,
-          baseUriDomains: Domains
-        })
-      ),
+      csp: Schema.optional(ViewDomains),
       permissions: Schema.optional(
         Schema.Struct({
           camera: Schema.optional(Schema.Struct({})),
@@ -43,31 +36,6 @@ const ViewMeta = Schema.Struct({
 })
 type ViewMeta = typeof ViewMeta.Type
 const decodeViewMeta = Schema.decodeUnknownOption(ViewMeta)
-
-/** A host domain list as CSP takes it: scheme and host only, nothing that could end the directive. */
-const sources = (domains: ReadonlyArray<string> | undefined): string =>
-  (domains ?? []).filter((domain) => /^https?:\/\/[a-z0-9.*:-]+$/i.test(domain)).join(" ")
-
-/**
- * The extension's default policy, widened only by the domains the view
- * declared. A policy in the document itself can be tightened by the view's
- * own markup, never loosened.
- */
-const contentSecurityPolicy = (meta: ViewMeta | undefined): string => {
-  const csp = meta?.ui?.csp
-  return [
-    "default-src 'none'",
-    `script-src 'unsafe-inline' ${sources(csp?.resourceDomains)}`,
-    `style-src 'unsafe-inline' ${sources(csp?.resourceDomains)}`,
-    `img-src data: ${sources(csp?.resourceDomains)}`,
-    `font-src data: ${sources(csp?.resourceDomains)}`,
-    `media-src data: ${sources(csp?.resourceDomains)}`,
-    `connect-src ${sources(csp?.connectDomains) || "'none'"}`,
-    `frame-src ${sources(csp?.frameDomains) || "'none'"}`,
-    `base-uri ${sources(csp?.baseUriDomains) || "'none'"}`,
-    "object-src 'none'"
-  ].join("; ")
-}
 
 const withPolicy = (html: string, policy: string): string => {
   const tag = `<meta http-equiv="Content-Security-Policy" content="${policy.replace(/"/g, "&quot;")}">`
@@ -167,7 +135,7 @@ function AppFrame({ session, view }: { readonly session: AppSession; readonly vi
       void bridge.sendToolInput({ arguments: toArguments(session.arguments) })
       void bridge.sendToolResult(toolResultOf(session.result))
     }
-    const page = withPolicy(htmlOf(view), contentSecurityPolicy(meta))
+    const page = withPolicy(htmlOf(view), contentSecurityPolicy(meta?.ui?.csp))
     void bridge.connect(new PostMessageTransport(target, target)).then(() => {
       if (frame.current !== null && frame.current.srcdoc !== page) frame.current.srcdoc = page
     })
