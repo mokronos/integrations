@@ -6,7 +6,7 @@ FROM --platform=$BUILDPLATFORM oven/bun:${BUN_VERSION} AS build
 ARG VERSION
 WORKDIR /app
 COPY . .
-RUN bun install --frozen-lockfile --os linux --cpu '*'
+RUN bun install --frozen-lockfile --os linux --cpu '*' || bun install --frozen-lockfile --os linux --cpu '*'
 RUN if [ -n "$VERSION" ]; then bun run scripts/release-version.ts apply --version "$VERSION"; fi
 RUN bun run build:control-plane
 ARG TARGETARCH
