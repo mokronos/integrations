@@ -87,7 +87,7 @@ export const publishingStore = (store: GatewayStore, events: EventBus): GatewayS
     removeProfileConnection: (tenantId, connection) =>
       after(store.removeProfileConnection(tenantId, connection), tenantId, "profiles"),
     addApiKey: (input) => after(store.addApiKey(input), undefined, "profiles"),
-    revokeApiKey: (id) => after(store.revokeApiKey(id), undefined, "profiles"),
+    revokeApiKey: (tenantId, id) => after(store.revokeApiKey(tenantId, id), tenantId, "profiles"),
     createApprovalDestination: (input) =>
       after(store.createApprovalDestination(input), input.tenantId, "approval-destinations"),
     deleteApprovalDestination: (tenantId, id) =>

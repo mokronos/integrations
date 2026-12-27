@@ -142,7 +142,7 @@ describe("gateway authorization", () => {
       const replacement = yield* generateApiKey
       yield* store.addApiKey({ id: replacement.id, profileId: profile.id, name: "Claude Code", hash: replacement.hash })
 
-      yield* store.revokeApiKey(key.id)
+      yield* store.revokeApiKey(defaultTenantId, key.id)
 
       expect((yield* invoke(store, key.secret)).status).toBe("key-revoked")
       expect((yield* invoke(store, replacement.secret)).status).toBe("authorized")

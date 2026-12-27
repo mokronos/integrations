@@ -22,7 +22,7 @@ it.effect("lists every profile, oldest first, with the tools, live keys and conn
       sendEmailOn({ ...connection, owner: "org" }, "require_approval"),
       { ...sendEmailOn(connection, "allow"), tool: ToolName.make("readEmail") }
     ])
-    yield* store.revokeApiKey(revokedKey.id)
+    yield* store.revokeApiKey(defaultTenantId, revokedKey.id)
     for (const name of ["laptop", "phone"]) {
       const key = yield* generateApiKey
       yield* store.addApiKey({ id: key.id, profileId: zoe.id, name, hash: key.hash })
@@ -32,7 +32,7 @@ it.effect("lists every profile, oldest first, with the tools, live keys and conn
     yield* store.revokeProfile(defaultTenantId, revoked.id)
     yield* TestClock.adjust("1 minute")
     const { profile: bare, key: bareKey } = yield* profileWithKey(store, "bare", [])
-    yield* store.revokeApiKey(bareKey.id)
+    yield* store.revokeApiKey(defaultTenantId, bareKey.id)
 
     const application = yield* store.upsertOAuthApplication({
       id: yield* newOAuthApplicationId,
