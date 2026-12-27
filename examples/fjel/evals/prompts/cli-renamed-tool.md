@@ -1,0 +1,1 @@
+How many shifts does our shift planner have for 2026-12-24? Find out through the planner integration with the i command line tool. If something keeps you from finding out, tell me exactly what I have to change, and use null. End with one JSON line: {"shifts":0}

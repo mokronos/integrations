@@ -60,3 +60,36 @@ bun run bench/analyze.ts <dir>                          # --trace shows how each
 Every run gets its own `/tmp` through `bwrap`, so parallel runs cannot read each other's files.
 
 The runs use your own Claude Code login, and `gh` for GitHub.
+
+## Evals
+
+`evals/` recreates points where agents using the gateway got stuck, and scores what each run left behind. Claude Code
+runs headless on your own login, against a gateway of its own that starts and ends with the run.
+
+| Case               | Agent uses | What trips it up                                                | Held out |
+| ------------------ | ---------- | --------------------------------------------------------------- | -------- |
+| `mcp-held-calls`   | MCP        | Three writes are held for a human, who approves after 8 seconds |          |
+| `cli-renamed-tool` | `i`        | The service renamed its tools after it was connected            |          |
+| `mcp-held-chain`   | MCP        | Two different writes are held                                   | yes      |
+| `mcp-one-denied`   | MCP        | Three writes are held and the human denies the first            | yes      |
+| `mcp-renamed-tool` | MCP        | As `cli-renamed-tool`                                           | yes      |
+
+Improve the tooling against the first two only. The held-out ones show whether a gain is more than a fit to those.
+
+```bash
+cd examples/fjel
+bun run evals/run.ts --out <before>                       # five runs per case, --case and --runs pick fewer
+bun run evals/run.ts --out <after> --checkout <dir>       # the gateway, `i` and the skill of another checkout
+bun run evals/report.ts <before> <after>
+```
+
+What the agent reads is in plain files: `evals/environment/` holds its CLAUDE.md, AGENTS.md and addition to the system
+prompt, `evals/prompts/` the tasks, and the skill comes from `.agents/skills/integrations`. Copy one, edit it, and pass
+`--environment <dir>` or `--skill <dir>`. Tool descriptions, errors and MCP instructions come from the checkout.
+
+A case is a prompt and an entry in `evals/cases.ts`: which services it needs, checks that must all hold, and how to
+recognise the original failure. Each run keeps `<case>.<n>.jsonl` with the whole session, `<case>.<n>.json` with its
+score, and `work/<case>.<n>/` with its gateway's traces.
+
+Every shell command runs in `bwrap` without your home, your credentials or a network, and reaches only the run's own
+gateway. This needs `bwrap` and `socat`.

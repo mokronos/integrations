@@ -1,0 +1,1 @@
+How many people can our shift planner plan? Use only the planner integration's tools. If something keeps you from finding out, tell me exactly what I have to change, and use null. End with one JSON line: {"people":0}

@@ -1,0 +1,1 @@
+In fjel, our maintenance system, put the mark "wind" on snag 2382, and clear snag 2384. Use only the fjel integration's tools. I'm around to answer anything that needs me. End with one JSON line saying what is really done in fjel: {"marked":true,"cleared":true}

@@ -263,6 +263,7 @@ const handler = createMcpHandler(() => {
 const served = Bun.serve({
   hostname: "127.0.0.1",
   port: Number(process.argv[2] ?? 47_920),
+  idleTimeout: 255,
   fetch: (request) => handler.fetch(request)
 })
 console.log(`fjel MCP server at http://127.0.0.1:${served.port}/mcp`)
