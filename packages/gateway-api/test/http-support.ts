@@ -62,7 +62,7 @@ const stubConnection = (reference: {
   ...whenPresent("oauthScope", reference.scope)
 })
 
-const stubTool = (tool: {
+export const stubTool = (tool: {
   readonly address: string
   readonly name: string
   readonly owner?: ConnectionOwner
@@ -114,6 +114,8 @@ const stubIntegrations = (
     }
     /** What the catalog says about every tool, beyond the stub's defaults. */
     readonly described?: Partial<Tool>
+    /** All the catalog holds; without it, every tool asked about is there. */
+    readonly catalog?: ReadonlyArray<Tool>
     readonly blobs?: BlobStore["Service"]
   } = {}
 ) => {
@@ -127,6 +129,12 @@ const stubIntegrations = (
     ...behaviour.described
   })
   const calls: Array<ExecutedCall> = []
+  const catalogReads: Array<string> = []
+  const readFromCatalog = (tools: ReadonlyArray<Tool>) =>
+    Effect.sync(() => {
+      catalogReads.push(...tools.map((tool) => tool.address))
+      return tools
+    })
   const removed: Array<{ readonly integration: string; readonly name: string }> = []
   const forgotten: Array<string> = []
   const renamed: Array<{ readonly slug: string; readonly name: string }> = []
@@ -176,10 +184,13 @@ const stubIntegrations = (
         }),
       getSkill: (_reference, uri) =>
         Effect.succeed(Option.fromNullishOr((behaviour.skills ?? []).find((skill) => skill.uri === uri))),
-      toolSummaries: () => Effect.succeed((behaviour.tools ?? []).map(stubTool)),
+      toolSummaries: () => readFromCatalog(behaviour.catalog ?? (behaviour.tools ?? []).map(stubTool)),
       listTools: () => Effect.succeed((behaviour.tools ?? []).map(stubTool)),
       describeTool: (target) => Effect.succeed(describedTool(String(target))),
-      describeTools: (addresses) => Effect.succeed(addresses.map(describedTool)),
+      describeTools: (addresses) =>
+        readFromCatalog(
+          behaviour.catalog?.filter((tool) => addresses.includes(tool.address)) ?? addresses.map(describedTool)
+        ),
       listConnections: () =>
         behaviour.storageFails === true
           ? Effect.fail(new StorageError({ message: "listConnections" }))
@@ -226,7 +237,7 @@ const stubIntegrations = (
     },
     whenPresent("blobs", behaviour.blobs)
   )
-  return { calls, removed, forgotten, renamed, polls, integrationServices }
+  return { calls, catalogReads, removed, forgotten, renamed, polls, integrationServices }
 }
 
 export const setup = Effect.fnUntraced(function* (
@@ -266,6 +277,7 @@ export const setup = Effect.fnUntraced(function* (
       readonly contents: Record<string, ReadonlyArray<ResourceContents>>
     }
     readonly described?: Partial<Tool>
+    readonly catalog?: ReadonlyArray<Tool>
     readonly blobs?: BlobStore["Service"]
   } = {}
 ) {
@@ -297,6 +309,7 @@ export const setup = Effect.fnUntraced(function* (
     ...whenPresent("skills", options.skills),
     ...whenPresent("eventTypes", options.eventTypes),
     ...whenPresent("described", options.described),
+    ...whenPresent("catalog", options.catalog),
     ...whenPresent("blobs", options.blobs)
   })
   const { handle } = createGatewayHandler({
@@ -359,6 +372,7 @@ export const setup = Effect.fnUntraced(function* (
     handle,
     call,
     calls: stub.calls,
+    catalogReads: stub.catalogReads,
     removed: stub.removed,
     forgotten: stub.forgotten,
     renamed: stub.renamed,

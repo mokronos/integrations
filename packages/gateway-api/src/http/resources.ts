@@ -1,6 +1,7 @@
 import { Effect, Option } from "effect"
 import { Base64 } from "effect/encoding"
 import {
+  aliasForConnection,
   blobResourceUri,
   connectionOwner,
   connectionResourceUri,
@@ -13,8 +14,7 @@ import {
 import type { Alias, BlobId, IntegrationError, Profile, ResourceContents, ResourceEntry } from "@integragents/contracts"
 import { BlobStore, Integrations } from "@integragents/integrations"
 import type { ConnectionReference } from "@integragents/integrations"
-import { GatewayStoreService, listEffectiveTools } from "@integragents/gateway-core"
-import type { EffectiveTool } from "@integragents/gateway-core"
+import { GatewayStoreService } from "@integragents/gateway-core"
 import { capture } from "./observability.ts"
 import { asCallerFailure } from "./operations.ts"
 import { readSkillFile } from "./skills.ts"
@@ -30,24 +30,20 @@ export interface ProfileConnection {
  * The connections a profile has a tool on. A delegation template names no
  * person's connection until a call does, so it has no resources of its own.
  */
-export const connectionsOf = (effective: ReadonlyArray<EffectiveTool>): ReadonlyArray<ProfileConnection> => {
-  const found = new Map<Alias, ConnectionReference>()
-  for (const tool of effective) {
-    if (isDelegationTemplate(tool.connection)) continue
-    found.set(tool.alias, {
-      owner: connectionOwner(tool.connection),
-      integration: tool.connection.integration,
-      name: tool.connection.name
-    })
-  }
-  return [...found].map(([alias, reference]) => ({ alias, reference }))
-}
-
 export const profileConnections = (profile: Profile) =>
   Effect.gen(function* () {
     const store = yield* GatewayStoreService
-    const integrations = yield* Integrations
-    return connectionsOf(yield* capture(listEffectiveTools(store, profile.id, { integrations })))
+    const held = yield* capture(store.listHeldConnections(profile.id))
+    return held
+      .filter((connection) => !isDelegationTemplate(connection))
+      .map((connection): ProfileConnection => ({
+        alias: aliasForConnection(connection),
+        reference: {
+          owner: connectionOwner(connection),
+          integration: connection.integration,
+          name: connection.name
+        }
+      }))
   })
 
 /** A skill's files keep the address its skill listing gives them; everything else goes under the connection. */

@@ -1,6 +1,5 @@
-import { summarize } from "@integragents/contracts"
-import type { Integration, Profile } from "@integragents/contracts"
-import type { EffectiveTool } from "@integragents/gateway-core"
+import { aliasForConnection, summarize } from "@integragents/contracts"
+import type { ConnectionRef, Integration, Profile } from "@integragents/contracts"
 
 /** An upstream server's own instructions are passed on, up to this much of each. */
 const upstreamInstructionsLimit = 2_000
@@ -52,15 +51,14 @@ const guide = (profile: Profile, connected: ReadonlyArray<Connected>): string =>
  */
 export const instructionsFor = (
   profile: Profile,
-  effective: ReadonlyArray<EffectiveTool>,
+  connections: ReadonlyArray<ConnectionRef>,
   integrations: ReadonlyArray<Integration>
 ): string => {
   const described = new Map(integrations.map((integration) => [integration.slug, integration]))
-  const connections = new Map(effective.map((tool) => [tool.alias, tool.connection]))
-  const connected = [...connections].map(([alias, connection]) => {
+  const connected = connections.map((connection) => {
     const integration = described.get(connection.integration)
     return {
-      alias,
+      alias: aliasForConnection(connection),
       name: integration?.name ?? connection.integration,
       description: integration?.description.trim() ?? ""
     }
