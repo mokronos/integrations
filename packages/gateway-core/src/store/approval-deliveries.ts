@@ -12,7 +12,7 @@ import {
 } from "../domain.ts"
 import type { ApprovalDeliveryAttempt, ApprovalDestination } from "../domain.ts"
 import { Expiry, millis, Millis, nullableMillis, NullableMillis } from "./columns.ts"
-import { now, operation, placeholders, stored, StoreSql } from "./sql.ts"
+import { now, operation, stored, StoreSql } from "./sql.ts"
 import type { GatewayStoreError } from "./sql.ts"
 
 export interface ApprovalDeliveryJob extends ApprovalDeliveryAttempt {
@@ -324,13 +324,13 @@ export class ApprovalDeliveryStoreService extends Context.Service<
                JOIN gateway_approval_destination AS destination ON destination.id = delivery.destination_id
                JOIN gateway_pending_approval AS approval ON approval.group_id = delivery.approval_id
                JOIN gateway_profile AS profile ON profile.id = approval.profile_id
-              WHERE delivery.id IN (${placeholders(ids)})
+              WHERE delivery.id IN (SELECT value FROM json_each(?))
                 AND approval.id = (
                   SELECT member.id FROM gateway_pending_approval AS member
                    WHERE member.group_id = delivery.approval_id AND member.status = 'pending' AND member.expires_at > ?
                    ORDER BY member.created_at LIMIT 1
                 )`,
-                [...ids, millis(at)]
+                [JSON.stringify(ids), millis(at)]
               )
               return rows.map(({ waitingId, signingSecret, ...row }): ApprovalDeliveryJob => ({
                 ...row,
@@ -372,8 +372,8 @@ export class ApprovalDeliveryStoreService extends Context.Service<
                JOIN gateway_approval_destination AS destination ON destination.id = delivery.destination_id
                JOIN gateway_pending_approval AS approval ON approval.id = delivery.approval_id
                JOIN gateway_profile AS profile ON profile.id = approval.profile_id
-              WHERE delivery.id IN (${placeholders(ids)})`,
-                ids
+              WHERE delivery.id IN (SELECT value FROM json_each(?))`,
+                [JSON.stringify(ids)]
               )
               return rows.flatMap(({ status, error, asking, groupId, signingSecret, ...row }) =>
                 status === "approved" || status === "denied" || status === "expired"

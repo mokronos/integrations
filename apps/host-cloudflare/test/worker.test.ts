@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto"
+import { once } from "node:events"
+import { createServer } from "node:http"
 import { expect } from "@effect/vitest"
 import * as Cloudflare from "@alchemy.run/cloudflare"
 import * as Test from "@alchemy.run/test/Vitest"
 import { Effect, Schema } from "effect"
-import { blobHandleKey } from "@integragents/contracts"
+import { blobHandleKey, IntegrationDiscovery } from "@integragents/contracts"
 import Stack from "../alchemy.run.ts"
 
 // Local development never calls Cloudflare, but Alchemy still resolves an account before planning.
@@ -25,50 +27,72 @@ const Signup = Schema.Struct({ tenant: Schema.Struct({ id: Schema.String }) })
 const Created = Schema.Struct({ id: Schema.String })
 const Key = Schema.Struct({ secret: Schema.String })
 const StoredBlob = Schema.Struct({ [blobHandleKey]: Schema.String, bytes: Schema.Number, sha256: Schema.String })
+const Served = Schema.Struct({ port: Schema.Number })
+const EnabledTools = Schema.Struct({
+  tools: Schema.Array(Schema.Struct({ alias: Schema.String, tool: Schema.String }))
+})
+const Outcome = Schema.Struct({ status: Schema.String })
+const Revoked = Schema.Struct({ cancelledApprovals: Schema.Number })
 const Metadata = Schema.Struct({ token_endpoint: Schema.String })
 
 const decode = <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S, response: Response) =>
   Effect.promise(() => response.json()).pipe(Effect.flatMap(Schema.decodeUnknownEffect(schema)))
 
+/** Decodes a success; anything else fails the test with what the worker said. */
+const answered = <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S, response: Response) =>
+  response.ok
+    ? decode(schema, response)
+    : Effect.flatMap(
+        Effect.promise(() => response.text()),
+        (text) => Effect.die(new Error(`${response.status}: ${text}`))
+      )
+
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex")
 
-test(
-  "an operator signs up, creates a profile, and an app's key moves a blob larger than one upload part",
-  Effect.gen(function* () {
-    const { url } = yield* stack
-    const call = (path: string, init?: RequestInit) => Effect.promise(() => fetch(`${url}${path}`, init))
-
-    const signup = yield* call("/v1/auth/signup", {
+/** Signs up a new account and posts JSON as it. */
+const signUp = Effect.gen(function* () {
+  const { url } = yield* stack
+  const signup = yield* Effect.promise(() =>
+    fetch(`${url}/v1/auth/signup`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ email: `${crypto.randomUUID()}@example.com`, password: "correct-horse-battery" })
     })
-    expect(signup.status).toBe(201)
-    yield* decode(Signup, signup)
-    const session = {
-      cookie: signup.headers
-        .getSetCookie()
-        .map((cookie) => cookie.split(";")[0])
-        .join("; "),
-      origin: url
-    }
+  )
+  expect(signup.status).toBe(201)
+  yield* decode(Signup, signup)
+  const session = {
+    cookie: signup.headers
+      .getSetCookie()
+      .map((cookie) => cookie.split(";")[0])
+      .join("; "),
+    origin: url
+  }
+  return {
+    url,
+    post: <S extends Schema.Top & { readonly DecodingServices: never }>(
+      schema: S,
+      path: string,
+      body: typeof Schema.Json.Type
+    ) =>
+      Effect.promise(() =>
+        fetch(`${url}${path}`, {
+          method: "POST",
+          headers: { ...session, "content-type": "application/json" },
+          body: JSON.stringify(body)
+        })
+      ).pipe(Effect.flatMap((response) => answered(schema, response)))
+  }
+})
 
-    const profile = yield* decode(
-      Created,
-      yield* call("/v1/profiles", {
-        method: "POST",
-        headers: { ...session, "content-type": "application/json" },
-        body: JSON.stringify({ name: "worker-test" })
-      })
-    )
-    const key = yield* decode(
-      Key,
-      yield* call(`/v1/profiles/${profile.id}/keys`, {
-        method: "POST",
-        headers: { ...session, "content-type": "application/json" },
-        body: JSON.stringify({ name: "worker-test app" })
-      })
-    )
+test(
+  "an operator signs up, creates a profile, and an app's key moves a blob larger than one upload part",
+  Effect.gen(function* () {
+    const { url, post } = yield* signUp
+    const call = (path: string, init?: RequestInit) => Effect.promise(() => fetch(`${url}${path}`, init))
+
+    const profile = yield* post(Created, "/v1/profiles", { name: "worker-test" })
+    const key = yield* post(Key, `/v1/profiles/${profile.id}/keys`, { name: "worker-test app" })
     const bearer = { authorization: `Bearer ${key.secret}` }
 
     const body = new Uint8Array(9 * 1024 * 1024).map((_, index) => index % 251)
@@ -85,6 +109,123 @@ test(
     const downloaded = yield* call(`/v1/blobs/${blob[blobHandleKey]}`, { headers: bearer })
     const bytes = new Uint8Array(yield* Effect.promise(() => downloaded.arrayBuffer()))
     expect(sha256(bytes)).toBe(blob.sha256)
+  }),
+  { timeout: 60_000 }
+)
+
+/** An API on this machine that needs no credentials, whose operations' answers each have a schema of their own. */
+const apiOf = (operations: number) =>
+  Effect.acquireRelease(
+    Effect.promise(async () => {
+      const names = Array.from({ length: operations }, (_, index) => `note${index}`)
+      const server = createServer((_request, response) => {
+        response.setHeader("content-type", "application/json")
+        response.end(
+          JSON.stringify({
+            openapi: "3.0.3",
+            info: { title: "Notes", version: "1" },
+            servers: [{ url: "/" }],
+            paths: Object.fromEntries(
+              names.map((name) => [
+                `/${name}`,
+                {
+                  get: {
+                    operationId: name,
+                    parameters: [{ name: "page", in: "query", schema: { type: "integer" } }],
+                    responses: {
+                      200: {
+                        description: "ok",
+                        content: { "application/json": { schema: { $ref: `#/components/schemas/${name}` } } }
+                      }
+                    }
+                  }
+                }
+              ])
+            ),
+            components: {
+              schemas: Object.fromEntries(
+                names.map((name) => [
+                  name,
+                  { type: "object", properties: { next: { $ref: `#/components/schemas/${name}` } } }
+                ])
+              )
+            }
+          })
+        )
+      }).listen(0, "127.0.0.1")
+      await once(server, "listening")
+      return server
+    }),
+    (server) => Effect.sync(() => server.close())
+  ).pipe(
+    Effect.flatMap((server) => Schema.decodeUnknownEffect(Served)(server.address())),
+    Effect.map(({ port }) => `http://127.0.0.1:${port}/openapi.json`)
+  )
+
+test(
+  "connects a service with many tools and enables all of them on a profile",
+  Effect.gen(function* () {
+    const { url, post } = yield* signUp
+    const { tools } = yield* post(IntegrationDiscovery, "/v1/integrations/discover", {
+      url: yield* apiOf(120),
+      slug: "many"
+    })
+    expect(tools).toHaveLength(120)
+
+    const profile = yield* post(Created, "/v1/profiles", {
+      name: "many tools",
+      tools: tools.map(({ name }) => ({
+        connection: { owner: "org", integration: "many", name: "default" },
+        tool: name,
+        decision: "allow"
+      }))
+    })
+    const key = yield* post(Key, `/v1/profiles/${profile.id}/keys`, { name: "many tools app" })
+    const enabled = yield* Effect.promise(() =>
+      fetch(`${url}/v1/tools`, { headers: { authorization: `Bearer ${key.secret}` } })
+    )
+    expect((yield* answered(EnabledTools, enabled)).tools.map(({ tool }) => tool).toSorted()).toEqual(
+      tools.map(({ name }) => String(name)).toSorted()
+    )
+  }),
+  { timeout: 60_000 }
+)
+
+test(
+  "revoking a profile settles every call that waits on it, however many",
+  Effect.gen(function* () {
+    const { url, post } = yield* signUp
+    yield* post(IntegrationDiscovery, "/v1/integrations/discover", { url: yield* apiOf(1), slug: "asking" })
+    const profile = yield* post(Created, "/v1/profiles", {
+      name: "asks first",
+      tools: [
+        {
+          connection: { owner: "org", integration: "asking", name: "default" },
+          tool: "note0",
+          decision: "require_approval"
+        }
+      ]
+    })
+    const key = yield* post(Key, `/v1/profiles/${profile.id}/keys`, { name: "asks first app" })
+    const headers = { authorization: `Bearer ${key.secret}`, "content-type": "application/json" }
+    const enabled = yield* Effect.promise(() => fetch(`${url}/v1/tools`, { headers }))
+    const alias = (yield* answered(EnabledTools, enabled)).tools[0]?.alias
+
+    const outcomes = yield* Effect.forEach(
+      Array.from({ length: 101 }, (_, page) => page),
+      (page) =>
+        Effect.promise(() =>
+          fetch(`${url}/v1/execute`, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ alias, tool: "note0", arguments: { page } })
+          })
+        ).pipe(Effect.flatMap((response) => answered(Outcome, response))),
+      { concurrency: 8 }
+    )
+    expect(new Set(outcomes.map(({ status }) => status))).toEqual(new Set(["pending"]))
+
+    expect(yield* post(Revoked, `/v1/profiles/${profile.id}/revoke`, {})).toEqual({ cancelledApprovals: 101 })
   }),
   { timeout: 60_000 }
 )

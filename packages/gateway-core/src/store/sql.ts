@@ -158,5 +158,3 @@ export const stored = <A, E>(effect: Effect.Effect<A | undefined, E>, what: stri
   Effect.flatMap(effect, (value) =>
     value === undefined ? Effect.die(new Error(`Failed to store ${what}`)) : Effect.succeed(value)
   )
-
-export const placeholders = (values: ReadonlyArray<unknown>): string => values.map(() => "?").join(", ")
