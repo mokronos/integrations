@@ -522,7 +522,9 @@ export const sessionPool = (send: FetchLike): Effect.Effect<SessionPool, never, 
         used: (session: Session) => Effect.Effect<A, E>
       ) =>
         used(session).pipe(
-          Effect.onExit((exit) => (Exit.isSuccess(exit) ? keep(key, session, scope) : closeInBackground(scope)))
+          Effect.onExit((exit) =>
+            Exit.isSuccess(exit) && !session.forgotten() ? keep(key, session, scope) : closeInBackground(scope)
+          )
         )
       const fresh = Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
@@ -538,10 +540,9 @@ export const sessionPool = (send: FetchLike): Effect.Effect<SessionPool, never, 
           const held = idle.get(key)?.pop()
           if (held === undefined) return yield* restore(fresh)
           held.session.renew(yield* Effect.context<never>())
-          return yield* lend(held.session, held.scope, (session) => restore(use(session))).pipe(
-            // The server ended the session while it was idle and refused the request unread, so a new one may carry it.
-            Effect.catch((failed) => (held.session.forgotten() ? restore(fresh) : Effect.fail(failed)))
-          )
+          const used = yield* Effect.result(lend(held.session, held.scope, (session) => restore(use(session))))
+          // The server ended the session while it was idle and refused the request unread, so a new one may carry it.
+          return yield* held.session.forgotten() ? restore(fresh) : Effect.fromResult(used)
         })
       )
     }
