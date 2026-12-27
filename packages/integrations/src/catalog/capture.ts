@@ -15,7 +15,7 @@ import type { CompiledSpec } from "../openapi/compile.ts"
 import { ToolListing } from "../tool.ts"
 import type { Tool as IntegrationTool, ToolCall } from "../tool.ts"
 
-export interface CaptureTarget {
+interface CaptureTarget {
   readonly owner: ConnectionOwner
   readonly integration: IntegrationSlug
   readonly connection: ConnectionName

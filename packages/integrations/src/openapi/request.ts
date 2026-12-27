@@ -1,7 +1,7 @@
 import { Option, Schema } from "effect"
 import type { HttpMethod } from "effect/http"
 import { blobHandleKey, BlobRef, isJsonObject, isJsonString, type BlobId, type Json } from "@integragents/contracts"
-import type { CallParameter, FieldEncoding, HttpCall, HttpMethod as CallMethod } from "../tool.ts"
+import type { CallParameter, FieldEncoding, HttpCall } from "../tool.ts"
 
 export type RequestBody =
   | { readonly kind: "text"; readonly value: string }
@@ -14,7 +14,7 @@ export type FormPart =
   | { readonly kind: "text"; readonly name: string; readonly value: string }
   | { readonly kind: "blob"; readonly name: string; readonly id: BlobId }
 
-export interface BuiltRequest {
+interface BuiltRequest {
   readonly url: string
   readonly method: HttpMethod.HttpMethod
   readonly headers: Readonly<Record<string, string>>
@@ -30,7 +30,7 @@ const requestMethods = {
   head: "HEAD",
   options: "OPTIONS",
   trace: "TRACE"
-} as const satisfies Record<CallMethod, HttpMethod.HttpMethod>
+} as const satisfies Record<HttpCall["method"], HttpMethod.HttpMethod>
 
 const scalar = (value: Json): string => {
   if (value === null) return ""
@@ -124,7 +124,7 @@ const pathSegment = (parameter: CallParameter, value: Json): string => {
   }
 }
 
-const jsonContentType = /^application\/(?:[\w.+-]+\+)?json\b/i
+export const jsonContentType = /^application\/(?:[\w.+-]+\+)?json\b/i
 
 const decodeBlobRef = Schema.decodeUnknownOption(BlobRef)
 
@@ -194,7 +194,7 @@ export const dotSegmentArguments = (
         .map(({ argument }) => argument)
     )
 
-export interface BuildRequestOptions {
+interface BuildRequestOptions {
   readonly call: HttpCall
   readonly server: string
   readonly parameters: Readonly<Record<string, Json>>

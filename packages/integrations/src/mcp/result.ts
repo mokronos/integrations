@@ -1,6 +1,12 @@
 import { Effect, Option, Result, Schema, Stream } from "effect"
 import { Base64 } from "effect/encoding"
-import { blobHandleKey, binaryNote, whenPresent } from "@integragents/contracts"
+import {
+  blobHandleKey,
+  binaryNote,
+  parseJsonString,
+  ResourceLinkAttachment,
+  whenPresent
+} from "@integragents/contracts"
 import type { Attachment, BlobHandle, Json } from "@integragents/contracts"
 import { InvocationError, savingResultOf } from "../errors.ts"
 import type { StorageError } from "../errors.ts"
@@ -19,16 +25,7 @@ const EmbeddedResourceBlock = Schema.Struct({
     Schema.Struct({ uri: Schema.String, mimeType: Schema.optional(Schema.String), blob: Schema.String })
   ])
 })
-const ResourceLinkBlock = Schema.Struct({
-  type: Schema.Literal("resource_link"),
-  uri: Schema.String,
-  name: Schema.String,
-  title: Schema.optional(Schema.String),
-  description: Schema.optional(Schema.String),
-  mimeType: Schema.optional(Schema.String),
-  size: Schema.optional(Schema.Number)
-})
-const ContentBlock = Schema.Union([TextBlock, MediaBlock, EmbeddedResourceBlock, ResourceLinkBlock])
+const ContentBlock = Schema.Union([TextBlock, MediaBlock, EmbeddedResourceBlock, ResourceLinkAttachment])
 type ContentBlock = typeof ContentBlock.Type
 
 const McpEnvelope = Schema.Struct({
@@ -49,17 +46,16 @@ const McpEnvelopeOutputSchema = Schema.Struct({
 const decodeEnvelope = Schema.decodeUnknownOption(McpEnvelope)
 const decodeBlock = Schema.decodeUnknownOption(ContentBlock)
 const decodeEnvelopeSchema = Schema.decodeUnknownOption(McpEnvelopeOutputSchema)
-const decodeJsonString = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json))
 
 export const normalizeOutputSchema = (schema: Json): Json => (Option.isSome(decodeEnvelopeSchema(schema)) ? {} : schema)
 
 /** A tool's answer as the gateway keeps it: the value to chain on, and whatever else it returned. */
-export interface NormalizedResult {
+interface NormalizedResult {
   readonly result: Json
   readonly attachments: ReadonlyArray<Attachment>
 }
 
-const parsedText = (text: string): Json => Option.getOrElse(decodeJsonString(text), (): Json => text)
+const parsedText = (text: string): Json => Option.getOrElse(parseJsonString(text), (): Json => text)
 
 const storeBase64 = (
   tool: string,

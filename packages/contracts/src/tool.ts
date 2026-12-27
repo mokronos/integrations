@@ -1,5 +1,6 @@
 import { Option, Schema } from "effect"
 import { ToolAddress } from "./address.ts"
+import { ToolDecision } from "./gateway.ts"
 import { ConnectionName, IntegrationSlug, ConnectionOwner, ToolName } from "./vocabulary.ts"
 
 /** An icon a tool's source offers for it, in MCP's own shape. */
@@ -24,7 +25,7 @@ export const ToolSummary = Schema.Struct({
   integration: IntegrationSlug,
   owner: ConnectionOwner,
   connection: ConnectionName,
-  defaultDecision: Schema.Literals(["allow", "require_approval"]),
+  defaultDecision: ToolDecision,
   /** Only reads; the default decision lets it run without asking. */
   readOnly: Schema.Boolean,
   /** May destroy or overwrite what is there, rather than only add to it. Assumed when the source does not say. */

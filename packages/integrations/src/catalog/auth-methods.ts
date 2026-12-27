@@ -77,10 +77,7 @@ const httpSchemeMethod = (scheme: CompiledSecurityScheme): Option.Option<AuthMet
 }
 
 const apiKeyMethod = (scheme: CompiledSecurityScheme): Option.Option<AuthMethod> => {
-  const carrier: "header" | "query" | "cookie" = Option.getOrElse(
-    scheme.in,
-    (): "header" | "query" | "cookie" => "header"
-  )
+  const carrier = Option.getOrElse(scheme.in, () => "header" as const)
   const name = Option.getOrElse(scheme.headerName, () => scheme.name)
   if (carrier === "cookie") {
     return Option.none()

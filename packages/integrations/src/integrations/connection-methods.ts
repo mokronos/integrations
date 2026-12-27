@@ -11,7 +11,7 @@ import { findAuthMethod } from "../catalog/auth-methods.ts"
 import { captureMcpTools, captureOpenApiTools } from "../catalog/capture.ts"
 import { AuthTemplateSlug, gatewayOAuthClientSlug } from "../catalog/ids.ts"
 import { CatalogStore } from "../catalog/store.ts"
-import type { ConnectionRecord, IntegrationRecord } from "../catalog/store.ts"
+import type { ConnectionRecord, ConnectionReference, IntegrationRecord } from "../catalog/store.ts"
 import type { Tool as IntegrationTool } from "../tool.ts"
 import { fromOAuthError } from "../errors.ts"
 import type { OAuthError, StorageError } from "../errors.ts"
@@ -50,13 +50,11 @@ const refreshRetry = Duration.hours(1)
 
 /** What a connection's tools are, apart from when they were captured, comparable as one string. */
 const toolListing = (tools: ReadonlyArray<IntegrationTool>): string =>
-  JSON.stringify(
-    [...tools].sort((left, right) => left.name.localeCompare(right.name)).map((tool) => ({ ...tool, capturedAt: 0 }))
-  )
+  JSON.stringify(tools.map((tool) => ({ ...tool, capturedAt: 0 })))
 
 /** What a connection's server listed as event types, once per name, as the catalog keeps them. */
 const catalogEventTypes = (
-  reference: { readonly owner: ConnectionOwner; readonly integration: IntegrationSlug; readonly name: ConnectionName },
+  reference: ConnectionReference,
   listed: ReadonlyArray<EventTypeDescriptor>,
   capturedAt: number
 ): ReadonlyArray<EventType> => {
@@ -199,14 +197,10 @@ export const connectionMethods = (access: ConnectionAccess) =>
       if (secret.length > 0) yield* credentials.set(connectionCredentialKey(address), secret)
       yield* store.putConnection(record)
       yield* captured.store
-      return yield* toConnection(record)
+      return toConnection(record)
     })
 
-    const refreshConnection = Effect.fn("Integrations.refreshConnection")(function* (reference: {
-      readonly owner: ConnectionOwner
-      readonly integration: IntegrationSlug
-      readonly name: ConnectionName
-    }) {
+    const refreshConnection = Effect.fn("Integrations.refreshConnection")(function* (reference: ConnectionReference) {
       const integration = yield* requireIntegration(reference.integration)
       const connection = yield* requireConnection(reference)
       // A host integration's tools come from its registration, not from a server to ask.
@@ -257,11 +251,7 @@ export const connectionMethods = (access: ConnectionAccess) =>
       return outcomes.flat()
     })
 
-    const removeConnection = Effect.fn("Integrations.removeConnection")(function* (reference: {
-      readonly owner: ConnectionOwner
-      readonly integration: IntegrationSlug
-      readonly name: ConnectionName
-    }) {
+    const removeConnection = Effect.fn("Integrations.removeConnection")(function* (reference: ConnectionReference) {
       const address = connectionAddress({
         owner: reference.owner,
         integration: reference.integration,
@@ -302,13 +292,13 @@ export const connectionMethods = (access: ConnectionAccess) =>
         return yield* Effect.forEach(
           records,
           (record) => {
-            if (record.provider !== "oauth") return toConnection(record)
+            if (record.provider !== "oauth") return Effect.succeed(toConnection(record))
             const lapsed = new OAuthReconnectRequired({ integration: record.integration, connection: record.name })
             if (record.oauthClient === undefined || record.oauthClientOwner === undefined) {
-              return reauthorize(record, lapsed)
+              return Effect.succeed(reauthorize(record, lapsed))
             }
             return oauth.standing(record).pipe(
-              Effect.flatMap(
+              Effect.map(
                 Option.match({
                   onNone: () => reauthorize(record, lapsed),
                   onSome: (access) =>
@@ -318,7 +308,7 @@ export const connectionMethods = (access: ConnectionAccess) =>
                     })
                 })
               ),
-              Effect.catch((cause) => reauthorize(record, cause))
+              Effect.catch((cause) => Effect.succeed(reauthorize(record, cause)))
             )
           },
           { concurrency: "unbounded" }

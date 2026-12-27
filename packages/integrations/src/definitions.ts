@@ -1,7 +1,7 @@
 import { isJsonObject, isJsonString, objectEntries, property } from "@integragents/contracts"
 import type { Json, JsonObject } from "@integragents/contracts"
 
-export type Definitions = Readonly<Record<string, Json>>
+type Definitions = Readonly<Record<string, Json>>
 
 export const definitionPointer = "#/$defs/"
 
@@ -83,7 +83,7 @@ export const completeWith = (definitions: Definitions) => {
   }
 }
 
-export interface SharedDefinitions {
+interface SharedDefinitions {
   readonly definitions: Definitions
   /** Each schema, and whether it left definitions out for `completeWith` to put back. */
   readonly schemas: ReadonlyArray<{ readonly schema: Json | undefined; readonly shares: boolean }>

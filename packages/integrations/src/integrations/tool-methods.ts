@@ -22,7 +22,7 @@ import type {
   ToolAddress
 } from "@integragents/contracts"
 import { CatalogStore } from "../catalog/store.ts"
-import type { ConnectionRecord, IntegrationRecord } from "../catalog/store.ts"
+import type { ConnectionRecord, IntegrationRecord, ToolFilter } from "../catalog/store.ts"
 import { InvocationError } from "../errors.ts"
 import { HostToolError, HostTools } from "../host-tools.ts"
 import type { ToolCallContext } from "../host-tools.ts"
@@ -40,12 +40,6 @@ import { toTool, toToolSummary } from "./views.ts"
 export type ToolExecution =
   | { readonly kind: "complete"; readonly result: Json; readonly attachments: ReadonlyArray<Attachment> }
   | { readonly kind: "input-required"; readonly round: InputRound }
-
-export interface ToolFilter {
-  readonly integration?: IntegrationSlug
-  readonly owner?: ConnectionOwner
-  readonly connection?: ConnectionName
-}
 
 export interface ToolTarget {
   readonly integration: IntegrationSlug
@@ -274,15 +268,12 @@ export const toolMethods = (access: ConnectionAccess) =>
               const normalized = yield* normalizeToolResult(tool.name, called.result).pipe(
                 Effect.provideService(BlobStore, blobs),
                 Effect.mapError((failed) =>
-                  called.declined.length === 0
+                  called.declined.length === 0 || failed._tag !== "InvocationError"
                     ? failed
-                    : failed._tag === "InvocationError"
-                      ? new InvocationError({
-                          code: failed.code,
-                          detail: `${failed.detail}. ${declinedInputNote(called.declined)}`,
-                          ...whenPresent("status", failed.status)
-                        })
-                      : failed
+                    : new InvocationError({
+                        code: failed.code,
+                        detail: `${failed.detail}. ${declinedInputNote(called.declined)}`
+                      })
                 ),
                 Effect.catchTag("InvocationError", (failed) =>
                   Effect.flatMap(orGone(failed, call.tool, integration, connection, credential), Effect.fail)

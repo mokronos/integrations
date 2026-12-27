@@ -102,11 +102,6 @@ const optionalText = (row: SqlRow, column: string): string | undefined => {
   return Predicate.isString(value) && value.length > 0 ? value : undefined
 }
 
-const number = (row: SqlRow, column: string): number => {
-  const value = row[column]
-  return Predicate.isNumber(value) ? value : Number(value ?? 0)
-}
-
 const optionalNumber = (row: SqlRow, column: string): number | undefined => {
   const value = row[column]
   return Predicate.isNumber(value) ? value : undefined
@@ -121,34 +116,31 @@ const optionalFlag = (row: SqlRow, column: string): boolean | undefined => {
 const decodeJsonArray = <A>(schema: Schema.Codec<A>) => {
   const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(schema)))
   return (raw: string, column: string): Effect.Effect<ReadonlyArray<A>, StorageError> =>
-    decode(raw.length === 0 ? "[]" : raw).pipe(
-      Effect.mapError((cause) => new StorageError({ message: `Malformed ${column} column`, cause }))
-    )
+    decode(raw).pipe(Effect.mapError((cause) => new StorageError({ message: `Malformed ${column} column`, cause })))
 }
 
 const decodeAuthMethods = decodeJsonArray(AuthMethod)
 const decodeStrings = decodeJsonArray(Schema.String)
 
-const decodeIntegrationRow = (row: SqlRow) =>
-  Effect.gen(function* () {
-    const authMethods = yield* decodeAuthMethods(text(row, "auth_methods"), "auth_methods")
-    return yield* Schema.decodeUnknownEffect(IntegrationRecord)({
-      slug: text(row, "slug"),
-      name: text(row, "name"),
-      description: text(row, "description"),
-      kind: text(row, "kind"),
-      ...whenPresent("endpoint", optionalText(row, "endpoint")),
-      ...whenPresent("mcpEra", optionalText(row, "mcp_era")),
-      ...whenPresent("specSource", optionalText(row, "spec_source")),
-      ...whenPresent("specFormat", optionalText(row, "spec_format")),
-      ...whenPresent("baseUrl", optionalText(row, "base_url")),
-      ...whenPresent("displayUrl", optionalText(row, "display_url")),
-      authMethods,
-      createdAt: number(row, "created_at")
-    }).pipe(
-      Effect.mapError((cause) => new StorageError({ message: `Malformed integration row ${text(row, "slug")}`, cause }))
-    )
-  })
+const decodeIntegrationRow = Effect.fnUntraced(function* (row: SqlRow) {
+  const authMethods = yield* decodeAuthMethods(text(row, "auth_methods"), "auth_methods")
+  return yield* Schema.decodeUnknownEffect(IntegrationRecord)({
+    slug: text(row, "slug"),
+    name: text(row, "name"),
+    description: text(row, "description"),
+    kind: text(row, "kind"),
+    ...whenPresent("endpoint", optionalText(row, "endpoint")),
+    ...whenPresent("mcpEra", optionalText(row, "mcp_era")),
+    ...whenPresent("specSource", optionalText(row, "spec_source")),
+    ...whenPresent("specFormat", optionalText(row, "spec_format")),
+    ...whenPresent("baseUrl", optionalText(row, "base_url")),
+    ...whenPresent("displayUrl", optionalText(row, "display_url")),
+    authMethods,
+    createdAt: row["created_at"]
+  }).pipe(
+    Effect.mapError((cause) => new StorageError({ message: `Malformed integration row ${text(row, "slug")}`, cause }))
+  )
+})
 
 const decodeConnectionRow = (row: SqlRow) =>
   Schema.decodeUnknownEffect(ConnectionRecord)({
@@ -163,36 +155,31 @@ const decodeConnectionRow = (row: SqlRow) =>
     ...whenPresent("oauthClientOwner", optionalText(row, "oauth_client_owner")),
     ...whenPresent("oauthScope", optionalText(row, "oauth_scope")),
     ...whenPresent("reconnectReason", optionalText(row, "reconnect_reason")),
-    createdAt: number(row, "created_at")
+    createdAt: row["created_at"]
   }).pipe(
     Effect.mapError((cause) => new StorageError({ message: `Malformed connection row ${text(row, "name")}`, cause }))
   )
 
-const decodeOAuthClientRow = (row: SqlRow) =>
-  Effect.gen(function* () {
-    const scopes = yield* decodeStrings(text(row, "scopes"), "scopes")
-    return yield* Schema.decodeUnknownEffect(OAuthClientRecord)({
-      owner: text(row, "owner"),
-      slug: text(row, "slug"),
-      integration: text(row, "integration"),
-      clientId: text(row, "client_id"),
-      authorizationUrl: text(row, "authorization_url"),
-      tokenUrl: text(row, "token_url"),
-      ...whenPresent("registrationEndpoint", optionalText(row, "registration_endpoint")),
-      ...whenPresent("issuer", optionalText(row, "issuer")),
-      ...whenPresent("resource", optionalText(row, "resource")),
-      scopes,
-      ...whenPresent("tokenAuthMethod", optionalText(row, "token_auth_method")),
-      issParameterSupported: number(row, "iss_parameter_supported") === 1,
-      ...whenPresent("secretExpiresAt", optionalNumber(row, "secret_expires_at"))
-    }).pipe(
-      Effect.mapError(
-        (cause) => new StorageError({ message: `Malformed oauth_client row ${text(row, "slug")}`, cause })
-      )
-    )
-  })
-
-const decodeJsonColumn = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json))
+const decodeOAuthClientRow = Effect.fnUntraced(function* (row: SqlRow) {
+  const scopes = yield* decodeStrings(text(row, "scopes"), "scopes")
+  return yield* Schema.decodeUnknownEffect(OAuthClientRecord)({
+    owner: text(row, "owner"),
+    slug: text(row, "slug"),
+    integration: text(row, "integration"),
+    clientId: text(row, "client_id"),
+    authorizationUrl: text(row, "authorization_url"),
+    tokenUrl: text(row, "token_url"),
+    ...whenPresent("registrationEndpoint", optionalText(row, "registration_endpoint")),
+    ...whenPresent("issuer", optionalText(row, "issuer")),
+    ...whenPresent("resource", optionalText(row, "resource")),
+    scopes,
+    ...whenPresent("tokenAuthMethod", optionalText(row, "token_auth_method")),
+    issParameterSupported: row["iss_parameter_supported"] === 1,
+    ...whenPresent("secretExpiresAt", optionalNumber(row, "secret_expires_at"))
+  }).pipe(
+    Effect.mapError((cause) => new StorageError({ message: `Malformed oauth_client row ${text(row, "slug")}`, cause }))
+  )
+})
 
 /** Parsing makes plain JSON, so the documents a tool carries, by far most of its row, need no check of their own. */
 const parsedColumn = (row: SqlRow, column: string, of: string): Effect.Effect<Json | undefined, StorageError> => {
@@ -209,31 +196,30 @@ const decodeToolListing = Schema.decodeUnknownEffect(ToolListing)
 const listingColumns = `address, owner, integration, connection, name, title, description, read_only, destructive,
   idempotent, open_world, icons, meta, call, captured_at`
 
-const decodeListingRow = (row: SqlRow): Effect.Effect<ToolListing, StorageError> =>
-  Effect.gen(function* () {
-    const address = text(row, "address")
-    const call = yield* parsedColumn(row, "call", address)
-    const icons = yield* parsedColumn(row, "icons", address)
-    const meta = yield* parsedColumn(row, "meta", address)
-    const readOnly = number(row, "read_only") === 1
-    return yield* decodeToolListing({
-      address,
-      owner: text(row, "owner"),
-      integration: text(row, "integration"),
-      connection: text(row, "connection"),
-      name: text(row, "name"),
-      ...whenPresent("title", optionalText(row, "title")),
-      description: text(row, "description"),
-      readOnly,
-      destructive: optionalFlag(row, "destructive") ?? !readOnly,
-      idempotent: optionalFlag(row, "idempotent") ?? readOnly,
-      openWorld: optionalFlag(row, "open_world") ?? true,
-      ...whenPresent("icons", icons),
-      ...whenPresent("meta", meta),
-      call,
-      capturedAt: number(row, "captured_at")
-    }).pipe(Effect.mapError((cause) => new StorageError({ message: `Malformed tool row ${address}`, cause })))
-  })
+const decodeListingRow = Effect.fnUntraced(function* (row: SqlRow): Effect.fn.Return<ToolListing, StorageError> {
+  const address = text(row, "address")
+  const call = yield* parsedColumn(row, "call", address)
+  const icons = yield* parsedColumn(row, "icons", address)
+  const meta = yield* parsedColumn(row, "meta", address)
+  const readOnly = row["read_only"] === 1
+  return yield* decodeToolListing({
+    address,
+    owner: text(row, "owner"),
+    integration: text(row, "integration"),
+    connection: text(row, "connection"),
+    name: text(row, "name"),
+    ...whenPresent("title", optionalText(row, "title")),
+    description: text(row, "description"),
+    readOnly,
+    destructive: optionalFlag(row, "destructive") ?? !readOnly,
+    idempotent: optionalFlag(row, "idempotent") ?? readOnly,
+    openWorld: optionalFlag(row, "open_world") ?? true,
+    ...whenPresent("icons", icons),
+    ...whenPresent("meta", meta),
+    call,
+    capturedAt: row["captured_at"]
+  }).pipe(Effect.mapError((cause) => new StorageError({ message: `Malformed tool row ${address}`, cause })))
+})
 
 const sameRow = (left: SqlRow, right: SqlRow): boolean =>
   Object.keys(left).length === Object.keys(right).length &&
@@ -268,53 +254,45 @@ const makeListingDecoder = () => {
 
 const decodeDelivery = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.NonEmptyArray(EventDeliveryMode)))
 
-const decodeEventTypeRow = (row: SqlRow) =>
-  Effect.gen(function* () {
-    const label = `${text(row, "integration")}/${text(row, "connection")} event ${text(row, "name")}`
-    const malformed = (column: string) => (cause: Schema.SchemaError) =>
-      new StorageError({ message: `Malformed ${column} for ${label}`, cause })
-    const optionalJson = (column: string) =>
-      Effect.gen(function* () {
-        const raw = optionalText(row, column)
-        if (raw === undefined) return undefined
-        return yield* decodeJsonColumn(raw).pipe(Effect.mapError(malformed(column)))
-      })
-    const delivery = yield* decodeDelivery(text(row, "delivery")).pipe(Effect.mapError(malformed("delivery")))
-    const inputSchema = yield* optionalJson("input_schema")
-    const payloadSchema = yield* optionalJson("payload_schema")
-    const meta = yield* optionalJson("meta")
-    return yield* Schema.decodeUnknownEffect(EventType)({
-      owner: text(row, "owner"),
-      integration: text(row, "integration"),
-      connection: text(row, "connection"),
-      name: text(row, "name"),
-      description: text(row, "description"),
-      delivery,
-      ...whenPresent("inputSchema", inputSchema),
-      ...whenPresent("payloadSchema", payloadSchema),
-      ...whenPresent("meta", meta),
-      capturedAt: number(row, "captured_at")
-    }).pipe(Effect.mapError(malformed("row")))
-  })
+const decodeEventTypeRow = Effect.fnUntraced(function* (row: SqlRow) {
+  const label = `${text(row, "integration")}/${text(row, "connection")} event ${text(row, "name")}`
+  const malformed = (column: string) => (cause: Schema.SchemaError) =>
+    new StorageError({ message: `Malformed ${column} for ${label}`, cause })
+  const delivery = yield* decodeDelivery(text(row, "delivery")).pipe(Effect.mapError(malformed("delivery")))
+  const inputSchema = yield* parsedColumn(row, "input_schema", label)
+  const payloadSchema = yield* parsedColumn(row, "payload_schema", label)
+  const meta = yield* parsedColumn(row, "meta", label)
+  return yield* Schema.decodeUnknownEffect(EventType)({
+    owner: text(row, "owner"),
+    integration: text(row, "integration"),
+    connection: text(row, "connection"),
+    name: text(row, "name"),
+    description: text(row, "description"),
+    delivery,
+    ...whenPresent("inputSchema", inputSchema),
+    ...whenPresent("payloadSchema", payloadSchema),
+    ...whenPresent("meta", meta),
+    capturedAt: row["captured_at"]
+  }).pipe(Effect.mapError(malformed("row")))
+})
 
-const decodeOAuthFlowRow = (row: SqlRow) =>
-  Effect.gen(function* () {
-    const scopes = yield* decodeStrings(text(row, "scopes"), "scopes")
-    return yield* Schema.decodeUnknownEffect(OAuthFlowRecord)({
-      state: text(row, "state"),
-      owner: text(row, "owner"),
-      integration: text(row, "integration"),
-      connection: text(row, "connection"),
-      template: text(row, "template"),
-      clientOwner: text(row, "client_owner"),
-      clientSlug: text(row, "client_slug"),
-      codeVerifier: text(row, "code_verifier"),
-      redirectUri: text(row, "redirect_uri"),
-      ...whenPresent("resource", optionalText(row, "resource")),
-      scopes,
-      ...whenPresent("nonce", optionalText(row, "nonce"))
-    }).pipe(Effect.mapError((cause) => new StorageError({ message: "Malformed oauth_flow row", cause })))
-  })
+const decodeOAuthFlowRow = Effect.fnUntraced(function* (row: SqlRow) {
+  const scopes = yield* decodeStrings(text(row, "scopes"), "scopes")
+  return yield* Schema.decodeUnknownEffect(OAuthFlowRecord)({
+    state: text(row, "state"),
+    owner: text(row, "owner"),
+    integration: text(row, "integration"),
+    connection: text(row, "connection"),
+    template: text(row, "template"),
+    clientOwner: text(row, "client_owner"),
+    clientSlug: text(row, "client_slug"),
+    codeVerifier: text(row, "code_verifier"),
+    redirectUri: text(row, "redirect_uri"),
+    ...whenPresent("resource", optionalText(row, "resource")),
+    scopes,
+    ...whenPresent("nonce", optionalText(row, "nonce"))
+  }).pipe(Effect.mapError((cause) => new StorageError({ message: "Malformed oauth_flow row", cause })))
+})
 
 export interface ToolFilter {
   readonly integration?: IntegrationSlug
@@ -322,22 +300,24 @@ export interface ToolFilter {
   readonly connection?: ConnectionName
 }
 
-export interface ConnectionReference {
-  readonly owner: ConnectionOwner
-  readonly integration: IntegrationSlug
-  readonly name: ConnectionName
-}
+export const ConnectionReference = Schema.Struct({
+  owner: ConnectionOwner,
+  integration: IntegrationSlug,
+  name: ConnectionName
+})
+export type ConnectionReference = typeof ConnectionReference.Type
 
-export interface ConnectionFilter {
-  readonly integration?: IntegrationSlug
-  readonly owner?: ConnectionOwner
-  readonly name?: ConnectionName
+type ConnectionFilter = Partial<ConnectionReference>
+
+export interface OAuthClientReference {
+  readonly owner: ConnectionOwner
+  readonly slug: OAuthClientSlug
 }
 
 const decodeConnectionReference = (row: SqlRow) =>
-  Schema.decodeUnknownEffect(
-    Schema.Struct({ owner: ConnectionOwner, integration: IntegrationSlug, name: ConnectionName })
-  )(row).pipe(Effect.mapError((cause) => new StorageError({ message: "Malformed connection row", cause })))
+  Schema.decodeUnknownEffect(ConnectionReference)(row).pipe(
+    Effect.mapError((cause) => new StorageError({ message: "Malformed connection row", cause }))
+  )
 
 /**
  * Names the code that writes tools into the catalog: different for every build that could compile a specification
@@ -365,11 +345,7 @@ export class CatalogStore extends Context.Service<
       filter?: ConnectionFilter
     ) => Effect.Effect<ReadonlyArray<ConnectionRecord>, StorageError>
     readonly putConnection: (record: ConnectionRecord) => Effect.Effect<void, StorageError>
-    readonly removeConnection: (reference: {
-      readonly owner: ConnectionOwner
-      readonly integration: IntegrationSlug
-      readonly name: ConnectionName
-    }) => Effect.Effect<void, StorageError>
+    readonly removeConnection: (reference: ConnectionReference) => Effect.Effect<void, StorageError>
     readonly requireReconnect: (reference: ConnectionReference, reason: string) => Effect.Effect<void, StorageError>
     /** OpenAPI connections whose tools this build did not write. */
     readonly connectionsFromOtherBuilds: () => Effect.Effect<ReadonlyArray<ConnectionReference>, StorageError>
@@ -381,18 +357,14 @@ export class CatalogStore extends Context.Service<
     readonly listOAuthClients: (
       integration: IntegrationSlug
     ) => Effect.Effect<ReadonlyArray<OAuthClientRecord>, StorageError>
-    readonly findOAuthClient: (reference: {
-      readonly owner: ConnectionOwner
-      readonly slug: OAuthClientSlug
-    }) => Effect.Effect<Option.Option<OAuthClientRecord>, StorageError>
+    readonly findOAuthClient: (
+      reference: OAuthClientReference
+    ) => Effect.Effect<Option.Option<OAuthClientRecord>, StorageError>
     readonly putOAuthClient: (record: OAuthClientRecord) => Effect.Effect<void, StorageError>
-    readonly removeOAuthClient: (reference: {
-      readonly owner: ConnectionOwner
-      readonly slug: OAuthClientSlug
-    }) => Effect.Effect<void, StorageError>
+    readonly removeOAuthClient: (reference: OAuthClientReference) => Effect.Effect<void, StorageError>
     /** Every connection authorized through the client stays unusable until authorized again. */
     readonly requireReconnectThrough: (
-      client: { readonly owner: ConnectionOwner; readonly slug: OAuthClientSlug },
+      client: OAuthClientReference,
       reason: string
     ) => Effect.Effect<void, StorageError>
 
@@ -407,11 +379,7 @@ export class CatalogStore extends Context.Service<
       addresses: ReadonlyArray<ToolAddress>
     ) => Effect.Effect<ReadonlyArray<IntegrationTool>, StorageError>
     readonly replaceTools: (
-      connection: {
-        readonly owner: ConnectionOwner
-        readonly integration: IntegrationSlug
-        readonly name: ConnectionName
-      },
+      connection: ConnectionReference,
       tools: ReadonlyArray<IntegrationTool>
     ) => Effect.Effect<void, StorageError>
 
@@ -578,30 +546,25 @@ export class CatalogStore extends Context.Service<
       )
 
       /** A connection's tools and event types leave with it, so none of them can be found or run any more. */
-      const removeConnection = Effect.fn("CatalogStore.removeConnection")(
-        (reference: {
-          readonly owner: ConnectionOwner
-          readonly integration: IntegrationSlug
-          readonly name: ConnectionName
-        }) =>
-          batch([
-            {
-              sql: "DELETE FROM tool WHERE owner = ? AND integration = ? AND connection = ?",
-              params: [reference.owner, reference.integration, reference.name]
-            },
-            {
-              sql: "DELETE FROM output_definition WHERE owner = ? AND integration = ? AND connection = ?",
-              params: [reference.owner, reference.integration, reference.name]
-            },
-            {
-              sql: "DELETE FROM event_type WHERE owner = ? AND integration = ? AND connection = ?",
-              params: [reference.owner, reference.integration, reference.name]
-            },
-            {
-              sql: "DELETE FROM connection WHERE owner = ? AND integration = ? AND name = ?",
-              params: [reference.owner, reference.integration, reference.name]
-            }
-          ])
+      const removeConnection = Effect.fn("CatalogStore.removeConnection")((reference: ConnectionReference) =>
+        batch([
+          {
+            sql: "DELETE FROM tool WHERE owner = ? AND integration = ? AND connection = ?",
+            params: [reference.owner, reference.integration, reference.name]
+          },
+          {
+            sql: "DELETE FROM output_definition WHERE owner = ? AND integration = ? AND connection = ?",
+            params: [reference.owner, reference.integration, reference.name]
+          },
+          {
+            sql: "DELETE FROM event_type WHERE owner = ? AND integration = ? AND connection = ?",
+            params: [reference.owner, reference.integration, reference.name]
+          },
+          {
+            sql: "DELETE FROM connection WHERE owner = ? AND integration = ? AND name = ?",
+            params: [reference.owner, reference.integration, reference.name]
+          }
+        ])
       )
 
       const connectionKey = (reference: ConnectionReference): Array<SqlValue> => [
@@ -656,10 +619,7 @@ export class CatalogStore extends Context.Service<
         return yield* Effect.forEach(rows, decodeOAuthClientRow)
       })
 
-      const findOAuthClient = Effect.fn("CatalogStore.findOAuthClient")(function* (reference: {
-        readonly owner: ConnectionOwner
-        readonly slug: OAuthClientSlug
-      }) {
+      const findOAuthClient = Effect.fn("CatalogStore.findOAuthClient")(function* (reference: OAuthClientReference) {
         const rows = yield* database.query({
           sql: "SELECT * FROM oauth_client WHERE owner = ? AND slug = ?",
           params: [reference.owner, reference.slug]
@@ -669,16 +629,15 @@ export class CatalogStore extends Context.Service<
         return Option.some(yield* decodeOAuthClientRow(row))
       })
 
-      const removeOAuthClient = Effect.fn("CatalogStore.removeOAuthClient")(
-        (reference: { readonly owner: ConnectionOwner; readonly slug: OAuthClientSlug }) =>
-          write({
-            sql: "DELETE FROM oauth_client WHERE owner = ? AND slug = ?",
-            params: [reference.owner, reference.slug]
-          })
+      const removeOAuthClient = Effect.fn("CatalogStore.removeOAuthClient")((reference: OAuthClientReference) =>
+        write({
+          sql: "DELETE FROM oauth_client WHERE owner = ? AND slug = ?",
+          params: [reference.owner, reference.slug]
+        })
       )
 
       const requireReconnectThrough = Effect.fn("CatalogStore.requireReconnectThrough")(
-        (client: { readonly owner: ConnectionOwner; readonly slug: OAuthClientSlug }, reason: string) =>
+        (client: OAuthClientReference, reason: string) =>
           write({
             sql: `UPDATE connection SET reconnect_reason = ?
                    WHERE oauth_client_owner = ? AND oauth_client = ? AND reconnect_reason IS NULL`,
@@ -811,7 +770,7 @@ export class CatalogStore extends Context.Service<
         const listing = yield* decodeListingRow(row)
         const inputSchema = yield* parsedColumn(row, "input_schema", listing.address)
         const outputSchema = yield* parsedColumn(row, "output_schema", listing.address)
-        const shares = number(row, "output_shares") === 1
+        const shares = row["output_shares"] === 1
         return {
           ...listing,
           ...whenPresent("inputSchema", inputSchema),

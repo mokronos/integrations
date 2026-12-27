@@ -171,14 +171,7 @@ export const prepareFlow = Effect.fn("OAuth.prepareFlow")(function* (
   const setup = yield* oauthStep(
     "discover",
     `Could not discover how ${input.integration} authorizes`,
-    discoverOAuth({
-      ...whenPresent("discoveryUrl", oauth.discoveryUrl),
-      ...whenPresent("authorizationUrl", oauth.authorizationUrl),
-      ...whenPresent("tokenUrl", oauth.tokenUrl),
-      ...whenPresent("resource", oauth.resource),
-      ...whenPresent("scopes", oauth.scopes),
-      ...whenPresent("registrationEndpoint", oauth.registrationEndpoint)
-    })
+    discoverOAuth(oauth)
   )
   const suppliedSlug = gatewayOAuthClientSlug(input.integration, input.authMethod.template)
   const client = yield* Effect.gen(function* () {

@@ -27,7 +27,7 @@ import {
   type Json
 } from "@integragents/contracts"
 
-export interface CompiledOperation {
+interface CompiledOperation {
   readonly name: string
   readonly method: HttpMethodType
   readonly path: string

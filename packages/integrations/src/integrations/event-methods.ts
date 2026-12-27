@@ -10,13 +10,12 @@ import type {
   EventUnsubscribe
 } from "@integragents/contracts"
 import { CatalogStore } from "../catalog/store.ts"
-import type { ToolFilter } from "../catalog/store.ts"
+import type { ConnectionReference, ToolFilter } from "../catalog/store.ts"
 import type { StorageError } from "../errors.ts"
 import { McpClient } from "../mcp/client.ts"
 import type { McpCredential, McpServer } from "../mcp/client.ts"
 import { mcpCredential, requireMcpServer } from "./access.ts"
 import type { ConnectionAccess, IntegrationFailure } from "./access.ts"
-import type { ConnectionReference } from "./resource-methods.ts"
 
 /**
  * MCP Events on a connection: the event types its server listed, kept in the

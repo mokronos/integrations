@@ -1,21 +1,9 @@
 import { Effect, Option } from "effect"
-import type {
-  ConnectionName,
-  ConnectionOwner,
-  IntegrationSlug,
-  ResourceContents,
-  ResourceEntry,
-  SkillEntry
-} from "@integragents/contracts"
+import type { ResourceContents, ResourceEntry, SkillEntry } from "@integragents/contracts"
+import type { ConnectionReference } from "../catalog/store.ts"
 import { McpClient } from "../mcp/client.ts"
 import { mcpCredential, requireMcpServer } from "./access.ts"
 import type { ConnectionAccess, IntegrationFailure } from "./access.ts"
-
-export interface ConnectionReference {
-  readonly owner: ConnectionOwner
-  readonly integration: IntegrationSlug
-  readonly name: ConnectionName
-}
 
 /**
  * A connection's resources, read from its MCP server with the connection's

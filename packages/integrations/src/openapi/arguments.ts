@@ -2,7 +2,7 @@ import { Option } from "effect"
 import { isJsonObject, type Json } from "@integragents/contracts"
 import type { HttpCall } from "../tool.ts"
 
-export interface SplitArguments {
+interface SplitArguments {
   readonly parameters: Record<string, Json>
   readonly requestBody: Option.Option<Json>
   readonly unknown: ReadonlyArray<string>

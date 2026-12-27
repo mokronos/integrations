@@ -27,7 +27,7 @@ export type OperationInput =
       readonly required: boolean
     }
 
-export interface AssembledInputs {
+interface AssembledInputs {
   readonly properties: Record<string, Json>
   readonly required: ReadonlyArray<string>
   readonly locations: Record<string, ParameterLocation>

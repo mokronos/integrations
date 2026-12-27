@@ -33,7 +33,6 @@ const McpToolAnnotations = Schema.Struct({
   idempotentHint: Schema.optional(Schema.Boolean),
   openWorldHint: Schema.optional(Schema.Boolean)
 })
-export type McpToolAnnotations = typeof McpToolAnnotations.Type
 
 export const McpToolDefinition = Schema.Struct({
   name: Schema.String,
@@ -151,9 +150,7 @@ const refusalResult = (message: string): Json => ({
 
 const decodeEra = (endpoint: string, client: Client) =>
   Schema.decodeUnknownEffect(McpEra)(client.getProtocolEra()).pipe(
-    Effect.mapError(
-      (cause) => new McpError({ endpoint, reason: "protocol", detail: "the session negotiated no protocol era", cause })
-    )
+    Effect.mapError(unreadable(endpoint, "the session negotiated no protocol era"))
   )
 
 /** How long a server may take, connecting included, to say what it serves: a profile's listing waits for the slowest. */
@@ -253,15 +250,7 @@ export class McpClient extends Context.Service<
                 Option.fromNullishOr(freshness.ttlMs)
               )
               const tools = yield* decodeTools(listed.tools).pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new McpError({
-                      endpoint: server.endpoint,
-                      reason: "protocol",
-                      detail: "tools/list returned an unreadable tool",
-                      cause
-                    })
-                )
+                Effect.mapError(unreadable(server.endpoint, "tools/list returned an unreadable tool"))
               )
               const eventTypes = yield* listEventTypes(session, server.endpoint).pipe(
                 Effect.map(Option.some),
@@ -348,15 +337,7 @@ export class McpClient extends Context.Service<
                 ),
                 Effect.flatMap((result) =>
                   decodeJson(result).pipe(
-                    Effect.mapError(
-                      (cause) =>
-                        new McpError({
-                          endpoint: server.endpoint,
-                          reason: "protocol",
-                          detail: `tools/call ${tool} returned a non-JSON result`,
-                          cause
-                        })
-                    )
+                    Effect.mapError(unreadable(server.endpoint, `tools/call ${tool} returned a non-JSON result`))
                   )
                 ),
                 Effect.map((result) => callResultOf(result, session.declined))

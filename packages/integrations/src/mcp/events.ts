@@ -69,7 +69,7 @@ const WireOccurrence = Schema.Struct({
   cursor: Schema.optional(EventCursor),
   _meta: Schema.optional(ToolMeta)
 })
-export type WireOccurrence = typeof WireOccurrence.Type
+type WireOccurrence = typeof WireOccurrence.Type
 export const decodeWireOccurrence = Schema.decodeUnknownOption(WireOccurrence)
 
 const WirePollResult = Schema.Struct({

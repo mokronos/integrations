@@ -1,20 +1,18 @@
 import {
   Client,
-  InsufficientScopeError,
   ProtocolError,
   SdkError,
   SdkErrorCode,
   SdkHttpError,
   SSEClientTransport,
   SseError,
-  StreamableHTTPClientTransport,
-  UnauthorizedError
+  StreamableHTTPClientTransport
 } from "@modelcontextprotocol/client"
 import type { FetchLike, VersionNegotiationMode } from "@modelcontextprotocol/client"
 import { Clock, Context, Data, Duration, Effect, Exit, Option, Predicate, Schema, Scope } from "effect"
 import { McpError } from "../errors.ts"
 import type { McpFailureReason } from "../errors.ts"
-import { DestinationRefused, gatewayUserAgent } from "../egress/egress.ts"
+import { gatewayUserAgent } from "../egress/egress.ts"
 import { hostOf, refusedDestination, transportCode } from "../unreachable.ts"
 import { Base64 } from "effect/encoding"
 import {
@@ -173,7 +171,7 @@ const sessionFetch =
   }
 
 /** A JSON-RPC error the server answered with. */
-export interface RpcRefusal {
+interface RpcRefusal {
   readonly code: number
   readonly message: string
   readonly data: Option.Option<Json>
@@ -301,14 +299,11 @@ const classify =
       }
     }
     const none = new globalThis.Headers()
-    if (cause instanceof UnauthorizedError) return httpFailure(401, none, Option.none())
-    if (cause instanceof InsufficientScopeError) return scopeRefusal(403, scopesOf(cause.requiredScope))
     if (cause instanceof SdkHttpError) return httpFailure(cause.status, none, Option.none())
     if (cause instanceof SseError && cause.code !== undefined) return httpFailure(cause.code, none, Option.none())
     if ((cause instanceof SdkError && cause.code === SdkErrorCode.RequestTimeout) || isAbort(cause)) {
       return failure("timeout", "the server did not answer in time")
     }
-    if (cause instanceof DestinationRefused) return failure("network", cause.message)
     if (cause instanceof CrossOriginRequest) return failure("protocol", cause.message)
     return failure("protocol", `the server's answer was not usable MCP (${sdkName(cause)})`, {
       diagnostic: Option.some(sdkName(cause))

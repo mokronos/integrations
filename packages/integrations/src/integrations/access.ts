@@ -2,11 +2,11 @@ import { Effect, Option } from "effect"
 import { connectionAddress, InvalidInput, NotFound } from "@integragents/contracts"
 import { OAuthReconnectRequired } from "@integragents/contracts"
 import type { OAuthScopeRequired, ToolCallFailed, ToolGone } from "@integragents/contracts"
-import type { ConnectionName, ConnectionOwner, IntegrationSlug } from "@integragents/contracts"
+import type { IntegrationSlug } from "@integragents/contracts"
 import { findAuthMethod } from "../catalog/auth-methods.ts"
 import { OAuthClientSlug } from "../catalog/ids.ts"
 import { CatalogStore } from "../catalog/store.ts"
-import type { ConnectionRecord, IntegrationRecord } from "../catalog/store.ts"
+import type { ConnectionRecord, ConnectionReference, IntegrationRecord } from "../catalog/store.ts"
 import type { EventsRefused, InvocationError, McpError, OAuthError, SpecError, StorageError } from "../errors.ts"
 import type { HostToolError } from "../host-tools.ts"
 import type { McpCredential, McpServer } from "../mcp/client.ts"
@@ -67,11 +67,7 @@ export const connectionAccess = Effect.gen(function* () {
     })
   })
 
-  const requireConnection = Effect.fn("Integrations.requireConnection")(function* (reference: {
-    readonly owner: ConnectionOwner
-    readonly integration: IntegrationSlug
-    readonly name: ConnectionName
-  }) {
+  const requireConnection = Effect.fn("Integrations.requireConnection")(function* (reference: ConnectionReference) {
     const found = yield* store.listConnections({
       integration: reference.integration,
       owner: reference.owner,
@@ -104,17 +100,10 @@ export const connectionAccess = Effect.gen(function* () {
           `Connect it again.`
       })
     }
-    const placements = Option.match(method, {
-      onNone: () => [],
-      onSome: (found) => found.placements ?? []
-    })
-    const kind = Option.map(method, (found) => found.kind)
+    const { kind, placements = [] } = method.value
+    if (kind === "none") return Option.none<ResolvedCredential>()
 
-    if (Option.exists(kind, (value) => value === "none")) {
-      return Option.none<ResolvedCredential>()
-    }
-
-    if (Option.exists(kind, (value) => value === "oauth")) {
+    if (kind === "oauth") {
       const client = connection.oauthClient
       const clientOwner = connection.oauthClientOwner
       if (client === undefined || clientOwner === undefined) {

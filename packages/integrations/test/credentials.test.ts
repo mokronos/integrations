@@ -7,7 +7,7 @@ import {
   CredentialStore,
   oauthClientCredentialKey,
   readTokens,
-  writeTokens
+  encodeTokens
 } from "../src/storage/credentials.ts"
 import { createEncryption } from "../src/storage/encryption.ts"
 import { temporarySqlLayer } from "../src/runtime.ts"
@@ -62,12 +62,15 @@ describe("stored tokens", () => {
       const store = yield* CredentialStore
       const key = connectionCredentialKey("org.notes.primary")
 
-      yield* writeTokens(store, key, {
-        accessToken: "a1",
-        refreshToken: "r1",
-        expiresAt: 1000,
-        scope: "read"
-      })
+      yield* store.set(
+        key,
+        encodeTokens({
+          accessToken: "a1",
+          refreshToken: "r1",
+          expiresAt: 1000,
+          scope: "read"
+        })
+      )
       expect(Option.getOrNull(yield* readTokens(store, key))).toEqual({
         accessToken: "a1",
         refreshToken: "r1",
@@ -75,7 +78,7 @@ describe("stored tokens", () => {
         scope: "read"
       })
 
-      yield* writeTokens(store, key, { accessToken: "a2", refreshToken: "r2" })
+      yield* store.set(key, encodeTokens({ accessToken: "a2", refreshToken: "r2" }))
       expect(Option.getOrNull(yield* readTokens(store, key))).toEqual({ accessToken: "a2", refreshToken: "r2" })
     }).pipe(Effect.provide(CredentialStore.memoryLayer))
   )
