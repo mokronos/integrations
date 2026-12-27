@@ -277,6 +277,7 @@ export const setup = Effect.fnUntraced(function* (
     readonly errorCapture?: GatewayHandlerOptions["errorCapture"]
     /** Store methods that behave differently from the real ones, such as a write that fails. */
     readonly storeOverrides?: Partial<GatewayStore>
+    readonly maxBodyBytes?: number
   } = {}
 ) {
   const sql = yield* openDatabase(yield* temporaryDirectory("gateway-http-"))
@@ -329,6 +330,7 @@ export const setup = Effect.fnUntraced(function* (
     retentionDays: 30,
     ...whenPresent("reviewer", options.reviewer),
     ...whenPresent("errorCapture", options.errorCapture),
+    ...whenPresent("maxBodyBytes", options.maxBodyBytes),
     oauth: {
       start: options.oauthStart ?? (() => Effect.die(new Error("not used"))),
       provideClient: () => Effect.sync((): undefined => undefined),

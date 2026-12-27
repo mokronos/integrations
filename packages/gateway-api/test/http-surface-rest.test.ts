@@ -577,6 +577,61 @@ describe("gateway http surface", () => {
     }).pipe(Effect.provide(testServices))
   )
 
+  it.effect("answers a name it cannot use with a 400 that names the field", () =>
+    Effect.gen(function* () {
+      const { call } = yield* setup({ capabilities: ["provision_connections", "administer_gateway"] })
+      const refused = [
+        yield* call("POST", "/v1/connections", { body: { integration: "gmail", connection: "My Work" } }),
+        yield* call("POST", "/v1/connections/oauth", { body: { integration: "gmail", connection: "My Work" } }),
+        yield* call("POST", "/v1/integrations/discover", { body: { url: "https://a.example", connection: "My Work" } }),
+        yield* call("GET", "/v1/integrations/gmail/tools/sendEmail?connection=My%20Work"),
+        yield* call("POST", "/v1/integrations/discover", { body: { url: "https://a.example", slug: "My Service" } }),
+        yield* call("POST", "/v1/execute", { body: { alias: "org___gmail___work", tool: "" } }),
+        yield* call("GET", "/v1/audit?tool=")
+      ]
+
+      expect(refused.map(({ status, body }) => [status, body["_tag"], String(body["problem"]).split(":")[0]])).toEqual([
+        [400, "InvalidInput", "connection"],
+        [400, "InvalidInput", "connection"],
+        [400, "InvalidInput", "connection"],
+        [400, "InvalidInput", "connection"],
+        [400, "InvalidInput", "slug"],
+        [400, "InvalidInput", "tool"],
+        [400, "InvalidInput", "tool"]
+      ])
+      expect(refused[0]?.body["message"]).toContain("lowercase letters and digits")
+    }).pipe(Effect.provide(testServices))
+  )
+
+  it.effect("stops reading a body past the limit when the request does not declare its length", () =>
+    Effect.gen(function* () {
+      const { handle, key, store } = yield* setup({ capabilities: ["administer_gateway"], maxBodyBytes: 64 })
+      const pulled: Array<number> = []
+      const body = new ReadableStream<Uint8Array>({
+        pull: (controller) => {
+          pulled.push(1)
+          controller.enqueue(new TextEncoder().encode(pulled.length === 1 ? '{"name":"' : "x".repeat(32)))
+          if (pulled.length === 100) controller.close()
+        }
+      })
+
+      const response = yield* Effect.promise(() =>
+        handle(
+          new Request("http://gateway.test/v1/profiles", {
+            method: "POST",
+            headers: { "content-type": "application/json", authorization: `Bearer ${key.secret}` },
+            body
+          })
+        )
+      )
+
+      expect(response.status).toBe(413)
+      expect(yield* Effect.promise(() => response.json())).toMatchObject({ _tag: "PayloadTooLarge", limitBytes: 64 })
+      expect(pulled.length).toBeLessThan(100)
+      expect(yield* store.listProfiles(defaultTenantId)).toHaveLength(1)
+    }).pipe(Effect.provide(testServices))
+  )
+
   it.effect("provisioning does not imply gateway administration", () =>
     Effect.gen(function* () {
       const { call, profile } = yield* setup({ capabilities: ["provision_connections"] })

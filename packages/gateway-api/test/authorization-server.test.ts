@@ -100,6 +100,32 @@ const cimdAuthorization = (clientIdentifier: string) =>
   })
 
 describe("MCP OAuth authorization server", () => {
+  it.effect("stops reading an oversized body on every endpoint that takes one, declared or not", () =>
+    Effect.gen(function* () {
+      const gateway = yield* setup()
+      const chunk = new Uint8Array(16 * 1024).fill(97)
+      for (const path of ["/oauth/register", "/oauth/token", "/oauth/device_authorization"]) {
+        let pulled = 0
+        const endless = new ReadableStream<Uint8Array>({
+          pull: (controller) => {
+            pulled += 1
+            controller.enqueue(chunk)
+            if (pulled === 100) controller.close()
+          }
+        })
+        const streamed = yield* request(gateway.handle, path, { method: "POST", body: endless })
+        const declared = yield* request(gateway.handle, path, {
+          method: "POST",
+          headers: { "content-length": String(65 * 1024) },
+          body: "a".repeat(65 * 1024)
+        })
+        expect({ path, status: [streamed.status, declared.status] }).toEqual({ path, status: [413, 413] })
+        expect(pulled).toBeLessThan(100)
+      }
+      yield* Effect.promise(() => gateway.dispose())
+    }).pipe(Effect.provide(testServices))
+  )
+
   it.effect("never fetches client metadata from a private address", () =>
     Effect.gen(function* () {
       const fetched: Array<string> = []

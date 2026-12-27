@@ -1,4 +1,4 @@
-import { whenPresent, webCryptoLayer, type CryptoServices } from "@integragents/contracts"
+import { PayloadTooLarge, whenPresent, webCryptoLayer, type CryptoServices } from "@integragents/contracts"
 import type { OAuthGrantId, Profile } from "@integragents/contracts"
 import {
   newOAuthAccessToken,
@@ -45,6 +45,10 @@ class OAuthClientMetadataError extends Schema.TaggedError<OAuthClientMetadataErr
   message: Schema.String
 }) {}
 
+class RequestBodyUnreadable extends Schema.TaggedError<RequestBodyUnreadable>()("RequestBodyUnreadable", {
+  cause: Schema.Defect()
+}) {}
+
 type OAuthRuntime = ManagedRuntime.ManagedRuntime<HttpClient.HttpClient | CryptoServices, never>
 
 const json = <A>(body: A, status = 200, headers: HeadersInit = {}): Response =>
@@ -88,25 +92,35 @@ const validCimdIdentifier = (value: string): URL | undefined => {
   return url === undefined || url.pathname === "/" ? undefined : url
 }
 
-const maxMetadataBytes = 64 * 1024
+const maxBodyBytes = 64 * 1024
 
-/** The body, refused once it passes `maxMetadataBytes` whatever content-length claimed. */
-const cappedText = (response: HttpClientResponse.HttpClientResponse) =>
+/** The body, refused once it passes `maxBodyBytes` whatever content-length claimed. */
+const cappedText = <E>(body: Stream.Stream<Uint8Array, E>) =>
   Effect.suspend(() => {
     const decoder = new TextDecoder()
-    return response.stream.pipe(
+    return body.pipe(
       Stream.runFoldEffect(
         () => ({ size: 0, text: "" }),
         (read, chunk) => {
           const size = read.size + chunk.length
-          return size > maxMetadataBytes
-            ? Effect.fail(new OAuthClientMetadataError({ message: "Client metadata is too large" }))
+          return size > maxBodyBytes
+            ? Effect.fail(new PayloadTooLarge({ limitBytes: maxBodyBytes }))
             : Effect.succeed({ size, text: read.text + decoder.decode(chunk, { stream: true }) })
         }
       ),
       Effect.map(({ text }) => text + decoder.decode())
     )
   })
+
+const requestText = ({ body }: Request) =>
+  body === null
+    ? Effect.succeed("")
+    : cappedText(
+        Stream.fromReadableStream({
+          evaluate: () => body,
+          onError: (cause) => new RequestBodyUnreadable({ cause })
+        })
+      )
 
 const decodeClientMetadata = Schema.decodeUnknownEffect(Schema.fromJsonString(ClientMetadata))
 
@@ -276,15 +290,13 @@ export const createMcpOAuthHandler = (options: {
       const cimdUrl = validCimdIdentifier(clientIdentifier)
       if (cimdUrl === undefined) return yield* store.findOAuthApplication(clientIdentifier)
       const http = yield* HttpClient.HttpClient
-      const metadata = yield* http
-        .get(cimdUrl)
-        .pipe(
-          Effect.flatMap(HttpClientResponse.filterStatusOk),
-          Effect.flatMap(cappedText),
-          Effect.flatMap(decodeClientMetadata),
-          Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
-          Effect.timeout("5 seconds")
-        )
+      const metadata = yield* http.get(cimdUrl).pipe(
+        Effect.flatMap(HttpClientResponse.filterStatusOk),
+        Effect.flatMap(({ stream }) => cappedText(stream)),
+        Effect.flatMap(decodeClientMetadata),
+        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+        Effect.timeout("5 seconds")
+      )
       if (metadata.client_id !== clientIdentifier || !safeMetadata(metadata)) {
         return yield* new OAuthClientMetadataError({
           message: "Client metadata is not valid for this authorization server"
@@ -327,11 +339,7 @@ export const createMcpOAuthHandler = (options: {
 
   const register = (request: Request) =>
     Effect.gen(function* () {
-      const declared = Number(request.headers.get("content-length") ?? 0)
-      if (declared > 64 * 1024) return oauthError("invalid_client_metadata", "Registration is too large", 413)
-      const text = yield* Effect.promise(() => request.text())
-      if (text.length > 64 * 1024) return oauthError("invalid_client_metadata", "Registration is too large", 413)
-      const decoded = Schema.decodeUnknownExit(Schema.fromJsonString(DcrMetadata))(text)
+      const decoded = Schema.decodeUnknownExit(Schema.fromJsonString(DcrMetadata))(yield* requestText(request))
       if (Exit.isFailure(decoded) || !safeMetadata(decoded.value)) {
         return oauthError("invalid_client_metadata", "Client metadata is not valid")
       }
@@ -401,7 +409,7 @@ export const createMcpOAuthHandler = (options: {
   const deviceAuthorization = (request: Request) =>
     Effect.gen(function* () {
       if (issuer === undefined) return oauthError("server_error", "OAuth is unavailable", 503)
-      const form = new URLSearchParams(yield* Effect.promise(() => request.text()))
+      const form = new URLSearchParams(yield* requestText(request))
       const requestedResource = form.get("resource")
       if (!servedResource(requestedResource))
         return oauthError("invalid_target", "The resource must identify this gateway's MCP server or API")
@@ -545,11 +553,7 @@ export const createMcpOAuthHandler = (options: {
   const token = (request: Request) =>
     Effect.gen(function* () {
       if (resource === undefined) return oauthError("server_error", "OAuth is unavailable", 503)
-      const declared = Number(request.headers.get("content-length") ?? 0)
-      if (declared > 64 * 1024) return oauthError("invalid_request", "Token request is too large", 413)
-      const text = yield* Effect.promise(() => request.text())
-      if (text.length > 64 * 1024) return oauthError("invalid_request", "Token request is too large", 413)
-      const form = new URLSearchParams(text)
+      const form = new URLSearchParams(yield* requestText(request))
       const clientIdentifier = form.get("client_id")
       const requestedResource = form.get("resource")
       if (clientIdentifier === null || !servedResource(requestedResource))
@@ -589,6 +593,10 @@ export const createMcpOAuthHandler = (options: {
   ): Promise<Response> =>
     runtime.runPromise(
       effect.pipe(
+        Effect.catchIf(
+          (error) => error instanceof PayloadTooLarge,
+          (error) => Effect.succeed(oauthError("invalid_request", error.message, 413))
+        ),
         Effect.tapCause((cause) => Effect.logWarning(`MCP OAuth ${endpoint} failed`, cause)),
         Effect.catchCause(() =>
           Effect.succeed(oauthError("server_error", "The authorization server could not complete the request", 500))
