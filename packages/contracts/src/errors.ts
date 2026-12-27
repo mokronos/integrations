@@ -180,7 +180,7 @@ export class ApprovalConflict extends Schema.TaggedError<ApprovalConflict>()(
       case "expired":
         return `${approval} expired`
       case "unauthorized":
-        return `${approval} is no longer authorized: its profile no longer enables the tool`
+        return `${approval} is no longer authorized: its profile may no longer make this call`
       case "none-waiting":
         return "None of these calls is still waiting for a decision"
       case "mixed":
