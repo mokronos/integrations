@@ -87,6 +87,12 @@ export const fromInvocationError = (
         problem: failure.detail,
         issues: argumentIssues(failure.arguments, "is required")
       })
+    case "invalid_argument":
+      return new InvalidInput({
+        field: "arguments",
+        problem: failure.detail,
+        issues: argumentIssues(failure.arguments, "cannot be used in the path")
+      })
     case "network":
     case "timeout":
     case "tool_error":

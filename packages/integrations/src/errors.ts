@@ -9,6 +9,7 @@ export class StorageError extends Schema.TaggedError<StorageError>()("StorageErr
 export const InvocationFailure = Schema.Literals([
   "unknown_argument",
   "missing_argument",
+  "invalid_argument",
   "network",
   "timeout",
   "upstream_status",
@@ -21,7 +22,7 @@ export class InvocationError extends Schema.TaggedError<InvocationError>()("Invo
   code: InvocationFailure,
   detail: Schema.String,
   status: Schema.optional(Schema.Number),
-  /** The arguments a `unknown_argument` or `missing_argument` failure is about. */
+  /** The arguments an `unknown_argument`, `missing_argument` or `invalid_argument` failure is about. */
   arguments: Schema.optional(Schema.Array(Schema.String)),
   /** The upstream's JSON error body, when it is small enough to pass on whole. */
   upstreamError: Schema.optional(Schema.Json)
