@@ -8,7 +8,7 @@ import { HttpMethod } from "@integragents/contracts"
 import type { HttpMethod as HttpMethodType, ParameterLocation as ParameterLocationType } from "@integragents/contracts"
 import { OpenApiPreview } from "@integragents/contracts"
 import { completeWith, definitionPointer, referenceReader } from "../definitions.ts"
-import type { CallParameter } from "../tool.ts"
+import type { CallParameter, FieldEncoding } from "../tool.ts"
 import { adaptInputs, type AdaptationContext } from "./adaptations/index.ts"
 import {
   assembleInputs,
@@ -42,6 +42,7 @@ export interface CompiledOperation {
   readonly bodyProperty: Option.Option<string>
   readonly parameters: ReadonlyArray<CallParameter>
   readonly contentType: Option.Option<string>
+  readonly encoding: Option.Option<Readonly<Record<string, FieldEncoding>>>
   /**
    * Set when the document gives this operation a base of its own, which
    * OpenAPI allows on the operation and the path item. Google's APIs need it:
@@ -298,6 +299,24 @@ const compileParameters = (operation: Operation): ReadonlyArray<WireParameter> =
     ]
   })
 
+const DeclaredEncoding = Schema.Struct({
+  style: Schema.optional(Schema.String),
+  explode: Schema.optional(Schema.Boolean)
+})
+
+/** The fields of the request body with an encoding that says more than their content type. */
+const compileEncoding = (operation: Operation): Option.Option<Readonly<Record<string, FieldEncoding>>> => {
+  const body = operation.getRequestBody(operation.getContentType())
+  if (body === false) return Option.none()
+  const fields = Object.entries(body.mediaTypeObject.encoding ?? {}).flatMap(([name, value]) => {
+    const declared = Option.getOrUndefined(Schema.decodeUnknownOption(DeclaredEncoding)(value))
+    if (declared === undefined || (declared.style === undefined && declared.explode === undefined)) return []
+    const style = declared.style ?? "form"
+    return [[name, { style, explode: declared.explode ?? defaultExplode(style) }] as const]
+  })
+  return fields.length === 0 ? Option.none() : Option.some(Object.fromEntries(fields))
+}
+
 const compileOperation = (
   method: HttpMethodType,
   path: string,
@@ -329,6 +348,7 @@ const compileOperation = (
     bodyProperty: assembled.bodyProperty,
     parameters: assembled.parameters,
     contentType: operation.hasRequestBody() ? Option.fromNullishOr(operation.getContentType()) : Option.none(),
+    encoding: compileEncoding(operation),
     server
   }
 }

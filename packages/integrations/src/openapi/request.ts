@@ -1,7 +1,7 @@
 import { Option, Schema } from "effect"
 import type { HttpMethod } from "effect/http"
 import { blobHandleKey, BlobRef, isJsonObject, isJsonString, type BlobId, type Json } from "@integragents/contracts"
-import type { CallParameter, HttpCall, HttpMethod as CallMethod } from "../tool.ts"
+import type { CallParameter, FieldEncoding, HttpCall, HttpMethod as CallMethod } from "../tool.ts"
 
 export type RequestBody =
   | { readonly kind: "text"; readonly value: string }
@@ -47,8 +47,17 @@ const delimiter = (style: string): string => {
   }
 }
 
-const queryPairs = (parameter: CallParameter, value: Json): ReadonlyArray<readonly [string, string]> => {
-  const { name, style, explode } = parameter
+const bracketedPairs = (name: string, value: Json): ReadonlyArray<readonly [string, string]> =>
+  Array.isArray(value) || isJsonObject(value)
+    ? Object.entries(value).flatMap(([key, entry]) => bracketedPairs(`${name}[${key}]`, entry))
+    : [[name, scalar(value)]]
+
+const formPairs = (
+  name: string,
+  { style, explode }: FieldEncoding,
+  value: Json
+): ReadonlyArray<readonly [string, string]> => {
+  if (style === "deepObject") return bracketedPairs(name, value)
 
   if (Array.isArray(value)) {
     return explode
@@ -58,9 +67,6 @@ const queryPairs = (parameter: CallParameter, value: Json): ReadonlyArray<readon
 
   if (isJsonObject(value)) {
     const entries = entriesOf(value)
-    if (style === "deepObject") {
-      return entries.map(([key, entry]) => [`${name}[${key}]`, scalar(entry)] as const)
-    }
     if (explode) {
       return entries.map(([key, entry]) => [key, scalar(entry)] as const)
     }
@@ -116,6 +122,13 @@ const jsonContentType = /^application\/(?:[\w.+-]+\+)?json\b/i
 
 const decodeBlobRef = Schema.decodeUnknownOption(BlobRef)
 
+const repeated: FieldEncoding = { style: "form", explode: true }
+
+const bodyFieldPairs = (call: HttpCall, name: string, value: Json): ReadonlyArray<readonly [string, string]> => {
+  const encoding = call.encoding?.[name] ?? (Array.isArray(value) ? repeated : undefined)
+  return encoding === undefined ? [[name, scalar(value)]] : formPairs(name, encoding, value)
+}
+
 const encodeBody = (call: HttpCall, body: Json): Option.Option<RequestBody> => {
   const referenced = decodeBlobRef(body)
   if (Option.isSome(referenced)) {
@@ -124,7 +137,9 @@ const encodeBody = (call: HttpCall, body: Json): Option.Option<RequestBody> => {
   const contentType = call.contentType ?? "application/json"
   if (/^application\/x-www-form-urlencoded\b/i.test(contentType)) {
     const encoded = new URLSearchParams()
-    for (const [key, value] of entriesOf(body)) encoded.append(key, scalar(value))
+    for (const [field, value] of entriesOf(body)) {
+      for (const [key, rendered] of bodyFieldPairs(call, field, value)) encoded.append(key, rendered)
+    }
     return Option.some({ kind: "text", value: encoded.toString() })
   }
   if (jsonContentType.test(contentType)) {
@@ -184,7 +199,7 @@ export const buildRequest = (options: BuildRequestOptions): BuiltRequest => {
       case "path":
         break
       case "query":
-        for (const [key, rendered] of queryPairs(parameter, value)) {
+        for (const [key, rendered] of formPairs(parameter.name, parameter, value)) {
           query.append(key, rendered)
         }
         break
