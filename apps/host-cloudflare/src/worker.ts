@@ -82,9 +82,9 @@ export default GatewayWorker.make(
   Effect.gen(function* () {
     const gateways = yield* Gateway
     const gateway = () => gateways.getByName("gateway")
-    yield* Cloudflare.Workers.cron("*/5 * * * *", () =>
+    yield* Cloudflare.Workers.cron("*/5 * * * *", ({ scheduledTime }) =>
       gateway()
-        .maintain()
+        .maintain(scheduledTime)
         .pipe(Effect.tapCause((cause) => Effect.logError("Scheduled maintenance failed", cause)))
     )
     return {

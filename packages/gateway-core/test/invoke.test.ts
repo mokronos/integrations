@@ -478,6 +478,33 @@ describe("a call whose execution was interrupted", () => {
       expect(seen).toEqual([])
     }).pipe(Effect.provide(hostLayer(seen)))
   })
+
+  it.effect("is settled as unknown also when it ran again on an answer, after its question was collected", () =>
+    Effect.gen(function* () {
+      const { store, invoke } = yield* harness({ decision: "require_approval" })
+      const asking = yield* invoke("deploy")
+      if (asking.status !== "pending") return yield* Effect.die("expected pending")
+      const call = { tenantId: defaultTenantId, id: asking.approvalId }
+      yield* store.claimApproval({ ...call, decidedBy: "ann" })
+      yield* store.settleApproval({
+        ...call,
+        status: "approved",
+        decidedBy: "ann",
+        result: null,
+        error: null,
+        question: { inputRequests: {}, requestState: "where to" }
+      })
+      yield* store.collectApproval(defaultTenantId, asking.approvalId)
+      yield* store.resumeApproval({ ...call, requestState: "where to" })
+      yield* TestClock.adjust("70 minutes")
+
+      const report = yield* runMaintenance(store, unusedBlobs, undefined, { executionLease: "1 hour" })
+
+      expect(report.interruptedApprovals).toBe(1)
+      const settled = yield* store.getApproval(defaultTenantId, asking.approvalId)
+      expect([settled?.status, settled?.error]).toEqual(["approved", expect.stringContaining("outcome unknown")])
+    }).pipe(Effect.provide(hostLayer([])))
+  )
 })
 
 describe("a maintenance sweep", () => {

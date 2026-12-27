@@ -52,14 +52,17 @@ export class Gateway extends Cloudflare.DurableObject<Gateway>()(
           yield* state.waitUntil(Effect.promise(() => service.flushTelemetry()))
           return HttpServerResponse.fromWeb(response)
         }),
-        maintain: () =>
-          runMaintenance(service.store, service.blobs).pipe(
-            Effect.andThen(
-              deliverDueApprovalNotifications({
-                store: service.store,
-                dashboardUrl: env.INTEGRATIONS_PUBLIC_URL
-              })
-            ),
+        /** A whole sweep reads whole tables, and Cloudflare counts every row: only an hour's first tick makes one. */
+        maintain: (scheduledTime: number) =>
+          Effect.gen(function* () {
+            const at = new Date(scheduledTime)
+            if (at.getUTCMinutes() < 5) yield* runMaintenance(service.store, service.blobs, at)
+            else yield* service.store.expireApprovals(at).pipe(Effect.withTracerEnabled(false))
+            yield* deliverDueApprovalNotifications({
+              store: service.store,
+              dashboardUrl: env.INTEGRATIONS_PUBLIC_URL
+            })
+          }).pipe(
             Effect.withSpan("Maintenance.scheduled"),
             Effect.provide(Layer.merge(service.egress, service.telemetry)),
             Effect.ensuring(Effect.promise(() => service.flushTelemetry())),

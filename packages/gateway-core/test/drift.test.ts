@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest"
+import { describe, expect, it, vi } from "@effect/vitest"
 import { Clock, Context, Effect, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import { PositiveInt, ToolAddress, whenPresent } from "@integragents/contracts"
@@ -19,7 +19,7 @@ import {
 } from "../src/index.ts"
 import type { ConnectionRef, GatewayStore, ToolCatalogReader, ToolSnapshot } from "../src/index.ts"
 import { BlobStore } from "@integragents/integrations"
-import { gatewayStore, testServices } from "./fixtures.ts"
+import { gatewayStore, openDatabase, storeOn, temporaryDirectory, testServices } from "./fixtures.ts"
 
 const store = gatewayStore("gateway-drift-")
 
@@ -236,6 +236,21 @@ describe("gateway maintenance", () => {
 
       expect((yield* maintain(gateway)).expiredApprovals).toBe(1)
       expect((yield* gateway.getApproval(defaultTenantId, frozen.id))?.status).toBe("expired")
+    }).pipe(Effect.provide(testServices))
+  )
+
+  it.effect("looks for approvals to expire among the uncollected ones, not all there ever were", () =>
+    Effect.gen(function* () {
+      const sql = yield* Effect.flatMap(temporaryDirectory("gateway-drift-"), openDatabase)
+      const gateway = yield* storeOn(sql)
+      const statements = vi.spyOn(sql, "unsafe")
+
+      yield* gateway.expireApprovals(new Date())
+
+      const [query = "", args = []] = statements.mock.calls[0] ?? []
+      expect(yield* sql.unsafe(`EXPLAIN QUERY PLAN ${query}`, args)).toEqual([
+        expect.objectContaining({ detail: expect.stringContaining("gateway_pending_approval_retry") })
+      ])
     }).pipe(Effect.provide(testServices))
   )
 
