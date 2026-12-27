@@ -562,7 +562,10 @@ describe("gateway http surface", () => {
 
   it.effect("answers a call held for approval as a task the client polls, approves, and collects", () =>
     Effect.gen(function* () {
-      const { handle, key, calls, store } = yield* setup({ decision: "require_approval" })
+      const { handle, key, calls, store } = yield* setup({
+        decision: "require_approval",
+        described: { outputSchema: { type: "object", properties: { ok: { type: "boolean" } } } }
+      })
       const send = rawMcp(handle, key.secret, {
         elicitation: { form: {} },
         extensions: { "io.modelcontextprotocol/tasks": {} }

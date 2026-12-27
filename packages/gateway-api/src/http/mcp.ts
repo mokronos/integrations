@@ -275,7 +275,8 @@ const taskReply = (caller: McpCaller, approvalId: ApprovalId) =>
     const approval = yield* findProfileApproval(caller.profile, approvalId)
     if (approval === undefined) return yield* new NotFound({ resource: "approval", id: approvalId })
     const task = yield* taskOf(caller, approval)
-    return { content: [], ...task, resultType: "task" } satisfies ToolReply
+    // The SDK refuses a reply without structured content from a tool that declares an output schema.
+    return { content: [], structuredContent: {}, ...task, resultType: "task" } satisfies ToolReply
   })
 
 const replyOf = (
