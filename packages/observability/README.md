@@ -57,7 +57,7 @@ jq -c 'select(.name | startswith("http.server")) | select(.events | length > 0) 
 jq -s -c 'sort_by(-.durationMs) | .[0:10][] | {name, durationMs, traceId}' gateway.trace.ndjson
 
 # Tool invocations with their policy decision and outcome
-jq -c 'select(.name == "Invocation.settle") | .attributes' gateway.trace.ndjson | tail
+jq -c 'select(.name == "Invocation.invokeAsProfile") | .attributes' gateway.trace.ndjson | tail
 ```
 
 ## Configuration
@@ -87,7 +87,7 @@ Grafana is then at <http://localhost:3000>: Tempo has the traces and Loki the lo
 
 ## Adding spans and logs
 
-- **Name spans `Service.method`**, e.g. `Invocation.settle` or `GatewayStore.listClients`, with `Effect.fn("Service.method")`. HTTP spans are named by Effect (`http.server POST`, `http.client GET`).
+- **Name spans `Service.method`**, e.g. `Invocation.invokeAsProfile` or `GatewayStore.listClients`, with `Effect.fn("Service.method")`. HTTP spans are named by Effect (`http.server POST`, `http.client GET`).
 - **Put spans at boundaries**, not around every helper. Boundaries here are API and MCP entry points, store calls, upstream calls, and CLI commands.
 - **Attach identifiers as attributes** with `Effect.annotateCurrentSpan`, using dotted keys such as `profile.id`, `tool.alias`, `connection.integration` and `invocation.outcome`. Never attach secrets or argument values. Attributes under `http.`, `url.`, `server.`, `client.`, `user_agent.` and `network.` are dropped unless allowlisted in `src/span-attributes.ts`, so the full URL, query string, and headers never leave the process.
 - **Log with `Effect.logInfo` / `logWarning` / `logError` inside the span it belongs to**, so the log reaches the trace file. Put the error's tag in `Effect.annotateLogs({ "error.tag": … })`.

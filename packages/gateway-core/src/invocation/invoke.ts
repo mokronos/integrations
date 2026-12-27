@@ -19,7 +19,6 @@ import type {
   ApprovalId,
   Authorized,
   CallOrigin,
-  Authorization,
   PendingApproval,
   Profile,
   ProfileId,
@@ -268,106 +267,6 @@ const freezeOrCollect = Effect.fn("Invocation.freezeOrCollect")(function* (
   }
   return outcome
 })
-
-const settle = Effect.fn("Invocation.settle")(
-  function* (
-    dependencies: InvokeDependencies,
-    tenantId: TenantId,
-    authorization: Authorization,
-    input: {
-      readonly alias: string
-      readonly tool: ToolName
-      readonly arguments: Json
-      readonly origin: CallOrigin
-      readonly profileId: ProfileId | null
-      readonly interaction?: Interaction
-      readonly idempotencyKey?: IdempotencyKey
-    }
-  ): Effect.fn.Return<InvocationOutcome, GatewayStoreError | StorageError, CryptoServices | HttpClient.HttpClient> {
-    const { store, integrations } = dependencies
-    const interaction = input.interaction ?? noInteraction
-    yield* Effect.annotateCurrentSpan({ "tool.alias": input.alias, "tool.name": input.tool })
-    if (authorization.status === "authorized") {
-      yield* Effect.annotateCurrentSpan({
-        "connection.integration": authorization.connection.integration,
-        "connection.name": authorization.connection.name,
-        "tool.decision": authorization.decision
-      })
-    }
-    const running: RunDependencies = {
-      ...dependencies,
-      retentionDays: dependencies.argumentRetentionDays ?? defaultArgumentRetentionDays
-    }
-
-    if (authorization.status !== "authorized") {
-      const reason = authorization.message
-      yield* store.recordAudit({
-        tenantId,
-        id: yield* newAuditId,
-        profileId: input.profileId,
-        caller: input.origin.caller,
-        authorizedBySubjectId: input.origin.authorizedBy,
-        alias: input.alias,
-        tool: input.tool,
-        connection: null,
-        decision: null,
-        outcome: "denied",
-        message: reason
-      })
-      return { status: "denied", reason }
-    }
-
-    if (interaction.answer !== undefined) {
-      return yield* continueRound(running, authorization, {
-        arguments: input.arguments,
-        origin: input.origin,
-        relay: interaction.relay,
-        answer: interaction.answer
-      })
-    }
-
-    const invalid = yield* checkArguments(integrations, authorization, input.arguments)
-    if (invalid !== undefined) return invalid
-
-    const missing = yield* missingUserConnection(dependencies, authorization)
-    if (missing !== undefined) return missing
-
-    const decide = (idempotencyKey: IdempotencyKey | undefined) =>
-      Effect.flatMap(run(idempotencyKey), (outcome) => stepUpScopes(dependencies, authorization, outcome))
-    const run = (idempotencyKey: IdempotencyKey | undefined) =>
-      authorization.decision === "require_approval"
-        ? freezeOrCollect(running, authorization, input.arguments, input.origin, interaction.relay, idempotencyKey)
-        : executeAuthorized(running, authorization, input.arguments, input.origin, {
-            relay: interaction.relay,
-            ...whenPresent("idempotencyKey", idempotencyKey)
-          })
-
-    const key = input.idempotencyKey
-    if (key === undefined) return yield* decide(undefined)
-    yield* Effect.annotateCurrentSpan("invocation.idempotency_key", key)
-    const keyed = { tenantId: authorization.profile.tenantId, profileId: authorization.profile.id, key }
-    const earlier = yield* store.claimInvocationKey({
-      ...keyed,
-      call: {
-        alias: authorization.alias,
-        tool: authorization.profileTool.tool,
-        subject: authorization.subject,
-        arguments: input.arguments
-      }
-    })
-    if (earlier !== undefined) {
-      return yield* replayKeyed(running, authorization, earlier, {
-        arguments: input.arguments,
-        origin: input.origin,
-        relay: interaction.relay
-      })
-    }
-    const outcome = yield* decide(key)
-    yield* rememberKeyed(store, keyed, outcome).pipe(savingOutcome(authorization.profileTool.tool, outcome))
-    return outcome
-  },
-  Effect.tap((outcome) => Effect.annotateCurrentSpan("invocation.outcome", outcome.status))
-)
 
 /**
  * What a keyed call is remembered as. A call that waits is remembered by its
@@ -640,23 +539,103 @@ const stepUpScopes = Effect.fn("Invocation.stepUpScopes")(function* (
  * An invocation on behalf of a profile the host already identified: the same
  * decision, approval, and audit path, with no key to present or check.
  */
-export const invokeAsProfile = Effect.fn("Invocation.invokeAsProfile")(function* (
-  dependencies: InvokeDependencies,
-  input: {
-    readonly profile: Profile
-    readonly origin: CallOrigin
-    readonly alias: string
-    readonly tool: ToolName
-    readonly arguments: Json
-    readonly subject?: SubjectId
-    readonly interaction?: Interaction
-    /** Ignored when `interaction` answers a round of input. */
-    readonly idempotencyKey?: IdempotencyKey
-  }
-): Effect.fn.Return<InvocationOutcome, GatewayStoreError | StorageError, CryptoServices | HttpClient.HttpClient> {
-  const authorization = yield* authorizeProfileInvocation(dependencies.store, input.profile, input)
-  return yield* settle(dependencies, input.profile.tenantId, authorization, {
-    ...input,
-    profileId: input.profile.id
-  })
-})
+export const invokeAsProfile = Effect.fn("Invocation.invokeAsProfile")(
+  function* (
+    dependencies: InvokeDependencies,
+    input: {
+      readonly profile: Profile
+      readonly origin: CallOrigin
+      readonly alias: string
+      readonly tool: ToolName
+      readonly arguments: Json
+      readonly subject?: SubjectId
+      readonly interaction?: Interaction
+      /** Ignored when `interaction` answers a round of input. */
+      readonly idempotencyKey?: IdempotencyKey
+    }
+  ): Effect.fn.Return<InvocationOutcome, GatewayStoreError | StorageError, CryptoServices | HttpClient.HttpClient> {
+    const { store, integrations } = dependencies
+    const authorization = yield* authorizeProfileInvocation(store, input.profile, input)
+    const interaction = input.interaction ?? noInteraction
+    yield* Effect.annotateCurrentSpan({ "tool.alias": input.alias, "tool.name": input.tool })
+    if (authorization.status === "authorized") {
+      yield* Effect.annotateCurrentSpan({
+        "connection.integration": authorization.connection.integration,
+        "connection.name": authorization.connection.name,
+        "tool.decision": authorization.decision
+      })
+    }
+    const running: RunDependencies = {
+      ...dependencies,
+      retentionDays: dependencies.argumentRetentionDays ?? defaultArgumentRetentionDays
+    }
+
+    if (authorization.status !== "authorized") {
+      const reason = authorization.message
+      yield* store.recordAudit({
+        tenantId: input.profile.tenantId,
+        id: yield* newAuditId,
+        profileId: input.profile.id,
+        caller: input.origin.caller,
+        authorizedBySubjectId: input.origin.authorizedBy,
+        alias: input.alias,
+        tool: input.tool,
+        connection: null,
+        decision: null,
+        outcome: "denied",
+        message: reason
+      })
+      return { status: "denied", reason }
+    }
+
+    if (interaction.answer !== undefined) {
+      return yield* continueRound(running, authorization, {
+        arguments: input.arguments,
+        origin: input.origin,
+        relay: interaction.relay,
+        answer: interaction.answer
+      })
+    }
+
+    const invalid = yield* checkArguments(integrations, authorization, input.arguments)
+    if (invalid !== undefined) return invalid
+
+    const missing = yield* missingUserConnection(dependencies, authorization)
+    if (missing !== undefined) return missing
+
+    const decide = (idempotencyKey: IdempotencyKey | undefined) =>
+      Effect.flatMap(run(idempotencyKey), (outcome) => stepUpScopes(dependencies, authorization, outcome))
+    const run = (idempotencyKey: IdempotencyKey | undefined) =>
+      authorization.decision === "require_approval"
+        ? freezeOrCollect(running, authorization, input.arguments, input.origin, interaction.relay, idempotencyKey)
+        : executeAuthorized(running, authorization, input.arguments, input.origin, {
+            relay: interaction.relay,
+            ...whenPresent("idempotencyKey", idempotencyKey)
+          })
+
+    const key = input.idempotencyKey
+    if (key === undefined) return yield* decide(undefined)
+    yield* Effect.annotateCurrentSpan("invocation.idempotency_key", key)
+    const keyed = { tenantId: authorization.profile.tenantId, profileId: authorization.profile.id, key }
+    const earlier = yield* store.claimInvocationKey({
+      ...keyed,
+      call: {
+        alias: authorization.alias,
+        tool: authorization.profileTool.tool,
+        subject: authorization.subject,
+        arguments: input.arguments
+      }
+    })
+    if (earlier !== undefined) {
+      return yield* replayKeyed(running, authorization, earlier, {
+        arguments: input.arguments,
+        origin: input.origin,
+        relay: interaction.relay
+      })
+    }
+    const outcome = yield* decide(key)
+    yield* rememberKeyed(store, keyed, outcome).pipe(savingOutcome(authorization.profileTool.tool, outcome))
+    return outcome
+  },
+  Effect.tap((outcome) => Effect.annotateCurrentSpan("invocation.outcome", outcome.status))
+)

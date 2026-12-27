@@ -1,7 +1,7 @@
 import { Option, Schema } from "effect"
 import { ToolAddress } from "./address.ts"
-import { ToolDecision } from "./gateway.ts"
-import { ConnectionName, IntegrationSlug, ConnectionOwner, ToolName } from "./vocabulary.ts"
+import { ConnectionRef, ToolDecision } from "./gateway.ts"
+import { Alias, ConnectionName, IntegrationSlug, ConnectionOwner, ToolName } from "./vocabulary.ts"
 
 /** An icon a tool's source offers for it, in MCP's own shape. */
 export const ToolIcon = Schema.Struct({
@@ -57,6 +57,30 @@ export const ToolUi = Schema.Struct({
   visibility: Schema.optional(Schema.Array(Schema.Literals(["model", "app"])))
 })
 export type ToolUi = typeof ToolUi.Type
+
+/** A tool a profile may call, and what the profile decided about it. */
+export const EffectiveTool = Schema.Struct({
+  alias: Alias,
+  tool: ToolName,
+  connection: ConnectionRef,
+  decision: ToolDecision,
+  /** The tool runs on the calling user's own connection; invocations must name a subject. */
+  delegated: Schema.Boolean,
+  /** What the tool's source says about it; absent when the catalog no longer holds the tool. */
+  readOnly: Schema.optional(Schema.Boolean),
+  destructive: Schema.optional(Schema.Boolean),
+  idempotent: Schema.optional(Schema.Boolean),
+  openWorld: Schema.optional(Schema.Boolean),
+  title: Schema.optional(Schema.String),
+  description: Schema.optional(Schema.String),
+  inputSchema: Schema.optional(Schema.Json),
+  outputSchema: Schema.optional(Schema.Json),
+  icons: Schema.optional(Schema.Array(ToolIcon)),
+  meta: Schema.optional(ToolMeta),
+  /** The MCP App its results render in, its view addressed through the gateway. */
+  ui: Schema.optional(ToolUi)
+})
+export type EffectiveTool = typeof EffectiveTool.Type
 
 const DeclaredUi = Schema.Struct({
   ui: Schema.optional(

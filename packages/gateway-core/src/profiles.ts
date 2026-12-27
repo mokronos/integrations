@@ -20,28 +20,17 @@ import type { IdentityStore, ProfileStore, GatewayStoreError } from "./store/ind
 
 type ProfileCatalog = Pick<Integrations["Service"], "toolSummaries">
 
-const routeKey = (connection: ConnectionRef, tool: string): string => `${connectionRefKey(connection)}\u0000${tool}`
-
 /** Every org tool the gateway can reach, decided the way its source suggests: reads run, the rest ask. */
 export const catalogProfileTools = Effect.fn("Profiles.catalogTools")(function* (
   integrations: ProfileCatalog,
   scope: { readonly integration?: IntegrationSlug; readonly connection?: ConnectionName } = {}
 ) {
   const summaries = yield* integrations.toolSummaries({ ...scope, owner: "org" })
-  const tools = new Map<string, ProfileToolInput>()
-  for (const summary of summaries) {
-    const connection = { owner: "org", integration: summary.integration, name: summary.connection } as const
-    const key = routeKey(connection, summary.name)
-    tools.set(key, {
-      connection,
-      tool: summary.name,
-      decision:
-        tools.get(key)?.decision === "require_approval" || summary.defaultDecision === "require_approval"
-          ? "require_approval"
-          : "allow"
-    })
-  }
-  return [...tools.values()]
+  return summaries.map(({ integration, connection, name, defaultDecision }): ProfileToolInput => ({
+    connection: { owner: "org", integration, name: connection },
+    tool: name,
+    decision: defaultDecision
+  }))
 })
 
 /** Drops tools on org connections the catalog no longer holds. */

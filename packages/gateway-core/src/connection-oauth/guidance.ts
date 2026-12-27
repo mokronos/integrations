@@ -1,12 +1,6 @@
 import type { AuthMethod } from "@integragents/contracts"
 
-const integrationsOf = (url: string | undefined): string | undefined => {
-  try {
-    return new URL(url ?? "").hostname.toLowerCase()
-  } catch {
-    return undefined
-  }
-}
+const hostOf = (url: string | undefined): string | undefined => URL.parse(url ?? "")?.hostname
 
 export const oauthSetupGuidance = (input: {
   readonly integration: string
@@ -14,8 +8,7 @@ export const oauthSetupGuidance = (input: {
   readonly redirectUri: string
 }): string => {
   const oauth = input.method.oauth ?? {}
-  const host =
-    integrationsOf(oauth.authorizationUrl) ?? integrationsOf(oauth.discoveryUrl) ?? integrationsOf(oauth.tokenUrl)
+  const host = hostOf(oauth.authorizationUrl) ?? hostOf(oauth.discoveryUrl) ?? hostOf(oauth.tokenUrl)
   const scopes = oauth.scopes ?? []
   const scopeLines =
     scopes.length === 0 ? [] : [`Scopes to request:\n${scopes.map((scope) => `  - ${scope}`).join("\n")}`]

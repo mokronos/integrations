@@ -495,3 +495,26 @@ export const DriftEntry = Schema.Struct({
   tool: ToolName
 })
 export type DriftEntry = typeof DriftEntry.Type
+export const DriftReport = Schema.Struct({
+  integration: Schema.String,
+  entries: Schema.Array(DriftEntry),
+  checkedAt: Schema.Date,
+  baseline: Schema.Boolean,
+  tools: Schema.Number
+})
+export type DriftReport = typeof DriftReport.Type
+
+export const MaintenanceResult = Schema.Struct({
+  expiredApprovals: Schema.Number,
+  interruptedApprovals: Schema.Number,
+  /** Keyed calls that never recorded an outcome, settled as unknown. */
+  interruptedInvocations: Schema.Number,
+  expiredInvocationKeys: Schema.Number,
+  expiredAuditArguments: Schema.Number,
+  deletedSessions: Schema.Number,
+  expiredIdentityFlows: Schema.Number,
+  expiredOAuthState: Schema.Number,
+  expiredBlobs: Schema.Number,
+  expiredAppSessions: Schema.Number
+})
+export type MaintenanceResult = typeof MaintenanceResult.Type

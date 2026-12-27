@@ -11,7 +11,7 @@ import {
 } from "@integragents/gateway-core"
 import { generateLoginHandoff, hashLoginHandoff, newSubjectId, newTenantId } from "@integragents/gateway-core"
 import { generateSessionToken, hashPassword, verifyPassword } from "@integragents/gateway-core"
-import type { GatewayStore, GatewayStoreError, LoginRecord } from "@integragents/gateway-core"
+import type { GatewayStore, PasswordHash } from "@integragents/gateway-core"
 import { GatewayStoreService } from "@integragents/gateway-core"
 import {
   AlreadyExists,
@@ -20,7 +20,8 @@ import {
   NotImplemented,
   PasswordRequired,
   SignupClosed,
-  integrationLogoUrl
+  integrationLogoUrl,
+  whenPresent
 } from "@integragents/contracts"
 import { GatewayApi } from "../api.ts"
 import { browserPageResponse } from "../browser-page.ts"
@@ -43,23 +44,35 @@ const signInFailed = (status: number, content: { readonly title: string; readonl
     })
   )
 
+const googleUnavailable = signInFailed(501, {
+  title: "Google sign-in unavailable",
+  message: "This gateway has not configured Google sign-in."
+})
+
+/** The account these credentials belong to; undefined for an unknown email, an account without a password, or a wrong one. */
 const verifyLoginPassword = Effect.fn("Auth.verifyLoginPassword")(function* (
   store: GatewayStore,
   email: string,
   password: string
-): Effect.fn.Return<
-  | { readonly accepted: false }
-  | {
-      readonly accepted: true
-      readonly login: LoginRecord
-    },
-  GatewayStoreError
-> {
+) {
   const login = yield* store.findLoginByEmail(email)
-  const passwordHash = login?.passwordHash
-  const accepted =
-    passwordHash !== null && passwordHash !== undefined && (yield* capture(verifyPassword(password, passwordHash)))
-  return !accepted || login === undefined ? { accepted: false } : { accepted: true, login }
+  if (login === undefined || login.passwordHash === null) return undefined
+  return (yield* verifyPassword(password, login.passwordHash)) ? login : undefined
+})
+
+/** A tenant of its own for a new account, named after the email unless a name is given. */
+const createAccount = Effect.fn("Auth.createAccount")(function* (
+  store: GatewayStore,
+  account: { readonly email: string; readonly tenantName?: string; readonly passwordHash: PasswordHash | null }
+) {
+  const { email, passwordHash } = account
+  const tenant = yield* store.createTenant({
+    id: yield* newTenantId,
+    name: account.tenantName || (email.split("@")[0] ?? email)
+  })
+  const subject = yield* store.createSubject({ id: yield* newSubjectId, tenantId: tenant.id })
+  const login = yield* store.createLogin({ subjectId: subject.id, tenantId: tenant.id, email, passwordHash })
+  return { tenant, login }
 })
 
 const safeReturnPath = (candidate: string | undefined): string | null => {
@@ -160,10 +173,7 @@ export const AuthLayer = HttpApiBuilder.group(GatewayApi, "auth", (handlers) =>
         Effect.gen(function* () {
           const google = sessions.google
           if (google === undefined) {
-            return yield* signInFailed(501, {
-              title: "Google sign-in unavailable",
-              message: "This gateway has not configured Google sign-in."
-            })
+            return yield* googleUnavailable
           }
           const handoffSecret = request.query["handoff"]
           const handoffHash = handoffSecret === undefined ? null : yield* hashLoginHandoff(handoffSecret)
@@ -203,10 +213,7 @@ export const AuthLayer = HttpApiBuilder.group(GatewayApi, "auth", (handlers) =>
         Effect.gen(function* () {
           const google = sessions.google
           if (google === undefined) {
-            return yield* signInFailed(501, {
-              title: "Google sign-in unavailable",
-              message: "This gateway has not configured Google sign-in."
-            })
+            return yield* googleUnavailable
           }
           const stateSecret = request.query["state"]
           const code = request.query["code"]
@@ -251,44 +258,34 @@ export const AuthLayer = HttpApiBuilder.group(GatewayApi, "auth", (handlers) =>
           if ((yield* capture(store.findLoginByEmail(body.email))) !== undefined) {
             return yield* new AlreadyExists({ resource: "account", id: body.email })
           }
-          const tenantName = body.tenantName?.trim()
-          const tenant = yield* capture(
-            store.createTenant({
-              id: yield* newTenantId,
-              name:
-                tenantName === undefined || tenantName === "" ? (body.email.split("@")[0] ?? body.email) : tenantName
-            })
-          )
-          const subject = yield* capture(store.createSubject({ id: yield* newSubjectId, tenantId: tenant.id }))
           const passwordHash = yield* capture(hashPassword(body.password))
-          yield* capture(
-            store.createLogin({
-              subjectId: subject.id,
-              tenantId: tenant.id,
+          const { tenant, login } = yield* capture(
+            createAccount(store, {
               email: body.email,
+              ...whenPresent("tenantName", body.tenantName?.trim()),
               passwordHash
             })
           )
-          const session = yield* issueSession(subject.id, tenant.id)
+          const session = yield* issueSession(login.subjectId, tenant.id)
           yield* startSession(session.token)
           return {
             tenant: { id: tenant.id, name: tenant.name },
-            subjectId: subject.id,
+            subjectId: login.subjectId,
             email: body.email
           }
         })
       )
       .handle("login", (request) =>
         Effect.gen(function* () {
-          const checked = yield* capture(verifyLoginPassword(store, request.payload.email, request.payload.password))
-          if (!checked.accepted) {
+          const login = yield* capture(verifyLoginPassword(store, request.payload.email, request.payload.password))
+          if (login === undefined) {
             return yield* new InvalidCredentials()
           }
-          const session = yield* issueSession(checked.login.subjectId, checked.login.tenantId)
+          const session = yield* issueSession(login.subjectId, login.tenantId)
           yield* startSession(session.token)
           return {
-            email: checked.login.email,
-            subjectId: checked.login.subjectId
+            email: login.email,
+            subjectId: login.subjectId
           }
         })
       )
@@ -345,13 +342,8 @@ export const AuthLayer = HttpApiBuilder.group(GatewayApi, "auth", (handlers) =>
             return yield* new Forbidden({ code: "not-permitted" })
           }
           const body = request.payload
-          const login = yield* capture(store.findLoginByEmail(caller.email))
-          const passwordHash = login === undefined ? null : login.passwordHash
-          const verified =
-            login !== undefined &&
-            passwordHash !== null &&
-            (yield* capture(verifyPassword(body.password, passwordHash)))
-          if (!verified || login === undefined) {
+          const login = yield* capture(verifyLoginPassword(store, caller.email, body.password))
+          if (login === undefined) {
             return yield* new InvalidCredentials()
           }
           if (body.email !== login.email && (yield* capture(store.findLoginByEmail(body.email))) !== undefined) {
@@ -473,21 +465,7 @@ const completeGoogleSignIn = (
           message: "This gateway does not allow new accounts. Ask an operator to invite or create yours."
         } as const
       }
-      const tenant = yield* capture(
-        store.createTenant({
-          id: yield* newTenantId,
-          name: identity.success.email.split("@")[0] ?? identity.success.email
-        })
-      )
-      const subject = yield* capture(store.createSubject({ id: yield* newSubjectId, tenantId: tenant.id }))
-      login = yield* capture(
-        store.createLogin({
-          subjectId: subject.id,
-          tenantId: tenant.id,
-          email: identity.success.email,
-          passwordHash: null
-        })
-      )
+      login = (yield* capture(createAccount(store, { email: identity.success.email, passwordHash: null }))).login
     }
 
     yield* capture(

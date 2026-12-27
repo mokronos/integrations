@@ -113,7 +113,7 @@ export const authorizeInBrowser = Effect.fn("OAuth.authorizeInBrowser")(function
       duration: Duration.millis(timeoutMillis),
       orElse: () =>
         new OAuthFlowError({
-          stage: "timeout",
+          stage: "callback",
           reason: "timeout",
           detail: `OAuth authorization timed out after ${Math.ceil(timeoutMillis / 1000)} seconds`
         })

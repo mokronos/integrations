@@ -59,7 +59,7 @@ import { GatewayConfig } from "./services.ts"
 export type CallOutcome = Exclude<InvocationOutcome, { readonly status: "invalid" | "input-required" }>
 
 export type ToolOutput =
-  | { readonly kind: "result"; readonly value: JsonEncodable; readonly failed: boolean }
+  | { readonly kind: "result"; readonly value: JsonEncodable }
   | { readonly kind: "outcome"; readonly alias: string; readonly outcome: CallOutcome }
   /** The call waits for a human, told as a task the client polls. */
   | { readonly kind: "task"; readonly approvalId: ApprovalId }
@@ -73,7 +73,7 @@ export type ToolOutput =
     }
   | { readonly kind: "input-required"; readonly inputRequests: InputRequests; readonly requestState: string }
 
-const ok = (value: JsonEncodable): ToolOutput => ({ kind: "result", value, failed: false })
+const ok = (value: JsonEncodable): ToolOutput => ({ kind: "result", value })
 
 /**
  * What the human answered to an approval put to them inside the MCP client.
@@ -257,7 +257,7 @@ export const decideInClient = Effect.fnUntraced(function* (
 /** Holds a repeat of a call that already waits for a human until they decide; false for a call held just now. */
 const awaitEarlierCall = Effect.fnUntraced(function* (caller: McpCaller, id: ApprovalId, calledAt: number) {
   const approval = yield* findProfileApproval(caller.profile, id)
-  if (approval === undefined || approval.createdAt.getTime() >= calledAt) return false
+  if (approval.createdAt.getTime() >= calledAt) return false
   yield* awaitProfileApproval(caller.profile, id, longestApprovalWaitSeconds)
   return true
 })
@@ -534,10 +534,8 @@ const checkApprovalTool = agentTool({
     )
   }),
   run: (caller, input) =>
-    Effect.flatMap(awaitProfileApproval(caller.profile, input.approvalId, input.waitSeconds ?? 0), (approval) =>
-      approval === undefined
-        ? Effect.fail(new NotFound({ resource: "approval", id: input.approvalId }))
-        : Effect.succeed(ok(briefApproval(approval)))
+    Effect.map(awaitProfileApproval(caller.profile, input.approvalId, input.waitSeconds ?? 0), (approval) =>
+      ok(briefApproval(approval))
     )
 })
 

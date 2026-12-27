@@ -17,6 +17,7 @@ import type {
   ApprovalId,
   ConnectionOwner,
   IntegrationError,
+  IntegrationValidationFinding,
   Json,
   PendingApproval,
   Profile,
@@ -31,8 +32,9 @@ import {
 } from "@integragents/integrations"
 import type { IntegrationServices, StorageError } from "@integragents/integrations"
 import {
-  ApprovalReviewer,
+  approvalLink,
   boundToolAddress,
+  coreInvokeDependencies,
   deliverDueApprovalNotifications,
   forgetConnection,
   GatewayEvents,
@@ -48,7 +50,7 @@ import type {
   OAuthSessionError,
   PasswordError
 } from "@integragents/gateway-core"
-import { capture, ErrorCapture, undeclaredFailure } from "./observability.ts"
+import { capture, undeclaredFailure } from "./observability.ts"
 import { BackgroundScope, GatewayConfig } from "./services.ts"
 import { OAuthFlowSessions } from "@integragents/gateway-core"
 
@@ -60,7 +62,6 @@ export type GatewayOperationServices =
   | OAuthFlowSessions
   | GatewayConfig
   | BackgroundScope
-  | ErrorCapture
   | CryptoServices
   | HttpClient.HttpClient
 
@@ -87,26 +88,14 @@ export const asCallerFailure = <A, R>(
 export const invokeDependencies: Effect.Effect<
   InvokeDependencies,
   never,
-  GatewayStoreService | Integrations | OAuthFlowSessions | GatewayConfig | BackgroundScope | ErrorCapture
+  GatewayStoreService | Integrations | OAuthFlowSessions | GatewayConfig | BackgroundScope
 > = Effect.gen(function* () {
   const store = yield* GatewayStoreService
-  const integrations = yield* Integrations
-  const oauth = yield* OAuthFlowSessions
   const config = yield* GatewayConfig
   const background = yield* BackgroundScope
-  const reviewer = yield* Effect.serviceOption(ApprovalReviewer)
-  return {
-    store,
-    integrations,
-    oauth,
-    ...whenPresent("reviewer", Option.getOrUndefined(reviewer)),
+  return yield* coreInvokeDependencies({
     argumentRetentionDays: config.retentionDays,
-    approvalUrlOf: (approvalId) => {
-      const origin = config.dashboardUrl?.()
-      return origin === undefined
-        ? undefined
-        : `${origin.replace(/\/+$/, "")}/approvals?approval=${encodeURIComponent(approvalId)}`
-    },
+    approvalUrlOf: (approvalId) => approvalLink(config.dashboardUrl?.(), approvalId),
     onApprovalCreated: () =>
       capture(
         deliverDueApprovalNotifications({
@@ -114,10 +103,8 @@ export const invokeDependencies: Effect.Effect<
           ...whenPresent("dashboardUrl", config.dashboardUrl?.())
         })
       ).pipe(Effect.catchCause(undeclaredFailure), Effect.forkIn(background), Effect.asVoid)
-  }
+  })
 })
-
-const normalizeName = (value: string): string => value.toLowerCase().replace(/[^a-z0-9]/g, "")
 
 type AuthMethodChoice = { readonly id: string; readonly template: string; readonly kind: string }
 
@@ -297,9 +284,7 @@ export const removeConnectionByName = Effect.fn("Gateway.removeConnection")(func
   const connections = (yield* capture(integrations.listConnections())).filter(
     (connection) => connection.integration === integration
   )
-  const owned = connections.filter((connection) => connection.owner === owner)
-  const alike = owned.filter((connection) => normalizeName(connection.name) === normalizeName(name))
-  const match = owned.find((connection) => connection.name === name) ?? (alike.length === 1 ? alike[0] : undefined)
+  const match = connections.find((connection) => connection.owner === owner && connection.name === name)
   if (match === undefined) {
     const labelled = (label: string, of: ConnectionOwner) => (of === "org" ? label : `${label} (${of})`)
     return yield* new NotFound({
@@ -333,8 +318,6 @@ const GatewayNodeSource = Schema.Struct({
   })
 })
 
-type Finding = { readonly severity: string; readonly check: string; readonly message: string }
-
 const validateGatewayNode = Effect.fn("Gateway.validateGatewayNode")(function* (
   profileId: ProfileId | undefined,
   source: { readonly alias: string; readonly tool: string },
@@ -342,7 +325,7 @@ const validateGatewayNode = Effect.fn("Gateway.validateGatewayNode")(function* (
 ) {
   const store = yield* GatewayStoreService
   const integrations = yield* Integrations
-  const findings: Array<Finding> = []
+  const findings: Array<IntegrationValidationFinding> = []
   const aliasIsWellFormed = Schema.is(Alias)(source.alias)
   findings.push(
     aliasIsWellFormed
@@ -412,11 +395,14 @@ export const findProfileApproval = Effect.fn("Gateway.findProfileApproval")(func
 ) {
   const store = yield* GatewayStoreService
   const approval = yield* capture(store.getApproval(profile.tenantId, id))
-  return approval === undefined || approval.profileId !== profile.id ? undefined : approval
+  if (approval === undefined || approval.profileId !== profile.id) {
+    return yield* new NotFound({ resource: "approval", id })
+  }
+  return approval
 })
 
-const undecided = (approval: PendingApproval | undefined): boolean =>
-  approval?.status === "pending" || approval?.status === "executing"
+const undecided = (approval: PendingApproval): boolean =>
+  approval.status === "pending" || approval.status === "executing"
 
 /** Reads something until it is `settled`, looking again at each change that concerns it, or as it stands after `seconds`. */
 export const readUntil = <A, E, R>(input: {

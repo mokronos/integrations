@@ -1,7 +1,7 @@
 import { inputRequired, inputResponse, ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/server"
 import type { McpServer, ServerContext } from "@modelcontextprotocol/server"
 import { Effect, Option, Schema } from "effect"
-import { ApprovalId, asJson, NotFound, whenPresent } from "@integragents/contracts"
+import { ApprovalId, asJson, whenPresent } from "@integragents/contracts"
 import type { InputQuestion, PendingApproval } from "@integragents/contracts"
 import { approvalOutcome, invokeAsProfile, outcomeFor } from "@integragents/gateway-core"
 import type { ResourceRun } from "./mcp-resources.ts"
@@ -160,11 +160,7 @@ const answerQuestion = Effect.fn("McpTasks.answerQuestion")(function* (
  */
 export const serveTasks = (server: McpServer, run: ResourceRun, callerOf: (context: ServerContext) => McpCaller) => {
   const approvalFor = (caller: McpCaller, taskId: string) =>
-    Effect.flatMap(findProfileApproval(caller.profile, ApprovalId.make(taskId)), (approval) =>
-      approval === undefined
-        ? Effect.fail(new NotFound({ resource: "approval", id: taskId }))
-        : Effect.succeed(approval)
-    )
+    findProfileApproval(caller.profile, ApprovalId.make(taskId))
   const callerWithTasks = (context: ServerContext): McpCaller => {
     const caller = callerOf(context)
     if (!caller.tasks) throw missingCapability()

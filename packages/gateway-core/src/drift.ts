@@ -2,7 +2,7 @@ import type { Integrations, StorageError } from "@integragents/integrations"
 import { isJsonObject, objectEntries } from "@integragents/contracts"
 import type { CryptoServices, Json, Tool } from "@integragents/contracts"
 import { IntegrationSlug, TenantId } from "./domain.ts"
-import type { DriftEntry, ToolSnapshot } from "./domain.ts"
+import type { DriftEntry, DriftReport, ToolSnapshot } from "./domain.ts"
 import { DateTime, Effect } from "effect"
 import { sha256Hex } from "./keys.ts"
 import type { ToolSnapshotStore, GatewayStoreError } from "./store/index.ts"
@@ -77,14 +77,6 @@ export const diffSnapshots = (
 }
 
 export type ToolCatalogReader = Pick<Integrations["Service"], "listTools">
-
-export type DriftReport = {
-  readonly integration: string
-  readonly entries: ReadonlyArray<DriftEntry>
-  readonly checkedAt: Date
-  readonly baseline: boolean
-  readonly tools: number
-}
 
 export const refreshIntegrationSnapshot = Effect.fn("Drift.refreshIntegrationSnapshot")(function* (
   dependencies: {

@@ -25,6 +25,7 @@ import {
   Alias,
   BooleanFromString,
   ConnectionName,
+  EffectiveTool,
   IntegrationSlug,
   InvocationSucceeded,
   InvocationPending,
@@ -36,7 +37,6 @@ import {
 } from "@integragents/contracts"
 import { Authority } from "../middleware.ts"
 import { RequiredAccess } from "../identity.ts"
-import { EffectiveTool } from "./shared.ts"
 
 const ExecuteBody = Schema.Struct({
   /** The connection to call through, by its alias; an unknown one is answered with those that exist. */

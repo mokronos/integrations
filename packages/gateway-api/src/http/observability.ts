@@ -1,4 +1,4 @@
-import { Cause, Context, Effect, Layer, Option, Result } from "effect"
+import { Cause, Context, Effect, Result } from "effect"
 import { CallNotRecorded, GatewayFailure, whenPresent } from "@integragents/contracts"
 import { GatewayStoreError, OAuthSessionError, PasswordError } from "@integragents/gateway-core"
 import { StorageError } from "@integragents/integrations"
@@ -28,14 +28,10 @@ const loggingCapture: ErrorSink = {
     )
 }
 
-export class ErrorCapture extends Context.Service<ErrorCapture, ErrorSink>()("@integragents/gateway-api/ErrorCapture") {
-  static readonly logging: Layer.Layer<ErrorCapture> = Layer.succeed(ErrorCapture, loggingCapture)
-}
-
-const resolveCapture: Effect.Effect<ErrorSink> = Effect.map(
-  Effect.serviceOption(ErrorCapture),
-  Option.getOrElse(() => loggingCapture)
-)
+/** Where failures no contract describes are reported; the log unless the host names another place. */
+export const ErrorCapture = Context.Reference<ErrorSink>("@integragents/gateway-api/ErrorCapture", {
+  defaultValue: () => loggingCapture
+})
 
 export class CapturedFailure {
   readonly _tag = "CapturedFailure"
@@ -50,7 +46,7 @@ export const capture = <A, E, R>(
 ) =>
   effect.pipe(
     Effect.catchTag(["GatewayStoreError", "StorageError", "PasswordError", "OAuthSessionError"], (error) =>
-      Effect.flatMap(resolveCapture, (sink) => {
+      Effect.flatMap(ErrorCapture, (sink) => {
         const operation =
           error instanceof GatewayStoreError || error instanceof PasswordError || error instanceof OAuthSessionError
             ? error.operation
@@ -77,7 +73,7 @@ export const undeclaredFailure = (cause: Cause.Cause<unknown>): Effect.Effect<Ga
   if (Result.isSuccess(defect) && defect.success instanceof CapturedFailure) {
     return Effect.succeed(defect.success.failure)
   }
-  return Effect.flatMap(resolveCapture, (sink) => sink.captureException(cause, {})).pipe(
+  return Effect.flatMap(ErrorCapture, (sink) => sink.captureException(cause, {})).pipe(
     Effect.andThen(currentTraceId),
     Effect.map((traceId) => new GatewayFailure({ traceId }))
   )

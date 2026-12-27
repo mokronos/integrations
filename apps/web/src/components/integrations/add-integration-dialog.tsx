@@ -45,11 +45,7 @@ const installableSurfaces = (result: IntegrationSearchMatch, kind: KindFilter) =
 const endpointUrl = (text: string): string | undefined => {
   const trimmed = text.trim()
   if (!/^https?:\/\//i.test(trimmed)) return undefined
-  try {
-    return new URL(trimmed).toString()
-  } catch {
-    return undefined
-  }
+  return URL.parse(trimmed)?.toString()
 }
 
 const matches = (result: IntegrationSearchMatch, query: string): boolean =>

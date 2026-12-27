@@ -18,6 +18,7 @@ import {
   Connection,
   ConnectionOwner,
   OAuthFailureReason,
+  OAuthStage,
   webCryptoLayer,
   whenPresent
 } from "@integragents/contracts"
@@ -25,16 +26,7 @@ import { sha256Hex } from "../keys.ts"
 import { oauthSetupGuidance } from "./guidance.ts"
 
 export class OAuthFlowError extends Schema.TaggedError<OAuthFlowError>()("OAuthFlowError", {
-  stage: Schema.Literals([
-    "configure",
-    "client-required",
-    "discover",
-    "register",
-    "start",
-    "callback",
-    "exchange",
-    "timeout"
-  ]),
+  stage: OAuthStage,
   reason: OAuthFailureReason,
   detail: Schema.String,
   cause: Schema.optional(Schema.Defect())
@@ -49,7 +41,7 @@ const reasonOf = (cause: { readonly message: string }): OAuthFailureReason =>
   cause instanceof OAuthError ? cause.reason : "request"
 
 export const oauthStep = <A, E extends { readonly message: string }, R>(
-  stage: OAuthFlowError["stage"],
+  stage: OAuthStage,
   detail: string,
   effect: Effect.Effect<A, E, R>
 ): Effect.Effect<A, OAuthFlowError, R> =>
@@ -216,7 +208,7 @@ export const prepareFlow = Effect.fn("OAuth.prepareFlow")(function* (
     }
     if (setup.server.registration_endpoint === undefined) {
       return yield* new OAuthFlowError({
-        stage: "client-required",
+        stage: "configure",
         reason: "client_required",
         detail: oauthSetupGuidance({
           integration: input.integration,

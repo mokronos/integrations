@@ -3,7 +3,7 @@ import type { CredentialIdentity } from "@integragents/contracts"
 import { BlobStore, Integrations } from "@integragents/integrations"
 import { Effect, Stream } from "effect"
 import { HttpApiBuilder } from "effect/http-api"
-import { blobHandleKey, NotFound } from "@integragents/contracts"
+import { blobHandleKey } from "@integragents/contracts"
 import { invokeAsProfile, listEffectiveTools, reachableBy } from "@integragents/gateway-core"
 import { GatewayStoreService } from "@integragents/gateway-core"
 import { GatewayApi } from "../api.ts"
@@ -129,9 +129,7 @@ export const DelegatedLayer = HttpApiBuilder.group(GatewayApi, "delegated", (han
         Effect.gen(function* () {
           const id = request.params["id"]
           const { profile } = yield* requireProfileCaller
-          const approval = yield* awaitProfileApproval(profile, id, request.query["wait"] ?? 0)
-          if (approval === undefined) return yield* new NotFound({ resource: "approval", id })
-          return approval
+          return yield* awaitProfileApproval(profile, id, request.query["wait"] ?? 0)
         })
       )
   })

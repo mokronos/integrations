@@ -248,23 +248,18 @@ export const approvalStore = (db: StoreQueries): ApprovalStore => {
   const rule = (id: ApprovalRuleId) =>
     Effect.map(rules("SELECT * FROM gateway_approval_rule WHERE id = ?", [id]), (found) => found[0])
 
-  const approvalMatch = (input: Parameters<ApprovalStore["findUncollectedApproval"]>[0]) => {
-    const canonical = canonicalJson(input.arguments)
-    return {
-      sql: `tenant_id = ? AND profile_id = ? AND alias = ? AND tool = ? AND subject IS ? AND idempotency_key IS NULL
-    AND ((arguments_lookup IS NOT NULL AND arguments_lookup = ?)
-      OR (arguments_lookup IS NULL AND arguments = ?)) AND collected_at IS NULL`,
-      args: [
-        input.tenantId,
-        input.profileId,
-        input.alias,
-        input.tool,
-        input.subject ?? null,
-        db.encryption.lookup(canonical),
-        canonical
-      ]
-    }
-  }
+  const approvalMatch = (input: Parameters<ApprovalStore["findUncollectedApproval"]>[0]) => ({
+    sql: `tenant_id = ? AND profile_id = ? AND alias = ? AND tool = ? AND subject IS ? AND idempotency_key IS NULL
+    AND arguments_lookup = ? AND collected_at IS NULL`,
+    args: [
+      input.tenantId,
+      input.profileId,
+      input.alias,
+      input.tool,
+      input.subject ?? null,
+      db.encryption.lookup(canonicalJson(input.arguments))
+    ]
+  })
 
   const findUncollectedApproval = (input: Parameters<ApprovalStore["findUncollectedApproval"]>[0]) => {
     const match = approvalMatch(input)
@@ -574,11 +569,10 @@ export const approvalStore = (db: StoreQueries): ApprovalStore => {
       operation(
         "settleInterruptedApprovals",
         Effect.gen(function* () {
-          // Claims from before claimed_at was kept are dated by decided_at, which the claim set too.
           return yield* settledRows(
             `UPDATE gateway_pending_approval
             SET status = 'approved', decided_at = ?, error = ?
-          WHERE status = 'executing' AND COALESCE(claimed_at, decided_at) <= ?
+          WHERE status = 'executing' AND claimed_at <= ?
           RETURNING *`,
             [yield* now, error, millis(claimedBefore)]
           )
