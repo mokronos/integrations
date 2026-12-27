@@ -1,5 +1,5 @@
 import { insertStatements } from "@integragents/integrations"
-import { Context, Effect, Layer, Schema, SchemaTransformation } from "effect"
+import { Effect, Schema, SchemaTransformation } from "effect"
 import {
   ApiKeyHash,
   ApiKeyId,
@@ -21,7 +21,7 @@ import {
 } from "../domain.ts"
 import type { ApiKey, ConnectionRef, Profile, ProfileTool, ProfileToolInput } from "../domain.ts"
 import { ConnectionColumns, connectionArgs, connectionOf, Millis, NullableMillis } from "./columns.ts"
-import { now, operation, stored, StoreSql } from "./sql.ts"
+import { now, operation, stored } from "./sql.ts"
 import type { GatewayStoreError, Statement, StoreQueries } from "./sql.ts"
 
 export interface CreateProfileInput {
@@ -211,297 +211,288 @@ const profileToolStatements = (id: ProfileId, tools: ReadonlyArray<ProfileToolIn
     tools.map((tool) => [id, ...connectionArgs(tool.connection), tool.tool, tool.decision])
   ).map(({ sql, params }) => ({ sql, args: params }))
 
-export class ProfileStoreService extends Context.Service<ProfileStoreService, ProfileStore>()(
-  "@integragents/gateway-core/ProfileStore"
-) {
-  static readonly layer = Layer.effect(
-    ProfileStoreService,
-    Effect.gen(function* () {
-      const db = yield* StoreSql
-      const listProfileTools = (id: ProfileId, tool?: ToolName) =>
+export const profileStore = (db: StoreQueries): ProfileStore => {
+  const listProfileTools = (id: ProfileId, tool?: ToolName) =>
+    Effect.map(
+      db.all(
+        ProfileToolRow,
+        `SELECT * FROM gateway_profile_tool WHERE profile_id = ?${tool === undefined ? "" : " AND tool = ?"}
+          ORDER BY integration, connection_name, tool`,
+        tool === undefined ? [id] : [id, tool]
+      ),
+      (rows) => rows.map(toProfileTool)
+    )
+
+  return {
+    createProfile: (input) =>
+      operation(
+        "createProfile",
+        Effect.gen(function* () {
+          yield* db.batch([
+            {
+              sql: `INSERT INTO gateway_profile
+                  (id, tenant_id, name, capabilities, approval_method, mcp_surface, approval_group_window_minutes,
+                   include_new_tools, approval_expiry_minutes, subjects, created_at, revoked_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+              args: [
+                input.id,
+                input.tenantId,
+                input.name,
+                JSON.stringify(input.capabilities),
+                input.approvalMethod ?? defaultApprovalMethod,
+                input.mcpSurface ?? "tools",
+                input.approvalGroupWindowMinutes ?? defaultApprovalGroupWindowMinutes,
+                input.includeNewTools === true ? 1 : 0,
+                input.approvalExpiryMinutes === undefined ? defaultApprovalExpiryMinutes : input.approvalExpiryMinutes,
+                subjectsColumn(input.subjects ?? "any"),
+                yield* now
+              ]
+            },
+            ...profileToolStatements(input.id, input.tools),
+            ...(input.destinationIds ?? []).map((destinationId) => ({
+              sql: `INSERT INTO gateway_profile_approval_destination (profile_id, destination_id)
+                SELECT ?, id FROM gateway_approval_destination WHERE tenant_id = ? AND id = ? AND deleted_at IS NULL`,
+              args: [input.id, input.tenantId, destinationId]
+            }))
+          ])
+          return yield* requireProfile(db, input.id)
+        })
+      ),
+
+    listProfiles: (tenantId) =>
+      operation(
+        "listProfiles",
+        db.all(ProfileRow, "SELECT * FROM gateway_profile WHERE tenant_id = ? ORDER BY created_at", [tenantId])
+      ),
+
+    profileCounts: (tenantId) =>
+      operation(
+        "profileCounts",
+        db.all(
+          ProfileCountsRow,
+          `SELECT profile.id AS profile_id,
+             (SELECT COUNT(*) FROM gateway_profile_tool AS tool
+               WHERE tool.profile_id = profile.id) AS tools,
+             (SELECT COUNT(*) FROM gateway_profile_tool AS tool
+               WHERE tool.profile_id = profile.id AND tool.decision = 'require_approval') AS approval_tools,
+             (SELECT COUNT(*) FROM gateway_api_key AS api_key
+               WHERE api_key.profile_id = profile.id AND api_key.revoked_at IS NULL) AS keys
+            FROM gateway_profile AS profile WHERE profile.tenant_id = ?`,
+          [tenantId]
+        )
+      ),
+
+    overviewCounts: (tenantId) =>
+      operation(
+        "overviewCounts",
+        Effect.gen(function* () {
+          return yield* stored(
+            db.one(
+              OverviewRow,
+              `SELECT
+             (SELECT COUNT(*) FROM gateway_profile
+               WHERE tenant_id = ? AND revoked_at IS NULL) AS profiles,
+             (SELECT COUNT(*) FROM gateway_profile_tool AS tool
+               JOIN gateway_profile AS profile ON profile.id = tool.profile_id
+               WHERE profile.tenant_id = ? AND profile.revoked_at IS NULL) AS profile_tools,
+             (SELECT COUNT(*) FROM gateway_api_key AS api_key
+               JOIN gateway_profile AS profile ON profile.id = api_key.profile_id
+               WHERE profile.tenant_id = ? AND profile.revoked_at IS NULL
+                 AND api_key.revoked_at IS NULL) AS keys,
+             (SELECT COUNT(*) FROM gateway_pending_approval
+               WHERE tenant_id = ? AND status = 'pending' AND expires_at > ?) AS pending_approvals`,
+              [tenantId, tenantId, tenantId, tenantId, yield* now]
+            ),
+            "overview counts"
+          )
+        })
+      ),
+
+    findProfileById: (tenantId, id) =>
+      operation(
+        "findProfileById",
+        db.one(ProfileRow, "SELECT * FROM gateway_profile WHERE tenant_id = ? AND id = ?", [tenantId, id])
+      ),
+
+    findProfileByName: (tenantId, name) =>
+      operation(
+        "findProfileByName",
+        db.one(ProfileRow, "SELECT * FROM gateway_profile WHERE tenant_id = ? AND name = ?", [tenantId, name])
+      ),
+
+    updateProfileSettings: (tenantId, id, settings) =>
+      operation(
+        "updateProfileSettings",
+        Effect.gen(function* () {
+          yield* db.run(
+            `UPDATE gateway_profile
+            SET capabilities = ?, approval_method = ?, mcp_surface = ?, approval_group_window_minutes = ?,
+                include_new_tools = ?, approval_expiry_minutes = ?, subjects = ?
+          WHERE tenant_id = ? AND id = ? AND revoked_at IS NULL`,
+            [
+              JSON.stringify(settings.capabilities),
+              settings.approvalMethod,
+              settings.mcpSurface,
+              settings.approvalGroupWindowMinutes,
+              settings.includeNewTools ? 1 : 0,
+              settings.approvalExpiryMinutes,
+              subjectsColumn(settings.subjects),
+              tenantId,
+              id
+            ]
+          )
+          return yield* requireProfile(db, id)
+        })
+      ),
+
+    renameProfile: (tenantId, id, name) =>
+      operation(
+        "renameProfile",
+        Effect.gen(function* () {
+          yield* db.run("UPDATE gateway_profile SET name = ? WHERE tenant_id = ? AND id = ? AND revoked_at IS NULL", [
+            name,
+            tenantId,
+            id
+          ])
+          return yield* requireProfile(db, id)
+        })
+      ),
+
+    revokeProfile: (tenantId, id) =>
+      operation(
+        "revokeProfile",
+        Effect.gen(function* () {
+          yield* db.run(
+            "UPDATE gateway_profile SET revoked_at = ? WHERE tenant_id = ? AND id = ? AND revoked_at IS NULL",
+            [yield* now, tenantId, id]
+          )
+        })
+      ),
+
+    listProfileTools: (id, tool) => operation("listProfileTools", listProfileTools(id, tool)),
+
+    addProfileTools: (id, tools) =>
+      operation(
+        "addProfileTools",
+        db.changed(
+          `INSERT INTO gateway_profile_tool
+             (profile_id, owner, subject, integration, connection_name, tool, decision)
+           SELECT profile.id, added.value ->> 0, added.value ->> 1, added.value ->> 2, added.value ->> 3,
+                  added.value ->> 4, added.value ->> 5
+             FROM gateway_profile AS profile, json_each(?) AS added
+            WHERE profile.id = ? AND profile.revoked_at IS NULL
+           ON CONFLICT DO NOTHING
+           RETURNING tool`,
+          [JSON.stringify(tools.map((tool) => [...connectionArgs(tool.connection), tool.tool, tool.decision])), id]
+        )
+      ),
+
+    replaceProfileTools: (id, tools) =>
+      operation(
+        "replaceProfileTools",
+        Effect.gen(function* () {
+          yield* db.batch([
+            { sql: "DELETE FROM gateway_profile_tool WHERE profile_id = ?", args: [id] },
+            ...profileToolStatements(id, tools)
+          ])
+          return yield* listProfileTools(id)
+        })
+      ),
+
+    listProfileConnections: (tenantId) =>
+      operation(
+        "listProfileConnections",
         Effect.map(
           db.all(
-            ProfileToolRow,
-            `SELECT * FROM gateway_profile_tool WHERE profile_id = ?${tool === undefined ? "" : " AND tool = ?"}
-              ORDER BY integration, connection_name, tool`,
-            tool === undefined ? [id] : [id, tool]
+            ProfileConnectionRow,
+            `SELECT DISTINCT owner, subject, integration, connection_name FROM gateway_profile_tool
+              WHERE profile_id IN (SELECT id FROM gateway_profile WHERE tenant_id = ? AND revoked_at IS NULL)`,
+            [tenantId]
           ),
-          (rows) => rows.map(toProfileTool)
+          (rows) => rows.map(connectionOf)
         )
+      ),
 
-      return {
-        createProfile: (input) =>
-          operation(
-            "createProfile",
-            Effect.gen(function* () {
-              yield* db.batch([
-                {
-                  sql: `INSERT INTO gateway_profile
-                      (id, tenant_id, name, capabilities, approval_method, mcp_surface, approval_group_window_minutes,
-                       include_new_tools, approval_expiry_minutes, subjects, created_at, revoked_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
-                  args: [
-                    input.id,
-                    input.tenantId,
-                    input.name,
-                    JSON.stringify(input.capabilities),
-                    input.approvalMethod ?? defaultApprovalMethod,
-                    input.mcpSurface ?? "tools",
-                    input.approvalGroupWindowMinutes ?? defaultApprovalGroupWindowMinutes,
-                    input.includeNewTools === true ? 1 : 0,
-                    input.approvalExpiryMinutes === undefined
-                      ? defaultApprovalExpiryMinutes
-                      : input.approvalExpiryMinutes,
-                    subjectsColumn(input.subjects ?? "any"),
-                    yield* now
-                  ]
-                },
-                ...profileToolStatements(input.id, input.tools),
-                ...(input.destinationIds ?? []).map((destinationId) => ({
-                  sql: `INSERT INTO gateway_profile_approval_destination (profile_id, destination_id)
-                    SELECT ?, id FROM gateway_approval_destination WHERE tenant_id = ? AND id = ? AND deleted_at IS NULL`,
-                  args: [input.id, input.tenantId, destinationId]
-                }))
-              ])
-              return yield* requireProfile(db, input.id)
-            })
+    listHeldConnections: (id) =>
+      operation(
+        "listHeldConnections",
+        Effect.map(
+          db.all(
+            ProfileConnectionRow,
+            `SELECT owner, subject, integration, connection_name FROM gateway_profile_tool
+              WHERE profile_id = ?
+              GROUP BY owner, subject, integration, connection_name
+              ORDER BY integration, connection_name, MIN(tool)`,
+            [id]
           ),
+          (rows) => rows.map(connectionOf)
+        )
+      ),
 
-        listProfiles: (tenantId) =>
-          operation(
-            "listProfiles",
-            db.all(ProfileRow, "SELECT * FROM gateway_profile WHERE tenant_id = ? ORDER BY created_at", [tenantId])
-          ),
+    removeProfileConnection: (tenantId, connection) =>
+      operation(
+        "removeProfileConnection",
+        db.changed(
+          `DELETE FROM gateway_profile_tool
+            WHERE owner = ? AND subject IS ? AND integration = ? AND connection_name = ?
+              AND profile_id IN (SELECT id FROM gateway_profile WHERE tenant_id = ? AND revoked_at IS NULL)
+            RETURNING profile_id`,
+          [...connectionArgs(connection), tenantId]
+        )
+      ),
 
-        profileCounts: (tenantId) =>
-          operation(
-            "profileCounts",
-            db.all(
-              ProfileCountsRow,
-              `SELECT profile.id AS profile_id,
-                 (SELECT COUNT(*) FROM gateway_profile_tool AS tool
-                   WHERE tool.profile_id = profile.id) AS tools,
-                 (SELECT COUNT(*) FROM gateway_profile_tool AS tool
-                   WHERE tool.profile_id = profile.id AND tool.decision = 'require_approval') AS approval_tools,
-                 (SELECT COUNT(*) FROM gateway_api_key AS api_key
-                   WHERE api_key.profile_id = profile.id AND api_key.revoked_at IS NULL) AS keys
-                FROM gateway_profile AS profile WHERE profile.tenant_id = ?`,
-              [tenantId]
-            )
-          ),
-
-        overviewCounts: (tenantId) =>
-          operation(
-            "overviewCounts",
-            Effect.gen(function* () {
-              return yield* stored(
-                db.one(
-                  OverviewRow,
-                  `SELECT
-                 (SELECT COUNT(*) FROM gateway_profile
-                   WHERE tenant_id = ? AND revoked_at IS NULL) AS profiles,
-                 (SELECT COUNT(*) FROM gateway_profile_tool AS tool
-                   JOIN gateway_profile AS profile ON profile.id = tool.profile_id
-                   WHERE profile.tenant_id = ? AND profile.revoked_at IS NULL) AS profile_tools,
-                 (SELECT COUNT(*) FROM gateway_api_key AS api_key
-                   JOIN gateway_profile AS profile ON profile.id = api_key.profile_id
-                   WHERE profile.tenant_id = ? AND profile.revoked_at IS NULL
-                     AND api_key.revoked_at IS NULL) AS keys,
-                 (SELECT COUNT(*) FROM gateway_pending_approval
-                   WHERE tenant_id = ? AND status = 'pending' AND expires_at > ?) AS pending_approvals`,
-                  [tenantId, tenantId, tenantId, tenantId, yield* now]
-                ),
-                "overview counts"
-              )
-            })
-          ),
-
-        findProfileById: (tenantId, id) =>
-          operation(
-            "findProfileById",
-            db.one(ProfileRow, "SELECT * FROM gateway_profile WHERE tenant_id = ? AND id = ?", [tenantId, id])
-          ),
-
-        findProfileByName: (tenantId, name) =>
-          operation(
-            "findProfileByName",
-            db.one(ProfileRow, "SELECT * FROM gateway_profile WHERE tenant_id = ? AND name = ?", [tenantId, name])
-          ),
-
-        updateProfileSettings: (tenantId, id, settings) =>
-          operation(
-            "updateProfileSettings",
-            Effect.gen(function* () {
-              yield* db.run(
-                `UPDATE gateway_profile
-                SET capabilities = ?, approval_method = ?, mcp_surface = ?, approval_group_window_minutes = ?,
-                    include_new_tools = ?, approval_expiry_minutes = ?, subjects = ?
-              WHERE tenant_id = ? AND id = ? AND revoked_at IS NULL`,
-                [
-                  JSON.stringify(settings.capabilities),
-                  settings.approvalMethod,
-                  settings.mcpSurface,
-                  settings.approvalGroupWindowMinutes,
-                  settings.includeNewTools ? 1 : 0,
-                  settings.approvalExpiryMinutes,
-                  subjectsColumn(settings.subjects),
-                  tenantId,
-                  id
-                ]
-              )
-              return yield* requireProfile(db, id)
-            })
-          ),
-
-        renameProfile: (tenantId, id, name) =>
-          operation(
-            "renameProfile",
-            Effect.gen(function* () {
-              yield* db.run(
-                "UPDATE gateway_profile SET name = ? WHERE tenant_id = ? AND id = ? AND revoked_at IS NULL",
-                [name, tenantId, id]
-              )
-              return yield* requireProfile(db, id)
-            })
-          ),
-
-        revokeProfile: (tenantId, id) =>
-          operation(
-            "revokeProfile",
-            Effect.gen(function* () {
-              yield* db.run(
-                "UPDATE gateway_profile SET revoked_at = ? WHERE tenant_id = ? AND id = ? AND revoked_at IS NULL",
-                [yield* now, tenantId, id]
-              )
-            })
-          ),
-
-        listProfileTools: (id, tool) => operation("listProfileTools", listProfileTools(id, tool)),
-
-        addProfileTools: (id, tools) =>
-          operation(
-            "addProfileTools",
-            db.changed(
-              `INSERT INTO gateway_profile_tool
-                 (profile_id, owner, subject, integration, connection_name, tool, decision)
-               SELECT profile.id, added.value ->> 0, added.value ->> 1, added.value ->> 2, added.value ->> 3,
-                      added.value ->> 4, added.value ->> 5
-                 FROM gateway_profile AS profile, json_each(?) AS added
-                WHERE profile.id = ? AND profile.revoked_at IS NULL
-               ON CONFLICT DO NOTHING
-               RETURNING tool`,
-              [JSON.stringify(tools.map((tool) => [...connectionArgs(tool.connection), tool.tool, tool.decision])), id]
-            )
-          ),
-
-        replaceProfileTools: (id, tools) =>
-          operation(
-            "replaceProfileTools",
-            Effect.gen(function* () {
-              yield* db.batch([
-                { sql: "DELETE FROM gateway_profile_tool WHERE profile_id = ?", args: [id] },
-                ...profileToolStatements(id, tools)
-              ])
-              return yield* listProfileTools(id)
-            })
-          ),
-
-        listProfileConnections: (tenantId) =>
-          operation(
-            "listProfileConnections",
-            Effect.map(
-              db.all(
-                ProfileConnectionRow,
-                `SELECT DISTINCT owner, subject, integration, connection_name FROM gateway_profile_tool
-                  WHERE profile_id IN (SELECT id FROM gateway_profile WHERE tenant_id = ? AND revoked_at IS NULL)`,
-                [tenantId]
-              ),
-              (rows) => rows.map(connectionOf)
-            )
-          ),
-
-        listHeldConnections: (id) =>
-          operation(
-            "listHeldConnections",
-            Effect.map(
-              db.all(
-                ProfileConnectionRow,
-                `SELECT owner, subject, integration, connection_name FROM gateway_profile_tool
-                  WHERE profile_id = ?
-                  GROUP BY owner, subject, integration, connection_name
-                  ORDER BY integration, connection_name, MIN(tool)`,
-                [id]
-              ),
-              (rows) => rows.map(connectionOf)
-            )
-          ),
-
-        removeProfileConnection: (tenantId, connection) =>
-          operation(
-            "removeProfileConnection",
-            db.changed(
-              `DELETE FROM gateway_profile_tool
-                WHERE owner = ? AND subject IS ? AND integration = ? AND connection_name = ?
-                  AND profile_id IN (SELECT id FROM gateway_profile WHERE tenant_id = ? AND revoked_at IS NULL)
-                RETURNING profile_id`,
-              [...connectionArgs(connection), tenantId]
-            )
-          ),
-
-        addApiKey: (input) =>
-          operation(
-            "addApiKey",
-            Effect.gen(function* () {
-              yield* db.run(
-                `INSERT INTO gateway_api_key (id, profile_id, name, hash, subject_id, created_at, last_used_at, revoked_at)
-             VALUES (?, ?, ?, ?, ?, ?, NULL, NULL)`,
-                [input.id, input.profileId, input.name, input.hash, input.subjectId ?? null, yield* now]
-              )
-              return yield* stored(
-                db.one(ApiKeyRow, "SELECT * FROM gateway_api_key WHERE id = ?", [input.id]),
-                `API key ${input.id}`
-              )
-            })
-          ),
-
-        listApiKeys: (profileId) =>
-          operation(
-            "listApiKeys",
-            db.all(ApiKeyRow, "SELECT * FROM gateway_api_key WHERE profile_id = ? ORDER BY created_at", [profileId])
-          ),
-
-        findApiKeyByHash: (hash) =>
-          operation(
-            "findApiKeyByHash",
-            Effect.gen(function* () {
-              const key = yield* db.one(ApiKeyRow, "SELECT * FROM gateway_api_key WHERE hash = ?", [hash])
-              if (key === undefined) return undefined
-              return { key, profile: yield* requireProfile(db, key.profileId) }
-            })
-          ),
-
-        touchApiKey: (id) =>
-          operation(
-            "touchApiKey",
-            Effect.gen(function* () {
-              yield* db.run("UPDATE gateway_api_key SET last_used_at = ? WHERE id = ?", [yield* now, id])
-            })
-          ),
-
-        revokeApiKey: (tenantId, id) =>
-          operation(
-            "revokeApiKey",
-            Effect.gen(function* () {
-              const found = yield* db.changed(
-                `UPDATE gateway_api_key SET revoked_at = COALESCE(revoked_at, ?)
-                  WHERE id = ? AND profile_id IN (SELECT id FROM gateway_profile WHERE tenant_id = ?)
-                  RETURNING id`,
-                [yield* now, id, tenantId]
-              )
-              return found > 0
-            })
+    addApiKey: (input) =>
+      operation(
+        "addApiKey",
+        Effect.gen(function* () {
+          yield* db.run(
+            `INSERT INTO gateway_api_key (id, profile_id, name, hash, subject_id, created_at, last_used_at, revoked_at)
+         VALUES (?, ?, ?, ?, ?, ?, NULL, NULL)`,
+            [input.id, input.profileId, input.name, input.hash, input.subjectId ?? null, yield* now]
           )
-      }
-    })
-  )
+          return yield* stored(
+            db.one(ApiKeyRow, "SELECT * FROM gateway_api_key WHERE id = ?", [input.id]),
+            `API key ${input.id}`
+          )
+        })
+      ),
+
+    listApiKeys: (profileId) =>
+      operation(
+        "listApiKeys",
+        db.all(ApiKeyRow, "SELECT * FROM gateway_api_key WHERE profile_id = ? ORDER BY created_at", [profileId])
+      ),
+
+    findApiKeyByHash: (hash) =>
+      operation(
+        "findApiKeyByHash",
+        Effect.gen(function* () {
+          const key = yield* db.one(ApiKeyRow, "SELECT * FROM gateway_api_key WHERE hash = ?", [hash])
+          if (key === undefined) return undefined
+          return { key, profile: yield* requireProfile(db, key.profileId) }
+        })
+      ),
+
+    touchApiKey: (id) =>
+      operation(
+        "touchApiKey",
+        Effect.gen(function* () {
+          yield* db.run("UPDATE gateway_api_key SET last_used_at = ? WHERE id = ?", [yield* now, id])
+        })
+      ),
+
+    revokeApiKey: (tenantId, id) =>
+      operation(
+        "revokeApiKey",
+        Effect.gen(function* () {
+          const found = yield* db.changed(
+            `UPDATE gateway_api_key SET revoked_at = COALESCE(revoked_at, ?)
+              WHERE id = ? AND profile_id IN (SELECT id FROM gateway_profile WHERE tenant_id = ?)
+              RETURNING id`,
+            [yield* now, id, tenantId]
+          )
+          return found > 0
+        })
+      )
+  }
 }
