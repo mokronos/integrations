@@ -29,7 +29,6 @@ export const IntegrationRecord = Schema.Struct({
   endpoint: Schema.optional(Schema.String),
   mcpEra: Schema.optional(McpEra),
   specSource: Schema.optional(Schema.String),
-  specFormat: Schema.optional(Schema.Literals(["openapi", "google-discovery"])),
   baseUrl: Schema.optional(Schema.String),
   displayUrl: Schema.optional(Schema.String),
   authMethods: Schema.Array(AuthMethod),
@@ -62,7 +61,6 @@ export const OAuthClientRecord = Schema.Struct({
   clientId: Schema.String,
   authorizationUrl: Schema.String,
   tokenUrl: Schema.String,
-  registrationEndpoint: Schema.optional(Schema.String),
   issuer: Schema.optional(Schema.String),
   resource: Schema.optional(Schema.String),
   scopes: Schema.Array(Schema.String),
@@ -139,7 +137,6 @@ const decodeIntegrationRow = Effect.fnUntraced(function* (row: SqlRow) {
     ...whenPresent("endpoint", optionalText(row, "endpoint")),
     ...whenPresent("mcpEra", optionalText(row, "mcp_era")),
     ...whenPresent("specSource", optionalText(row, "spec_source")),
-    ...whenPresent("specFormat", optionalText(row, "spec_format")),
     ...whenPresent("baseUrl", optionalText(row, "base_url")),
     ...whenPresent("displayUrl", optionalText(row, "display_url")),
     authMethods,
@@ -174,7 +171,6 @@ const decodeOAuthClientRow = Effect.fnUntraced(function* (row: SqlRow) {
     clientId: text(row, "client_id"),
     authorizationUrl: text(row, "authorization_url"),
     tokenUrl: text(row, "token_url"),
-    ...whenPresent("registrationEndpoint", optionalText(row, "registration_endpoint")),
     ...whenPresent("issuer", optionalText(row, "issuer")),
     ...whenPresent("resource", optionalText(row, "resource")),
     scopes,
@@ -438,9 +434,9 @@ export class CatalogStore extends Context.Service<
       const putIntegration = Effect.fn("CatalogStore.putIntegration")((record: IntegrationRecord) =>
         write({
           sql: `INSERT INTO integration
-                    (slug, name, description, kind, endpoint, mcp_era, spec_source, spec_format,
+                    (slug, name, description, kind, endpoint, mcp_era, spec_source,
                      base_url, display_url, auth_methods, created_at)
-                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                   ON CONFLICT(slug) DO UPDATE SET
                     name = excluded.name,
                     description = excluded.description,
@@ -448,7 +444,6 @@ export class CatalogStore extends Context.Service<
                     endpoint = excluded.endpoint,
                     mcp_era = excluded.mcp_era,
                     spec_source = excluded.spec_source,
-                    spec_format = excluded.spec_format,
                     base_url = excluded.base_url,
                     display_url = excluded.display_url,
                     auth_methods = excluded.auth_methods`,
@@ -460,7 +455,6 @@ export class CatalogStore extends Context.Service<
             nullable(record.endpoint),
             nullable(record.mcpEra),
             nullable(record.specSource),
-            nullable(record.specFormat),
             nullable(record.baseUrl),
             nullable(record.displayUrl),
             JSON.stringify(record.authMethods),
@@ -631,15 +625,14 @@ export class CatalogStore extends Context.Service<
         write({
           sql: `INSERT INTO oauth_client
                     (owner, slug, integration, client_id, authorization_url, token_url,
-                     registration_endpoint, issuer, resource, scopes, token_auth_method,
+                     issuer, resource, scopes, token_auth_method,
                      iss_parameter_supported, secret_expires_at, created_at)
-                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                   ON CONFLICT(owner, slug) DO UPDATE SET
                     integration = excluded.integration,
                     client_id = excluded.client_id,
                     authorization_url = excluded.authorization_url,
                     token_url = excluded.token_url,
-                    registration_endpoint = excluded.registration_endpoint,
                     issuer = excluded.issuer,
                     resource = excluded.resource,
                     scopes = excluded.scopes,
@@ -653,7 +646,6 @@ export class CatalogStore extends Context.Service<
             record.clientId,
             record.authorizationUrl,
             record.tokenUrl,
-            nullable(record.registrationEndpoint),
             nullable(record.issuer),
             nullable(record.resource),
             JSON.stringify(record.scopes),

@@ -228,7 +228,6 @@ export class OAuthFlows extends Context.Service<
           clientId: options.clientId,
           authorizationUrl: server.authorization_endpoint,
           tokenUrl: server.token_endpoint,
-          ...whenPresent("registrationEndpoint", server.registration_endpoint),
           ...whenPresent("issuer", options.setup.discovered ? server.issuer : undefined),
           ...whenPresent("resource", options.setup.resource),
           scopes: options.setup.scopes,
