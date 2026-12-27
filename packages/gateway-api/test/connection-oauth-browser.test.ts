@@ -44,6 +44,8 @@ const connected: Connection = {
   oauthClientOwner: "org",
   oauthScope: null,
   expiresAt: null,
+  identityLabel: null,
+  description: null,
   missingOAuthScopes: [],
   status: "connected"
 }

@@ -146,6 +146,8 @@ const rejectingMcp: Layer.Layer<McpClient> = Layer.effect(
     callTool: (server: { readonly endpoint: string }) =>
       Effect.fail(new McpError({ endpoint: server.endpoint, reason: "unauthorized", detail: "401" })),
     pollEvents: (server: { readonly endpoint: string }) =>
+      Effect.fail(new McpError({ endpoint: server.endpoint, reason: "unauthorized", detail: "401" })),
+    readResource: (server: { readonly endpoint: string }) =>
       Effect.fail(new McpError({ endpoint: server.endpoint, reason: "unauthorized", detail: "401" }))
   }))
 )
@@ -276,7 +278,7 @@ describe("the catalog", () => {
   )
 
   it.effect(
-    "asks for authorization again when the provider rejects a token that cannot be refreshed, on calls and event polls alike",
+    "asks for authorization again when the provider rejects a token that cannot be refreshed, on calls, event polls and resource reads alike",
     () => {
       const rejected = (
         name: ConnectionName,
@@ -323,8 +325,12 @@ describe("the catalog", () => {
         const poll = yield* rejected(secondary, (host) =>
           host.pollEvents({ owner: "org", integration: notes, name: secondary }, { name: "note.added" })
         )
+        const tertiary = ConnectionName.make("tertiary")
+        const read = yield* rejected(tertiary, (host) =>
+          host.readResource({ owner: "org", integration: notes, name: tertiary }, "note://1")
+        )
         const expected = { failure: "OAuthReconnectRequired", status: "reauthorization_required" }
-        expect({ call, poll }).toEqual({ call: expected, poll: expected })
+        expect({ call, poll, read }).toEqual({ call: expected, poll: expected, read: expected })
       })
     }
   )

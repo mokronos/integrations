@@ -2,7 +2,6 @@ import { Clock, Effect, Option, Predicate } from "effect"
 import {
   InvalidInput,
   NotFound,
-  OAuthReconnectRequired,
   OAuthScopeRequired,
   parseToolAddress,
   ToolCallFailed,
@@ -134,10 +133,6 @@ const asCallFailure =
             })
       case "HostToolError":
         return callFailed(tool, "tool_error", failure.message)
-      case "OAuthError":
-        return failure.reason === "reconnect_required"
-          ? new OAuthReconnectRequired({ integration: tool.integration, connection: tool.connection })
-          : failure
       default:
         return failure
     }

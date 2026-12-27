@@ -90,6 +90,15 @@ export const OAuthFlowRecord = Schema.Struct({
 })
 export type OAuthFlowRecord = typeof OAuthFlowRecord.Type
 
+/** The WHERE clause for the columns that were given a value. The keys become SQL, so each caller spells them out. */
+const matching = (columns: Readonly<Record<string, SqlValue | undefined>>) => {
+  const given = Object.entries(columns).flatMap(([column, value]) => (value === undefined ? [] : [{ column, value }]))
+  return {
+    where: given.length === 0 ? "" : ` WHERE ${given.map(({ column }) => `${column} = ?`).join(" AND ")}`,
+    params: given.map(({ value }) => value)
+  }
+}
+
 const nullable = (value: string | number | undefined): SqlValue => value ?? null
 
 const text = (row: SqlRow, column: string): string => {
@@ -491,22 +500,12 @@ export class CatalogStore extends Context.Service<
         ])
       )
 
-      const listConnections = Effect.fn("CatalogStore.listConnections")(function* (filter: ConnectionFilter = {}) {
-        const clauses: Array<string> = []
-        const params: Array<SqlValue> = []
-        if (filter.integration !== undefined) {
-          clauses.push("integration = ?")
-          params.push(filter.integration)
-        }
-        if (filter.owner !== undefined) {
-          clauses.push("owner = ?")
-          params.push(filter.owner)
-        }
-        if (filter.name !== undefined) {
-          clauses.push("name = ?")
-          params.push(filter.name)
-        }
-        const where = clauses.length === 0 ? "" : ` WHERE ${clauses.join(" AND ")}`
+      const listConnections = Effect.fn("CatalogStore.listConnections")(function* ({
+        integration,
+        owner,
+        name
+      }: ConnectionFilter = {}) {
+        const { where, params } = matching({ integration, owner, name })
         const rows = yield* database.query({
           sql: `SELECT * FROM connection${where} ORDER BY integration, owner, name`,
           params
@@ -719,23 +718,8 @@ export class CatalogStore extends Context.Service<
         return Option.some(yield* decodeOAuthFlowRow(row))
       })
 
-      const whereCaptured = (filter: ToolFilter) => {
-        const clauses: Array<string> = []
-        const params: Array<SqlValue> = []
-        if (filter.integration !== undefined) {
-          clauses.push("integration = ?")
-          params.push(filter.integration)
-        }
-        if (filter.owner !== undefined) {
-          clauses.push("owner = ?")
-          params.push(filter.owner)
-        }
-        if (filter.connection !== undefined) {
-          clauses.push("connection = ?")
-          params.push(filter.connection)
-        }
-        return { where: clauses.length === 0 ? "" : ` WHERE ${clauses.join(" AND ")}`, params }
-      }
+      const whereCaptured = ({ integration, owner, connection }: ToolFilter) =>
+        matching({ integration, owner, connection })
 
       const listingRows = makeListingDecoder()
 

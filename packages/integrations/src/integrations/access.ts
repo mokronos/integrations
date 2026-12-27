@@ -145,8 +145,16 @@ export const connectionAccess = Effect.gen(function* () {
     use: (credential: Option.Option<ResolvedCredential>) => Effect.Effect<A, IntegrationFailure>
   ): Effect.Effect<A, IntegrationFailure> =>
     Effect.gen(function* () {
+      const lapsed = () =>
+        new OAuthReconnectRequired({ integration: connection.integration, connection: connection.name })
       const attempt = (renew: boolean) =>
-        Effect.result(Effect.flatMap(resolveCredential(integration, connection, renew), use))
+        Effect.result(
+          Effect.flatMap(resolveCredential(integration, connection, renew), use).pipe(
+            Effect.mapError((failure) =>
+              failure._tag === "OAuthError" && failure.reason === "reconnect_required" ? lapsed() : failure
+            )
+          )
+        )
       const first = yield* attempt(false)
       if (first._tag === "Success") return first.success
       if (connection.provider !== "oauth" || !rejectsCredential(first.failure)) return yield* first.failure
@@ -157,10 +165,22 @@ export const connectionAccess = Effect.gen(function* () {
         { owner: connection.owner, integration: connection.integration, name: connection.name },
         "The provider rejected the connection's token even after a refresh"
       )
-      return yield* new OAuthReconnectRequired({ integration: connection.integration, connection: connection.name })
+      return yield* lapsed()
     })
 
-  return { requireIntegration, requireConnection, resolveCredential, withCredential }
+  /** Runs `use` against the integration's MCP server with the connection's own credential. */
+  const withMcpServer = <A>(
+    integration: IntegrationRecord,
+    reference: ConnectionReference,
+    use: (server: McpServer, credential: Option.Option<McpCredential>) => Effect.Effect<A, IntegrationFailure>
+  ): Effect.Effect<A, IntegrationFailure> =>
+    Effect.gen(function* () {
+      const connection = yield* requireConnection(reference)
+      const server = yield* requireMcpServer(integration)
+      return yield* withCredential(integration, connection, (credential) => use(server, mcpCredential(credential)))
+    })
+
+  return { requireIntegration, requireConnection, resolveCredential, withCredential, withMcpServer }
 })
 
 /** The provider refused the credential itself, before doing anything, so asking again with a fresh token is safe. */

@@ -11,7 +11,7 @@ import {
   webhookSecretPrefix
 } from "@integragents/contracts"
 import type { WebhookDelivery } from "@integragents/contracts"
-import { decodeWireOccurrence, occurrenceOf } from "./events.ts"
+import { decodeOccurrence } from "./events.ts"
 
 /**
  * The receiving end of MCP Events webhook delivery (SEP-3415), for the
@@ -181,9 +181,9 @@ const deliveryOf = (
       }
     })
   }
-  return Option.match(decodeWireOccurrence(parsed.value), {
+  return Option.match(decodeOccurrence(parsed.value), {
     onNone: () => Effect.fail(rejected("malformed_body", "the body is no event occurrence")),
-    onSome: (occurrence) => Effect.succeed({ _tag: "event", ...envelope, event: occurrenceOf(occurrence) })
+    onSome: (occurrence) => Effect.succeed({ _tag: "event", ...envelope, event: occurrence })
   })
 }
 
