@@ -70,6 +70,13 @@ export const requireSlug = (value: string): Effect.Effect<IntegrationSlug, NotFo
     onSome: Effect.succeed
   })
 
+export const requireIntegration = Effect.fnUntraced(function* (value: string) {
+  const integrations = yield* Integrations
+  const found = yield* capture(integrations.findIntegration(yield* requireSlug(value)))
+  if (Option.isNone(found)) return yield* new NotFound({ resource: "integration", id: value })
+  return found.value
+})
+
 /** What callers receive for a failure of the integrations they asked about; storage failures leave as a trace id. */
 export const asCallerFailure = <A, R>(
   effect: Effect.Effect<A, CallerFailure | StorageError | OAuthSessionError | GatewayStoreError | PasswordError, R>,
@@ -104,7 +111,7 @@ export const invokeDependencies: Effect.Effect<
       capture(
         deliverDueApprovalNotifications({
           store,
-          ...whenPresentMap("dashboardUrl", config.dashboardUrl?.(), (url) => url)
+          ...whenPresent("dashboardUrl", config.dashboardUrl?.())
         })
       ).pipe(Effect.catchCause(undeclaredFailure), Effect.forkIn(background), Effect.asVoid)
   }
@@ -122,7 +129,6 @@ const selectAuthMethod = (
     return methods.find((method) => method.template === template || method.id === template)
   }
   if (methods.length === 0) return { id: "none", template: "none", kind: "none" }
-  if (methods.length === 1) return methods[0]
   return methods.find((method) => method.kind === "oauth") ?? methods[0]
 }
 
@@ -183,10 +189,8 @@ export const connectWithCredentials = Effect.fn("Gateway.connect")(function* (
 ) {
   const store = yield* GatewayStoreService
   const integrations = yield* Integrations
-  const slug = yield* requireSlug(body.integration)
-  const found = yield* capture(integrations.findIntegration(slug))
-  if (Option.isNone(found)) return yield* new NotFound({ resource: "integration", id: body.integration })
-  const integration = found.value
+  const integration = yield* requireIntegration(body.integration)
+  const slug = integration.slug
   const method = selectAuthMethod(integration.authMethods, body.template)
   if (method === undefined) {
     return yield* new NotFound({
@@ -251,12 +255,8 @@ export const startOAuthConnection = Effect.fn("Gateway.startOAuth")(function* (
     readonly timeoutSeconds?: number | undefined
   }
 ) {
-  const integrations = yield* Integrations
   const oauth = yield* OAuthFlowSessions
-  const slug = yield* requireSlug(body.integration)
-  const found = yield* capture(integrations.findIntegration(slug))
-  if (Option.isNone(found)) return yield* new NotFound({ resource: "integration", id: body.integration })
-  const integration = found.value
+  const integration = yield* requireIntegration(body.integration)
   const method = integration.authMethods.find((candidate) =>
     body.template === undefined
       ? candidate.kind === "oauth"
@@ -280,13 +280,9 @@ export const startOAuthConnection = Effect.fn("Gateway.startOAuth")(function* (
       bindingTenant: tenantId,
       ...whenPresent("requestedBy", profileId),
       newConnection: !(yield* orgConnectionExists(integration.slug, connection)),
-      ...whenPresentMap("clientId", body.clientId, (id) => id),
-      ...whenPresentMap("clientSecret", body.clientSecret, (secret) => secret),
-      ...whenPresentMap(
-        "timeoutMs",
-        body.timeoutSeconds === undefined ? undefined : Math.max(1, body.timeoutSeconds) * 1000,
-        (ms) => ms
-      )
+      ...whenPresent("clientId", body.clientId),
+      ...whenPresent("clientSecret", body.clientSecret),
+      ...whenPresentMap("timeoutMs", body.timeoutSeconds, (seconds) => Math.max(1, seconds) * 1000)
     })
     .pipe((started) => asCallerFailure(started, integration.slug))
 })
@@ -404,8 +400,7 @@ export const validateReference = Effect.fn("Gateway.validate")(function* (
   live: boolean
 ) {
   if (Schema.is(GatewayNodeSource)(node)) {
-    const source = Schema.decodeUnknownSync(GatewayNodeSource)(node).source
-    return yield* validateGatewayNode(profileId, source, live)
+    return yield* validateGatewayNode(profileId, node.source, live)
   }
   return yield* capture(validateIntegrationNode(node, { live }))
 })

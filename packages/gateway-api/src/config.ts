@@ -1,20 +1,8 @@
 import { optionalText, PositiveInt, PositiveIntFromString, whenPresent } from "@integragents/contracts"
 import { urlPolicyConfig } from "@integragents/integrations"
-import type { UrlPolicy } from "@integragents/integrations"
 import { Config, Effect, Option, Schema } from "effect"
 
 export const defaultRateLimitPerMinute = PositiveInt.make(600)
-
-export interface GatewayEnvironment {
-  readonly allowSignup: boolean
-  readonly masterKey: Option.Option<string>
-  readonly publicUrl: Option.Option<string>
-  readonly googleClientId: Option.Option<string>
-  readonly googleClientSecret: Option.Option<string>
-  readonly rateLimitPerMinute: Option.Option<PositiveInt>
-  readonly urlPolicy: UrlPolicy
-  readonly registryUrl: Option.Option<string>
-}
 
 const GoogleIdentity = Schema.Struct({
   clientId: Schema.optional(Schema.String),
@@ -27,7 +15,7 @@ const GoogleIdentity = Schema.Struct({
   )
 )
 
-export const gatewayEnvironment: Effect.Effect<GatewayEnvironment, Config.ConfigError> = Effect.gen(function* () {
+export const gatewayEnvironment = Effect.gen(function* () {
   const googleClientId = yield* optionalText("INTEGRATIONS_GOOGLE_CLIENT_ID")
   const googleClientSecret = yield* optionalText("INTEGRATIONS_GOOGLE_CLIENT_SECRET")
   yield* Schema.decodeUnknownEffect(GoogleIdentity)({

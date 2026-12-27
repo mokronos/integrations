@@ -1,13 +1,13 @@
-import { whenPresent, whenPresentMap } from "@integragents/contracts"
+import { whenPresent } from "@integragents/contracts"
 import type { CredentialIdentity } from "@integragents/contracts"
 import { BlobStore, Integrations } from "@integragents/integrations"
 import { Effect, Stream } from "effect"
 import { HttpApiBuilder } from "effect/http-api"
-import { ApprovalId, BlobId, blobHandleKey, NotFound } from "@integragents/contracts"
+import { blobHandleKey, NotFound } from "@integragents/contracts"
 import { invokeAsProfile, listEffectiveTools, reachableBy } from "@integragents/gateway-core"
 import { GatewayStoreService } from "@integragents/gateway-core"
 import { GatewayApi } from "../api.ts"
-import { requireProfileCaller } from "../authority.ts"
+import { requireProfileCaller } from "../identity.ts"
 import { capture } from "../observability.ts"
 import { awaitProfileApproval, invokeDependencies } from "../operations.ts"
 import { listProfileResources, profileConnections, readProfileResource } from "../resources.ts"
@@ -38,9 +38,9 @@ export const DelegatedLayer = HttpApiBuilder.group(GatewayApi, "delegated", (han
             listEffectiveTools(store, profile.id, {
               schemas: request.query["schemas"],
               integrations,
-              ...whenPresentMap("integration", request.query["integration"], (integration) => integration),
-              ...whenPresentMap("connection", request.query["connection"], (connection) => connection),
-              ...whenPresentMap("tool", request.query["tool"], (tool) => tool)
+              ...whenPresent("integration", request.query["integration"]),
+              ...whenPresent("connection", request.query["connection"]),
+              ...whenPresent("tool", request.query["tool"])
             })
           )
           return { tools: tools.filter(reachableBy(subject)) }
@@ -102,8 +102,7 @@ export const DelegatedLayer = HttpApiBuilder.group(GatewayApi, "delegated", (han
       )
       .handle("blob", (request) =>
         Effect.gen(function* () {
-          const id = BlobId.make(request.params["id"])
-          const opened = yield* capture(blobs.open(id))
+          const opened = yield* capture(blobs.open(request.params["id"]))
           return opened.content
         })
       )
@@ -128,7 +127,7 @@ export const DelegatedLayer = HttpApiBuilder.group(GatewayApi, "delegated", (han
       )
       .handle("approval", (request) =>
         Effect.gen(function* () {
-          const id = ApprovalId.make(request.params["id"])
+          const id = request.params["id"]
           const { profile } = yield* requireProfileCaller
           const approval = yield* awaitProfileApproval(profile, id, request.query["wait"] ?? 0)
           if (approval === undefined) return yield* new NotFound({ resource: "approval", id })

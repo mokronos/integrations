@@ -23,19 +23,8 @@ export const SystemLayer = HttpApiBuilder.group(GatewayApi, "system", (handlers)
     )
 )
 
-interface EndpointRoute {
-  readonly method: string
-  readonly path: string
-}
-
-const endpointRoutes: ReadonlyArray<EndpointRoute> = Object.values(GatewayApi.groups).flatMap((group) =>
-  Object.values(group.endpoints).map(
-    (endpoint) =>
-      ({
-        method: endpoint.method,
-        path: endpoint.path
-      }) satisfies EndpointRoute
-  )
+const endpointPaths = Object.values(GatewayApi.groups).flatMap((group) =>
+  Object.values(group.endpoints).map((endpoint) => endpoint.path)
 )
 
 const segmentsOf = (value: string): ReadonlyArray<string> => value.split("/").filter((segment) => segment.length > 0)
@@ -48,15 +37,13 @@ const matchesPattern = (pattern: string, pathname: string): boolean => {
 }
 
 const pathIsKnown = (pathname: string): boolean =>
-  endpointRoutes.some((route) => route.path !== "/*" && matchesPattern(route.path, pathname))
+  endpointPaths.some((path) => path !== "/*" && matchesPattern(path, pathname))
 
 const unmatched = (webAssets: WebAssets | undefined) =>
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest
-    const rawUrl = request.url
-    const pathname = rawUrl.startsWith("/") ? (rawUrl.split("?")[0] ?? rawUrl) : new URL(rawUrl).pathname
-    const method = request.method === "HEAD" ? "GET" : request.method
-    if (webAssets !== undefined && method === "GET" && !pathname.startsWith("/v1/")) {
+    const pathname = request.url.split("?")[0] ?? request.url
+    if (webAssets !== undefined && !pathname.startsWith("/v1/")) {
       const asset = yield* Effect.result(webAssets.respond)
       if (Result.isSuccess(asset)) return asset.success
     }

@@ -2,8 +2,9 @@ import { inputRequired, inputResponse, ProtocolError, ProtocolErrorCode } from "
 import type { McpServer, ServerContext } from "@modelcontextprotocol/server"
 import { Effect, Option, Schema } from "effect"
 import { ApprovalId, asJson, NotFound, whenPresent } from "@integragents/contracts"
-import type { GatewayError, InputQuestion, PendingApproval } from "@integragents/contracts"
+import type { InputQuestion, PendingApproval } from "@integragents/contracts"
 import { approvalOutcome, invokeAsProfile, outcomeFor } from "@integragents/gateway-core"
+import type { ResourceRun } from "./mcp-resources.ts"
 import { outcomeResult } from "./mcp-results.ts"
 import { relayedAnswers, relayedRequests } from "./mcp-rounds.ts"
 import { approvalForm, approvalMessage, decideInClient, decodeApprovalAnswer } from "./mcp-tools.ts"
@@ -155,17 +156,12 @@ const answerQuestion = Effect.fn("McpTasks.answerQuestion")(function* (
   if (outcome.status === "invalid") return yield* outcome.error
 })
 
-export type TaskRun = <A>(
-  effect: Effect.Effect<A, GatewayError, GatewayOperationServices>,
-  context: ServerContext
-) => Promise<A>
-
 /**
  * Serves `tasks/get`, `tasks/update` and `tasks/cancel` over the profile's
  * approvals. Every request is checked against the profile asking, so a task
  * id from another profile reads as unknown.
  */
-export const serveTasks = (server: McpServer, run: TaskRun, callerOf: (context: ServerContext) => McpCaller): void => {
+export const serveTasks = (server: McpServer, run: ResourceRun, callerOf: (context: ServerContext) => McpCaller) => {
   const approvalFor = (caller: McpCaller, taskId: string) =>
     Effect.flatMap(findProfileApproval(caller.profile, ApprovalId.make(taskId)), (approval) =>
       approval === undefined

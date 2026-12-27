@@ -27,8 +27,7 @@ import type {
   Json,
   JsonEncodable,
   Profile,
-  SubjectId,
-  ToolDecision
+  SubjectId
 } from "@integragents/contracts"
 import { Integrations } from "@integragents/integrations"
 import {
@@ -77,12 +76,11 @@ export type ToolOutput =
 const ok = (value: JsonEncodable): ToolOutput => ({ kind: "result", value, failed: false })
 
 /**
- * Whether the human can answer an approval inside the MCP client, and what
- * they answered. `remember` saves an approval for these exact arguments; an
+ * What the human answered to an approval put to them inside the MCP client.
+ * `remember` saves an approval for these exact arguments; an
  * answer carrying anything the form did not ask for is `malformed`.
  */
 export type ApprovalPrompt =
-  | { readonly kind: "unsupported" }
   | { readonly kind: "unanswered" }
   | { readonly kind: "malformed" }
   | { readonly kind: "answered"; readonly action: "accept" | "decline" | "cancel"; readonly remember: boolean }
@@ -214,12 +212,8 @@ const malformedAnswer = new InvalidInput({
     "it carried fields the approval form does not ask for, so nothing was decided; the call still waits for a human"
 })
 
-const awaitsApproval =
+export const awaitsApproval =
   "Calls to this tool are held until a human approves them, unless a saved approval covers their arguments."
-
-/** What an agent is told about a tool's approval gate; nothing for a tool that runs directly. */
-export const approvalDescription = (decision: ToolDecision): string | undefined =>
-  decision === "require_approval" ? awaitsApproval : undefined
 
 /**
  * Records the human's in-client answer the way the dashboard records one, so
@@ -321,7 +315,7 @@ export const invokeTool = (
       return yield* outputOf(caller, input.alias, yield* invoke)
     const prompt = caller.approvalPrompt
     const inClient =
-      first.status === "pending" && caller.profile.approvalMethod === "elicitation" && prompt.kind !== "unsupported"
+      first.status === "pending" && caller.profile.approvalMethod === "elicitation" && caller.elicitation.form
     if (
       first.status === "pending" &&
       !inClient &&
@@ -465,10 +459,7 @@ const searchToolsTool = agentTool({
 })
 
 /** The tool of that name, or which there are instead. */
-const named = <T extends Pick<EffectiveTool, "alias" | "tool">>(
-  tools: ReadonlyArray<T>,
-  name: string
-): Effect.Effect<T, NotFound> => {
+const named = (tools: ReadonlyArray<EffectiveTool>, name: string): Effect.Effect<EffectiveTool, NotFound> => {
   const found = tools.find((tool) => qualifiedName(tool) === name)
   if (found !== undefined) return Effect.succeed(found)
   const siblings = tools.filter(({ alias }) => name.startsWith(`${alias}__`)).map(qualifiedName)

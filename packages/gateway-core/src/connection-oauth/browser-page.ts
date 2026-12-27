@@ -65,7 +65,7 @@ export type BrowserPage =
       readonly provider?: ProviderRefusal | undefined
     }
 
-type FailurePage = Extract<BrowserPage, { readonly outcome: "failure" }>
+export type FailurePage = Extract<BrowserPage, { readonly outcome: "failure" }>
 
 const escapeHtml = (text: string): string => text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`)
 

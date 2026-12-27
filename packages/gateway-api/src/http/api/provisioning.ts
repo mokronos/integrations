@@ -20,7 +20,6 @@ import {
 } from "@integragents/contracts"
 import { Authority } from "../middleware.ts"
 import { RequiredAccess } from "../identity.ts"
-import { Json } from "./shared.ts"
 
 const DiscoverBody = Schema.Struct({
   url: Schema.String,
@@ -48,7 +47,7 @@ const OAuthStartBody = Schema.Struct({
 })
 
 const ValidateBody = Schema.Struct({
-  node: Json,
+  node: Schema.Json,
   live: Schema.optional(Schema.Boolean)
 })
 

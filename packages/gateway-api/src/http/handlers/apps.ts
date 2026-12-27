@@ -1,7 +1,7 @@
 import { Effect } from "effect"
 import { HttpApiBuilder } from "effect/http-api"
 import { GatewayApi } from "../api.ts"
-import { decidedBy, requireProfileCaller, requireTenant } from "../authority.ts"
+import { decidedBy, requireProfileCaller, requireTenant } from "../identity.ts"
 import {
   appSessionNotes,
   callFromApp,

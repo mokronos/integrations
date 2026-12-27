@@ -13,7 +13,6 @@ import {
 } from "@integragents/contracts"
 import { Authority } from "../middleware.ts"
 import { RequiredAccess } from "../identity.ts"
-import { Json } from "./shared.ts"
 
 /**
  * The dashboard hosts a tool's MCP App for a person: it reads the session,
@@ -31,8 +30,8 @@ export const AppsGroup = HttpApiGroup.make("apps")
   .add(
     HttpApiEndpoint.post("callFromApp", "/v1/app-sessions/:id/call", {
       params: { id: AppSessionId },
-      payload: Schema.Struct({ name: ToolName, arguments: Schema.optional(Schema.Record(Schema.String, Json)) }),
-      success: Json,
+      payload: Schema.Struct({ name: ToolName, arguments: Schema.optional(Schema.Record(Schema.String, Schema.Json)) }),
+      success: Schema.Json,
       error: [NotFound, Forbidden]
     }).annotate(RequiredAccess, "human")
   )
@@ -55,7 +54,7 @@ export const AppsGroup = HttpApiGroup.make("apps")
   .add(
     HttpApiEndpoint.post("appMessage", "/v1/app-sessions/:id/messages", {
       params: { id: AppSessionId },
-      payload: Schema.Struct({ content: Schema.Array(Json) }),
+      payload: Schema.Struct({ content: Schema.Array(Schema.Json) }),
       success: Schema.Struct({}),
       error: NotFound
     }).annotate(RequiredAccess, "human")

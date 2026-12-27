@@ -36,13 +36,13 @@ import {
 } from "@integragents/contracts"
 import { Authority } from "../middleware.ts"
 import { RequiredAccess } from "../identity.ts"
-import { EffectiveTool, Json } from "./shared.ts"
+import { EffectiveTool } from "./shared.ts"
 
 const ExecuteBody = Schema.Struct({
   /** The connection to call through, by its alias; an unknown one is answered with those that exist. */
   alias: Schema.String,
   tool: ToolName,
-  arguments: Schema.optional(Json),
+  arguments: Schema.optional(Schema.Json),
   idempotencyKey: Schema.optional(IdempotencyKey),
   /** What the user said to an `input-required` outcome: the same call again, with its `requestState`. */
   answer: Schema.optional(Schema.Struct({ inputResponses: InputResponses, requestState: Schema.String }))
