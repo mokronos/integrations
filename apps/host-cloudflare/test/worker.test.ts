@@ -64,46 +64,51 @@ const answered = <S extends Schema.Top & { readonly DecodingServices: never }>(s
 
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex")
 
-/** Signs up a new account and posts JSON as it. */
-const signUp = Effect.gen(function* () {
-  const { url } = yield* stack
-  const signup = yield* Effect.promise(() =>
+const requestSignup = (url: string) =>
+  Effect.promise(() =>
     fetch(`${url}/v1/auth/signup`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ email: `${crypto.randomUUID()}@example.com`, password: "correct-horse-battery" })
     })
   )
-  expect(signup.status).toBe(201)
-  yield* decode(Signup, signup)
-  const session = {
-    cookie: signup.headers
-      .getSetCookie()
-      .map((cookie) => cookie.split(";")[0])
-      .join("; "),
-    origin: url
-  }
-  return {
-    url,
-    post: <S extends Schema.Top & { readonly DecodingServices: never }>(
-      schema: S,
-      path: string,
-      body: typeof Schema.Json.Type
-    ) =>
-      Effect.promise(() =>
-        fetch(`${url}${path}`, {
-          method: "POST",
-          headers: { ...session, "content-type": "application/json" },
-          body: JSON.stringify(body)
-        })
-      ).pipe(Effect.flatMap((response) => answered(schema, response)))
-  }
-})
+
+/** The gateway's one account, posting JSON. */
+const operator = beforeAll(
+  Effect.gen(function* () {
+    const { url } = yield* stack
+    const signup = yield* requestSignup(url)
+    expect(signup.status).toBe(201)
+    yield* decode(Signup, signup)
+    const session = {
+      cookie: signup.headers
+        .getSetCookie()
+        .map((cookie) => cookie.split(";")[0])
+        .join("; "),
+      origin: url
+    }
+    return {
+      url,
+      post: <S extends Schema.Top & { readonly DecodingServices: never }>(
+        schema: S,
+        path: string,
+        body: typeof Schema.Json.Type
+      ) =>
+        Effect.promise(() =>
+          fetch(`${url}${path}`, {
+            method: "POST",
+            headers: { ...session, "content-type": "application/json" },
+            body: JSON.stringify(body)
+          })
+        ).pipe(Effect.flatMap((response) => answered(schema, response)))
+    }
+  })
+)
 
 test(
   "an operator signs up, creates a profile, and an app's key moves a blob larger than one upload part",
   Effect.gen(function* () {
-    const { url, post } = yield* signUp
+    const { url, post } = yield* operator
     const call = (path: string, init?: RequestInit) => Effect.promise(() => fetch(`${url}${path}`, init))
 
     const profile = yield* post(Created, "/v1/profiles", { name: "worker-test" })
@@ -178,9 +183,17 @@ const apiOf = (operations: number) =>
   )
 
 test(
+  "signup closes once the gateway has its account",
+  Effect.gen(function* () {
+    const { url } = yield* operator
+    expect((yield* requestSignup(url)).status).toBe(403)
+  })
+)
+
+test(
   "connects a service with many tools and enables all of them on a profile",
   Effect.gen(function* () {
-    const { url, post } = yield* signUp
+    const { url, post } = yield* operator
     const { tools } = yield* post(IntegrationDiscovery, "/v1/integrations/discover", {
       url: yield* apiOf(120),
       slug: "many"
@@ -209,7 +222,7 @@ test(
 test(
   "revoking a profile settles every call that waits on it, however many",
   Effect.gen(function* () {
-    const { url, post } = yield* signUp
+    const { url, post } = yield* operator
     yield* post(IntegrationDiscovery, "/v1/integrations/discover", { url: yield* apiOf(1), slug: "asking" })
     const profile = yield* post(Created, "/v1/profiles", {
       name: "asks first",
@@ -248,7 +261,7 @@ test(
 test(
   "every five minutes an overdue approval expires and its webhook is sent; the whole sweep runs once an hour",
   Effect.gen(function* () {
-    const { url, post } = yield* signUp
+    const { url, post } = yield* operator
     const scheduled = (time: number) =>
       Effect.gen(function* () {
         exported.length = 0

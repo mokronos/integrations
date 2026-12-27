@@ -36,6 +36,9 @@ Deploying needs `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`. Local
 development never calls Cloudflare but still needs an account id to plan; any
 32-character hex string works.
 
+Signup is open only until the first account exists, so create yours right after
+the first deploy.
+
 Optional settings are bound when present in the deploying environment:
 `INTEGRATIONS_GOOGLE_CLIENT_ID` and `INTEGRATIONS_GOOGLE_CLIENT_SECRET` for
 Google sign-in, and `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_HEADERS`,
