@@ -191,10 +191,18 @@ const stubIntegrations = (
         readFromCatalog(
           behaviour.catalog?.filter((tool) => addresses.includes(tool.address)) ?? addresses.map(describedTool)
         ),
-      listConnections: () =>
+      listConnections: (filter = {}) =>
         behaviour.storageFails === true
           ? Effect.fail(new StorageError({ message: "listConnections" }))
-          : Effect.succeed((behaviour.connections ?? []).map(stubConnection)),
+          : Effect.succeed(
+              (behaviour.connections ?? [])
+                .map(stubConnection)
+                .filter(
+                  (held) =>
+                    (filter.integration === undefined || held.integration === filter.integration) &&
+                    (filter.owner === undefined || held.owner === filter.owner)
+                )
+            ),
       removeConnection: (reference) =>
         Effect.sync(() => {
           removed.push(reference)

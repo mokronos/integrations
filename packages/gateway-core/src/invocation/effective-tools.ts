@@ -1,5 +1,6 @@
 import {
   connectionOwner,
+  connectionRefKey,
   connectionRefOf,
   connectionResourceUri,
   declaredUi,
@@ -7,8 +8,8 @@ import {
   whenPresent,
   whenPresentMap
 } from "@integragents/contracts"
-import type { Json, SubjectId, ToolAddress, ToolIcon, ToolMeta, ToolSummary, ToolUi } from "@integragents/contracts"
-import { Effect, Option } from "effect"
+import type { Connection, Json, SubjectId, ToolIcon, ToolMeta, ToolSummary, ToolUi } from "@integragents/contracts"
+import { Effect } from "effect"
 import type { Integrations } from "@integragents/integrations"
 import { aliasForConnection } from "../domain.ts"
 import type {
@@ -56,17 +57,12 @@ const hintsOf = (tool: ToolSummary): ToolHints => ({
   description: tool.description
 })
 
-/** A template names no connection of its own, so any user's connection of that name speaks for its tools. */
-const hintKey = (integration: string, owner: string, connection: string, tool: string): string =>
-  [integration, owner, connection, tool].join("\u0000")
-
-const hintKeyOf = (connection: ConnectionRef, tool: ToolName): string =>
-  hintKey(
-    connection.integration,
-    isDelegationTemplate(connection) ? "user" : connectionOwner(connection),
-    connection.name,
-    tool
-  )
+/** A template names no connection of its own; a person's connection of that name describes its tools, or any of the integration. */
+const describingConnection = (template: ConnectionRef, held: ReadonlyArray<Connection>): ConnectionRef | undefined => {
+  const offered = held.filter(({ integration }) => integration === template.integration)
+  const sample = offered.findLast(({ owner, name }) => owner !== "org" && name === template.name) ?? offered[0]
+  return sample === undefined ? undefined : connectionRefOf(sample.owner, sample.integration, sample.name)
+}
 
 /**
  * A profile's tools with their decisions. Given the integration host, each one
@@ -106,45 +102,52 @@ export const listEffectiveTools = Effect.fn("Invocation.listEffectiveTools")(fun
   const host = options.integrations
   if (host === undefined) return base
 
+  const connections = new Map(base.map(({ connection }) => [connectionRefKey(connection), connection]))
+  const delegated = new Set(
+    [...connections.values()].filter(isDelegationTemplate).map(({ integration }) => integration)
+  )
+  const held = (yield* Effect.forEach(delegated, (integration) =>
+    host.listConnections({ integration }).pipe(Effect.orElseSucceed(() => []))
+  )).flat()
+  const describing = new Map(
+    [...connections].map(([key, connection]) => [
+      key,
+      isDelegationTemplate(connection) ? describingConnection(connection, held) : connection
+    ])
+  )
+  const addressed = base.map((entry) => {
+    const connection = describing.get(connectionRefKey(entry.connection))
+    return { entry, address: connection === undefined ? undefined : boundToolAddress(connection, entry.tool) }
+  })
+
   if (options.schemas !== true) {
-    const summaries = yield* host
-      .toolSummaries(whenPresent("integration", options.integration))
-      .pipe(
-        Effect.catch((failure) =>
-          Effect.logWarning(`No tool hints: ${failure.message}`).pipe(Effect.as<ReadonlyArray<ToolSummary>>([]))
+    const people = [...describing.values()].filter(
+      (connection) => connection !== undefined && connection.owner !== "org"
+    )
+    const summaries = yield* Effect.forEach(
+      [
+        { ...whenPresent("integration", options.integration), owner: "org" as const },
+        ...people.map((connection) => ({
+          integration: connection.integration,
+          owner: connectionOwner(connection),
+          connection: connection.name
+        }))
+      ],
+      host.toolSummaries
+    ).pipe(
+      Effect.catch((failure) =>
+        Effect.logWarning(`No tool hints: ${failure.message}`).pipe(
+          Effect.as<ReadonlyArray<ReadonlyArray<ToolSummary>>>([])
         )
       )
-    const hints = new Map<string, ToolHints>()
-    for (const summary of summaries) {
-      const hinted = hintsOf(summary)
-      hints.set(hintKey(summary.integration, summary.owner, summary.connection, summary.name), hinted)
-      if (summary.owner !== "org")
-        hints.set(hintKey(summary.integration, "user", summary.connection, summary.name), hinted)
-    }
-    return base.map((entry) => ({ ...entry, ...hints.get(hintKeyOf(entry.connection, entry.tool)) }))
+    )
+    const hints = new Map(summaries.flat().map((summary) => [summary.address, hintsOf(summary)]))
+    return addressed.map(({ entry, address }) => ({
+      ...entry,
+      ...(address === undefined ? undefined : hints.get(address))
+    }))
   }
 
-  /** A template names no connection of its own; a person's connection of that name describes the tool, or any of the integration. */
-  const addressOf = (entry: { readonly connection: ConnectionRef; readonly tool: ToolName }) =>
-    isDelegationTemplate(entry.connection)
-      ? host.listConnections({ integration: entry.connection.integration }).pipe(
-          Effect.map((held) => {
-            const sample =
-              held.findLast(({ owner, name }) => owner !== "org" && name === entry.connection.name) ?? held[0]
-            return sample === undefined
-              ? Option.none<ToolAddress>()
-              : Option.some(
-                  boundToolAddress(connectionRefOf(sample.owner, sample.integration, sample.name), entry.tool)
-                )
-          }),
-          Effect.catch(() => Effect.succeed(Option.none<ToolAddress>()))
-        )
-      : Effect.succeed(Option.some(boundToolAddress(entry.connection, entry.tool)))
-  const addressed = yield* Effect.forEach(
-    base,
-    (entry) => Effect.map(addressOf(entry), (address) => ({ entry, address: Option.getOrUndefined(address) })),
-    { concurrency: "unbounded" }
-  )
   const described = yield* host
     .describeTools(addressed.flatMap(({ address }) => address ?? []))
     .pipe(

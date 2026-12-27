@@ -109,7 +109,8 @@ describe("gateway http surface", () => {
       const { call, calls, profile } = yield* setup({
         template: true,
         oauthIntegrations: ["gmail"],
-        tools: [{ address: "tools.gmail.user:sebastian.work.sendEmail", name: "sendEmail" }],
+        connections: [{ integration: "gmail", name: "work", owner: "user:ada" }],
+        tools: [{ address: "tools.gmail.user:ada.work.sendEmail", name: "sendEmail", owner: "user:ada" }],
         oauthStart: (input) =>
           Effect.sync(() => {
             started.push({ ...whenPresent("subject", input.subject), connection: input.connection })

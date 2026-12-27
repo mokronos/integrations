@@ -27,10 +27,9 @@ export const catalogProfileTools = Effect.fn("Profiles.catalogTools")(function* 
   integrations: ProfileCatalog,
   scope: { readonly integration?: IntegrationSlug; readonly connection?: ConnectionName } = {}
 ) {
-  const summaries = yield* integrations.toolSummaries(scope)
+  const summaries = yield* integrations.toolSummaries({ ...scope, owner: "org" })
   const tools = new Map<string, ProfileToolInput>()
   for (const summary of summaries) {
-    if (summary.owner !== "org") continue
     const connection = { owner: "org", integration: summary.integration, name: summary.connection } as const
     const key = routeKey(connection, summary.name)
     tools.set(key, {

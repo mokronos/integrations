@@ -343,9 +343,25 @@ describe("profiles", () => {
         toolSummaries: () =>
           Effect.succeed([
             summary("mail", "primary", "readEmail", "allow"),
-            { ...summary("mail", "own", "archive", "require_approval"), owner: "user:alice" as const, idempotent: true }
+            {
+              ...summary("mail", "own", "archive", "require_approval"),
+              address: ToolAddress.make("tools.mail.user:alice.own.archive"),
+              owner: "user:alice" as const,
+              idempotent: true
+            }
           ]),
-        listConnections: () => Effect.succeed([]),
+        listConnections: () =>
+          Effect.succeed([
+            {
+              owner: "user:alice" as const,
+              integration: template.integration,
+              name: template.name,
+              template: "none",
+              address: "connections.mail.user.own",
+              provider: "local",
+              status: "connected" as const
+            }
+          ]),
         describeTools: () => Effect.succeed([])
       }
 
