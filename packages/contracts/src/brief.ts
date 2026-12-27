@@ -58,11 +58,15 @@ const isNullable = (schema: Json, root: Json): boolean => {
   return typesOf(resolved).includes("null") || alternativesOf(resolved).some(isNull)
 }
 
-const outlineWithin = (schema: Json, root: Json, levels: number): string => {
+/** `within` holds the references followed since the last level, which a schema that contains itself comes back to. */
+const outlineWithin = (schema: Json, root: Json, levels: number, within: ReadonlyArray<Json> = []): string => {
+  const reference = property(schema, "$ref")
+  if (reference !== null && within.includes(reference)) return "…"
+  const followed = reference === null ? within : [...within, reference]
   const resolved = follow(schema, root)
   const alternatives = alternativesOf(resolved).filter((alternative) => !isNull(alternative))
   if (alternatives.length > 0) {
-    const outlines = alternatives.map((alternative) => outlineWithin(alternative, root, levels))
+    const outlines = alternatives.map((alternative) => outlineWithin(alternative, root, levels, followed))
     return [...new Set(outlines)].filter((outline) => outline.length > 0).join("|")
   }
   const fields = [resolved, ...listOf(resolved, "allOf").map((part) => follow(part, root))].flatMap((part) => {
@@ -84,7 +88,7 @@ const outlineWithin = (schema: Json, root: Json, levels: number): string => {
     return `{${shown.join(",")}}`
   }
   const items = property(resolved, "items")
-  if (items !== null) return `[${outlineWithin(items, root, levels)}]`
+  if (items !== null) return `[${outlineWithin(items, root, levels, followed)}]`
   const values = property(resolved, "additionalProperties")
   if (isJsonObject(values)) return levels === 0 ? "{…}" : `{<key>:${outlineWithin(values, root, levels - 1) || "…"}}`
   return ""

@@ -33,6 +33,12 @@ describe("outlining a result schema", () => {
     )
   })
 
+  it("stops at a definition that contains itself through a list or a union", () => {
+    const value: Json = { anyOf: [{ type: "string" }, { type: "array", items: { $ref: "#/$defs/value" } }] }
+    const schema = { type: "object", properties: { data: { $ref: "#/$defs/value" } }, $defs: { value } }
+    expect(outlineSchema(schema)).toBe("{data:[…]}")
+  })
+
   it("combines allOf and shows every shape of a union", () => {
     const schema = object({
       merged: { allOf: [object({ a: {} }), object({ b: {} })] },
