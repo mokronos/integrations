@@ -26,6 +26,7 @@ import {
   DialogTrigger
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { Select } from "@/components/ui/select"
 import { Segmented } from "@/components/ui/segmented"
 import { Switch } from "@/components/ui/switch"
 import { pinnedObject } from "@/lib/approval-groups"
@@ -42,6 +43,19 @@ type Value =
   | { readonly kind: "number"; readonly text: string }
   | { readonly kind: "boolean"; readonly value: boolean }
   | { readonly kind: "json"; readonly text: string }
+
+const kinds = [
+  { value: "text", label: "Text" },
+  { value: "number", label: "Number" },
+  { value: "boolean", label: "True/false" },
+  { value: "json", label: "JSON" }
+] satisfies ReadonlyArray<{ readonly value: Value["kind"]; readonly label: string }>
+
+/** The same entry read as another kind, so changing the kind keeps what was typed. */
+const asKind = (value: Value, kind: Value["kind"]): Value => {
+  const text = value.kind === "boolean" ? String(value.value) : value.text
+  return kind === "boolean" ? { kind, value: text === "true" } : { kind, text }
+}
 
 type Field = { readonly path: ArgumentPath; readonly open: boolean; readonly value: Value }
 
@@ -112,18 +126,13 @@ function ValueInput({
       )
     case "json":
       return (
-        <span className="flex flex-1 items-center gap-2">
-          <Badge variant="outline" className="shrink-0 text-[10px]">
-            JSON
-          </Badge>
-          <Input
-            className="flex-1 font-mono text-xs"
-            value={value.text}
-            aria-label={label}
-            aria-invalid={invalid}
-            onChange={(event) => onChange({ kind: "json", text: event.target.value })}
-          />
-        </span>
+        <Input
+          className="flex-1 font-mono text-xs"
+          value={value.text}
+          aria-label={label}
+          aria-invalid={invalid}
+          onChange={(event) => onChange({ kind: "json", text: event.target.value })}
+        />
       )
     case "text":
       return (
@@ -186,7 +195,7 @@ function EditRule({ rule, profileId }: { readonly rule: ApprovalRule; readonly p
         </DialogHeader>
         <div className="max-h-96 space-y-2 overflow-auto">
           {fields.map((field, index) => (
-            <div key={pathLabel(field.path)} className="flex items-center gap-2 rounded-md border p-2">
+            <div key={pathLabel(field.path)} className="flex flex-wrap items-center gap-2 rounded-md border p-2">
               <code className="w-32 shrink-0 truncate font-mono text-xs" title={pathLabel(field.path)}>
                 {pathLabel(field.path)}
               </code>
@@ -197,12 +206,25 @@ function EditRule({ rule, profileId }: { readonly rule: ApprovalRule; readonly p
               {field.open ? (
                 <span className="flex-1" />
               ) : (
-                <ValueInput
-                  value={field.value}
-                  label={`Value of ${pathLabel(field.path)}`}
-                  invalid={Option.isNone(values[index] ?? Option.none())}
-                  onChange={(value) => update(index, { value })}
-                />
+                <span className="flex min-w-52 flex-1 items-center gap-2">
+                  <Select
+                    size="sm"
+                    className="w-24 shrink-0"
+                    aria-label={`Type of ${pathLabel(field.path)}`}
+                    value={field.value.kind}
+                    onValueChange={(next) => {
+                      const kind = kinds.find((candidate) => candidate.value === next)
+                      if (kind !== undefined) update(index, { value: asKind(field.value, kind.value) })
+                    }}
+                    items={kinds}
+                  />
+                  <ValueInput
+                    value={field.value}
+                    label={`Value of ${pathLabel(field.path)}`}
+                    invalid={Option.isNone(values[index] ?? Option.none())}
+                    onChange={(value) => update(index, { value })}
+                  />
+                </span>
               )}
               <Button
                 size="icon-sm"

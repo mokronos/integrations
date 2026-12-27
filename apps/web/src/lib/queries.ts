@@ -140,10 +140,8 @@ export const useGatewayEvents = () => {
 export const useInvalidate = () => {
   const client = useQueryClient()
   return useCallback(
-    (...groups: ReadonlyArray<ReadonlyArray<string | undefined>>) => {
-      for (const group of groups) {
-        void client.invalidateQueries({ queryKey: group })
-      }
+    async (...groups: ReadonlyArray<ReadonlyArray<string | undefined>>) => {
+      await Promise.all(groups.map((queryKey) => client.invalidateQueries({ queryKey })))
     },
     [client]
   )
