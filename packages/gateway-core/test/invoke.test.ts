@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Clock, Effect, Fiber, Layer, Predicate, Tracer } from "effect"
 import { TestClock } from "effect/testing"
-import { IdempotencyKey, whenPresent, whenPresentMap } from "@integragents/contracts"
+import { IdempotencyKey, type Json, whenPresent, whenPresentMap } from "@integragents/contracts"
 import {
   HostToolError,
   HostTools,
@@ -42,8 +42,6 @@ import type {
   ToolDecision
 } from "../src/index.ts"
 import { gatewayStore, testServices } from "./fixtures.ts"
-
-type Json = typeof import("effect").Schema.Json.Type
 
 const sandbox = IntegrationSlug.make("sandbox")
 const runCommand = ToolName.make("run_command")
@@ -182,9 +180,8 @@ describe("host tools through the gateway", () => {
     }).pipe(Effect.provide(hostLayer(seen)))
   })
 
-  it.effect("an approved call that fails keeps its failure, on the approval and for the caller's repeat", () => {
-    const seen: Array<HostToolInvocation> = []
-    return Effect.gen(function* () {
+  it.effect("an approved call that fails keeps its failure, on the approval and for the caller's repeat", () =>
+    Effect.gen(function* () {
       const { dependencies, invoke } = yield* harness({ decision: "require_approval" })
       const pending = yield* invoke("fail")
       if (pending.status !== "pending") return yield* Effect.die(`expected pending, got ${pending.status}`)
@@ -205,14 +202,13 @@ describe("host tools through the gateway", () => {
       expect(outcome).toMatchObject({ status: "failed", error: failure })
       expect(approval).toMatchObject({ error: outcome.status === "failed" ? outcome.message : null, failure })
       expect(repeat).toEqual(outcome)
-    }).pipe(Effect.provide(hostLayer(seen)))
-  })
+    }).pipe(Effect.provide(hostLayer([])))
+  )
 
   it.effect(
     "a host integration joins the profiles that take new tools when it is first registered, not on restart",
-    () => {
-      const seen: Array<HostToolInvocation> = []
-      return Effect.gen(function* () {
+    () =>
+      Effect.gen(function* () {
         const store = yield* gatewayStore("gateway-invoke-")
         const integrations = yield* Integrations
         const create = (name: string, includeNewTools: boolean) =>
@@ -241,13 +237,11 @@ describe("host tools through the gateway", () => {
           keeping: []
         })
         expect(yield* enabled(taking)).toEqual([])
-      }).pipe(Effect.provide(hostLayer(seen)))
-    }
+      }).pipe(Effect.provide(hostLayer([])))
   )
 
-  it.effect("the same command for two people waits for two decisions", () => {
-    const seen: Array<HostToolInvocation> = []
-    return Effect.gen(function* () {
+  it.effect("the same command for two people waits for two decisions", () =>
+    Effect.gen(function* () {
       const { invoke } = yield* harness({ decision: "require_approval" })
 
       const forAlice = yield* invoke("reboot", { subject: alice })
@@ -259,8 +253,8 @@ describe("host tools through the gateway", () => {
       )
       expect(ids[0]).not.toEqual(ids[1])
       expect(ids[2]).toEqual(ids[0])
-    }).pipe(Effect.provide(hostLayer(seen)))
-  })
+    }).pipe(Effect.provide(hostLayer([])))
+  )
 })
 
 describe("what a profile may do", () => {
@@ -282,9 +276,8 @@ describe("what a profile may do", () => {
     }).pipe(Effect.provide(hostLayer(seen)))
   })
 
-  it.effect("acts for anyone unless the profile says otherwise, and the setting can change", () => {
-    const seen: Array<HostToolInvocation> = []
-    return Effect.gen(function* () {
+  it.effect("acts for anyone unless the profile says otherwise, and the setting can change", () =>
+    Effect.gen(function* () {
       const { store, profile, invoke } = yield* harness()
       expect(profile.subjects).toBe("any")
 
@@ -300,12 +293,11 @@ describe("what a profile may do", () => {
 
       expect(updated.subjects).toEqual([bob])
       expect((yield* invoke("whoami", { subject: alice, profile: updated })).status).toBe("denied")
-    }).pipe(Effect.provide(hostLayer(seen)))
-  })
+    }).pipe(Effect.provide(hostLayer([])))
+  )
 
-  it.effect("holds a call as long as its profile says, or until someone decides", () => {
-    const seen: Array<HostToolInvocation> = []
-    return Effect.gen(function* () {
+  it.effect("holds a call as long as its profile says, or until someone decides", () =>
+    Effect.gen(function* () {
       const brief = yield* harness({ decision: "require_approval", profile: { approvalExpiryMinutes: 5 } })
       const patient = yield* harness({ decision: "require_approval", profile: { approvalExpiryMinutes: null } })
       expect(brief.profile.approvalExpiryMinutes).toBe(5)
@@ -316,8 +308,7 @@ describe("what a profile may do", () => {
       const forever = yield* patient.invoke("deploy")
       if (short.status !== "pending" || forever.status !== "pending") return yield* Effect.die("expected pending")
 
-      expect((short.expiresAt?.getTime() ?? 0) - before).toBeGreaterThanOrEqual(5 * 60_000 - 1_000)
-      expect((short.expiresAt?.getTime() ?? 0) - before).toBeLessThanOrEqual(5 * 60_000 + 1_000)
+      expect(short.expiresAt).toEqual(new Date(before + 5 * 60_000))
       expect(forever.expiresAt).toBeNull()
 
       const yearsLater = new Date(before + 10 * 365 * 24 * 60 * 60_000)
@@ -333,17 +324,16 @@ describe("what a profile may do", () => {
         decidedBy: "operator"
       })
       expect(outcome.status).toBe("succeeded")
-    }).pipe(Effect.provide(hostLayer(seen)))
-  })
+    }).pipe(Effect.provide(hostLayer([])))
+  )
 })
 
 describe("telling the host a call was decided", () => {
   const summary = (decided: ReadonlyArray<ApprovalDecided>) =>
     decided.map((event) => [event.status, event.decidedBy, event.outcome])
 
-  it.effect("on approval, with the result, and on denial, with who denied it", () => {
-    const seen: Array<HostToolInvocation> = []
-    return Effect.gen(function* () {
+  it.effect("on approval, with the result, and on denial, with who denied it", () =>
+    Effect.gen(function* () {
       const { profile, dependencies, invoke, decided, store } = yield* harness({ decision: "require_approval" })
       const first = yield* invoke("make")
       const second = yield* invoke("make clean")
@@ -360,12 +350,11 @@ describe("telling the host a call was decided", () => {
         [defaultTenantId, profile.id, first.approvalId],
         [defaultTenantId, profile.id, second.approvalId]
       ])
-    }).pipe(Effect.provide(hostLayer(seen)))
-  })
+    }).pipe(Effect.provide(hostLayer([])))
+  )
 
-  it.effect("when a call expires, whether a sweep or a late decision finds it", () => {
-    const seen: Array<HostToolInvocation> = []
-    return Effect.gen(function* () {
+  it.effect("when a call expires, whether a sweep or a late decision finds it", () =>
+    Effect.gen(function* () {
       const { dependencies, invoke, decided, store } = yield* harness({
         decision: "require_approval",
         profile: { approvalExpiryMinutes: 1 }
@@ -386,12 +375,11 @@ describe("telling the host a call was decided", () => {
       expect(decided.map((event) => event.approvalId).toSorted()).toEqual(
         [swept.approvalId, late.approvalId].toSorted()
       )
-    }).pipe(Effect.provide(hostLayer(seen)))
-  })
+    }).pipe(Effect.provide(hostLayer([])))
+  )
 
-  it.effect("when its profile is revoked, and when a human approves and saves the approval", () => {
-    const seen: Array<HostToolInvocation> = []
-    return Effect.gen(function* () {
+  it.effect("when its profile is revoked, and when a human approves and saves the approval", () =>
+    Effect.gen(function* () {
       const { profile, dependencies, invoke, decided, store } = yield* harness({ decision: "require_approval" })
       const remembered = yield* invoke("ls")
       if (remembered.status !== "pending") return yield* Effect.die("expected pending")
@@ -413,12 +401,11 @@ describe("telling the host a call was decided", () => {
         ["approved", "ann (in-client approval)"],
         ["denied", "profile-revoked"]
       ])
-    }).pipe(Effect.provide(hostLayer(seen)))
-  })
+    }).pipe(Effect.provide(hostLayer([])))
+  )
 
-  it.effect("a failing hook neither undoes nor fails the decision", () => {
-    const seen: Array<HostToolInvocation> = []
-    return Effect.gen(function* () {
+  it.effect("a failing hook neither undoes nor fails the decision", () =>
+    Effect.gen(function* () {
       const { dependencies, invoke, store } = yield* harness({ decision: "require_approval" })
       const loud = notifyingDecisions(store, () => Effect.die("the host fell over"))
       const pending = yield* invoke("make")
@@ -431,8 +418,8 @@ describe("telling the host a call was decided", () => {
 
       expect(outcome.status).toBe("succeeded")
       expect((yield* store.getApproval(defaultTenantId, pending.approvalId))?.status).toBe("approved")
-    }).pipe(Effect.provide(hostLayer(seen)))
-  })
+    }).pipe(Effect.provide(hostLayer([])))
+  )
 })
 
 describe("a call whose execution was interrupted", () => {

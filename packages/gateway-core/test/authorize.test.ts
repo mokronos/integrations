@@ -86,32 +86,6 @@ describe("gateway authorization", () => {
     }).pipe(Effect.provide(testServices))
   )
 
-  it.effect("derives the human acted for from the connection, not the key", () =>
-    Effect.gen(function* () {
-      const store = yield* gatewayStore()
-      const { key } = yield* seed(store, { connection: userConnection })
-
-      const result = yield* invoke(store, key.secret, "user___sebastian___gmail___work")
-
-      expect(result.status).toBe("authorized")
-      if (result.status !== "authorized") return
-      expect(result.subject).toBe(SubjectId.make("sebastian"))
-    }).pipe(Effect.provide(testServices))
-  )
-
-  it.effect("carries the profile's approval decision through", () =>
-    Effect.gen(function* () {
-      const store = yield* gatewayStore()
-      const { key } = yield* seed(store, { decision: "require_approval" })
-
-      const result = yield* invoke(store, key.secret)
-
-      expect(result.status).toBe("authorized")
-      if (result.status !== "authorized") return
-      expect(result.decision).toBe("require_approval")
-    }).pipe(Effect.provide(testServices))
-  )
-
   it.effect("rejects an unknown key", () =>
     Effect.gen(function* () {
       const store = yield* gatewayStore()

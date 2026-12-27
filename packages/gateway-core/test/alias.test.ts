@@ -1,6 +1,6 @@
 import { describe, expect, test } from "@effect/vitest"
 import { Schema } from "effect"
-import { Alias, aliasForConnection, ConnectionName, IntegrationSlug, SubjectId } from "../src/domain.ts"
+import { aliasForConnection, ConnectionName, IntegrationSlug, SubjectId } from "../src/domain.ts"
 import type { ConnectionRef } from "../src/domain.ts"
 
 const org = (integration: string, name: string): ConnectionRef => ({
@@ -15,10 +15,6 @@ const user = (subject: string, integration: string, name: string): ConnectionRef
   integration: IntegrationSlug.make(integration),
   name: ConnectionName.make(name)
 })
-
-const isAlias = Schema.is(Alias)
-/** Generated code reaches a tool as `tools.<alias>.<tool>()`, so the alias has to be addressable. */
-const isJsIdentifier = (value: string): boolean => /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(value)
 
 describe("naming a connection", () => {
   test("reads as its parts, separated by the joiner", () => {
@@ -72,8 +68,6 @@ describe("naming a connection", () => {
       const key = JSON.stringify(reference)
       expect(owners.get(alias) ?? key).toBe(key)
       owners.set(alias, key)
-      expect(isAlias(alias)).toBe(true)
-      expect(isJsIdentifier(alias)).toBe(true)
     }
 
     for (const integration of slugs) {

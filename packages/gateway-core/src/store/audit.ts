@@ -55,7 +55,7 @@ export interface AuditStore {
   expireAuditArguments(now: Date): Effect.Effect<number, GatewayStoreError>
 }
 
-export const AuditRow = Schema.Struct({
+const AuditRow = Schema.Struct({
   id: AuditId,
   profile_id: Schema.NullOr(ProfileId),
   ...CallerColumns,
@@ -73,7 +73,7 @@ export const AuditRow = Schema.Struct({
   created_at: Millis
 })
 
-export const auditRecordOf = (row: typeof AuditRow.Type): AuditRecord => {
+const auditRecordOf = (row: typeof AuditRow.Type): AuditRecord => {
   const { owner, integration, connection_name } = row
   return {
     id: row.id,

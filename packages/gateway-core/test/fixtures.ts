@@ -1,10 +1,19 @@
 import { randomBytes } from "node:crypto"
 import path from "node:path"
-import { Context, Effect, FileSystem, Layer, Scope } from "effect"
+import { Clock, Context, Effect, FileSystem, Layer, Scope } from "effect"
 import { SqlClient } from "effect/sql"
 import { temporaryDirectory } from "@integragents/contracts/test-fixtures"
-import { createEncryption, createGatewayStore, libsqlLayer } from "../src/index.ts"
-import type { GatewayStore } from "../src/index.ts"
+import {
+  Alias,
+  createEncryption,
+  createGatewayStore,
+  defaultTenantId,
+  libsqlLayer,
+  newApprovalId,
+  ToolName,
+  unattributedOrigin
+} from "../src/index.ts"
+import type { CreateApprovalInput, GatewayStore, ProfileId } from "../src/index.ts"
 
 export { temporaryDirectory, testServices } from "@integragents/contracts/test-fixtures"
 
@@ -28,3 +37,23 @@ export const gatewayStore = (
   prefix = "gateway-"
 ): Effect.Effect<GatewayStore, never, FileSystem.FileSystem | Scope.Scope> =>
   Effect.flatMap(temporaryDirectory(prefix), openStore)
+
+/** A held call, waiting for a day unless the test says otherwise. */
+export const freezeCall = Effect.fnUntraced(function* (
+  store: GatewayStore,
+  profileId: ProfileId,
+  overrides: Partial<CreateApprovalInput> = {}
+) {
+  return yield* store.createApproval({
+    id: yield* newApprovalId,
+    tenantId: defaultTenantId,
+    profileId,
+    caller: unattributedOrigin.caller,
+    alias: Alias.make("mail"),
+    tool: ToolName.make("sendEmail"),
+    arguments: {},
+    groupWindowMinutes: 0,
+    expiresAt: new Date((yield* Clock.currentTimeMillis) + 86_400_000),
+    ...overrides
+  })
+})

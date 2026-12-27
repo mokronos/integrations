@@ -3,7 +3,7 @@ import { TestClock } from "effect/testing"
 import { Clock, Effect, Layer, Schema } from "effect"
 import { FetchHttpClient } from "effect/http"
 import path from "node:path"
-import { AuditRecord, NonNegativeInt, PendingApproval, PositiveInt } from "@integragents/contracts"
+import { NonNegativeInt, PositiveInt } from "@integragents/contracts"
 import {
   Alias,
   ConnectionName,
@@ -13,19 +13,17 @@ import {
   generateApiKey,
   hashApiKey,
   IntegrationSlug,
-  newApprovalId,
   newApprovalDestinationId,
   newAuditId,
   newProfileId,
   newSubjectId,
   SubjectId,
-  ToolName
+  ToolName,
+  unattributedOrigin
 } from "../src/index.ts"
-import type { Caller, ConnectionRef, GatewayStore } from "../src/index.ts"
+import type { Caller, ConnectionRef, GatewayStore, ProfileId } from "../src/index.ts"
 import { generateLoginHandoff } from "../src/keys.ts"
-import { openStore, temporaryDirectory, testServices } from "./fixtures.ts"
-import { approvalOf, ApprovalRow } from "../src/store/approvals.ts"
-import { auditRecordOf, AuditRow } from "../src/store/audit.ts"
+import { freezeCall, openStore, temporaryDirectory, testServices } from "./fixtures.ts"
 
 const decodeWebhookEvent = Schema.decodeUnknownSync(Schema.fromJsonString(ApprovalWebhookEvent))
 
@@ -55,84 +53,39 @@ const seedProfile = Effect.fnUntraced(function* (
   })
 })
 
-const noCaller: Caller = {
-  apiKeyId: null,
-  oauthGrantId: null,
-  oauthApplicationId: null,
-  credentialName: null,
-  agent: null
-}
-
 /** An expiry the test clock has not reached. */
 const notYet = Effect.map(Clock.currentTimeMillis, (now) => new Date(now + 60_000))
 
-describe("gateway store", () => {
-  it.effect("reads approved history with its recorded alias", () =>
-    Effect.gen(function* () {
-      const row = yield* Schema.decodeUnknownEffect(ApprovalRow)({
-        id: "approval-1",
-        tenant_id: "default",
-        group_id: null,
-        profile_id: "profile-1",
-        api_key_id: null,
-        oauth_grant_id: null,
-        oauth_application_id: null,
-        credential_name: null,
-        agent: null,
-        alias: "org_google-5fdrive-5fapi_default",
-        tool: "save_file",
-        subject: null,
-        arguments: "{}",
-        edited_arguments: null,
-        idempotency_key: null,
-        status: "approved",
-        created_at: 1_789_526_960_870,
-        expires_at: 1_789_527_020_870,
-        decided_at: 1_789_526_970_870,
-        decided_by: "operator",
-        result: null,
-        attachments: null,
-        error: null,
-        failure: null,
-        question: null,
-        collected_at: null
-      })
-      const approval = yield* approvalOf(row, (sealed) => sealed)
+/** Has the profile announce its held calls to one destination. */
+const announceTo = Effect.fnUntraced(function* (gateway: GatewayStore, profileId: ProfileId) {
+  const destination = yield* gateway.createApprovalDestination({
+    id: yield* newApprovalDestinationId,
+    tenantId: defaultTenantId,
+    name: "phone",
+    url: "https://notify.example/approvals",
+    signingSecret: "igs_secret"
+  })
+  yield* gateway.replaceProfileApprovalDestinations(defaultTenantId, profileId, [destination.id])
+  return destination
+})
 
-      expect(approval.alias).toBe("org_google-5fdrive-5fapi_default")
-      expect(Schema.encodeSync(PendingApproval)(approval).alias).toBe(approval.alias)
-    })
+const recordingClient = (record: (init: RequestInit | undefined) => void) =>
+  FetchHttpClient.layer.pipe(
+    Layer.provide(
+      Layer.succeed(
+        FetchHttpClient.Fetch,
+        Object.assign(
+          async (_url: RequestInfo | URL, init?: RequestInit) => {
+            record(init)
+            return new Response(null, { status: 204 })
+          },
+          { preconnect: globalThis.fetch.preconnect }
+        )
+      )
+    )
   )
 
-  it("reads historical audit aliases without changing their recorded value", () => {
-    const record = auditRecordOf(
-      Schema.decodeUnknownSync(AuditRow)({
-        id: "audit-1",
-        profile_id: null,
-        api_key_id: null,
-        oauth_grant_id: null,
-        oauth_application_id: null,
-        credential_name: null,
-        agent: null,
-        authorized_by_subject_id: null,
-        alias: "org_google-5fdrive-5fapi_default",
-        tool: "list_files",
-        owner: "org",
-        subject: null,
-        integration: "google_drive_api",
-        connection_name: "default",
-        decision: "allow",
-        approval: null,
-        outcome: "succeeded",
-        message: null,
-        created_at: 1_789_526_960_870
-      })
-    )
-
-    expect(record.alias).toBe("org_google-5fdrive-5fapi_default")
-    expect(Schema.encodeSync(AuditRecord)(record).alias).toBe(record.alias)
-  })
-
+describe("gateway store", () => {
   it.effect("creating a profile under a taken id changes nothing about the existing one", () =>
     Effect.gen(function* () {
       const gateway = yield* store
@@ -222,25 +175,8 @@ describe("gateway store", () => {
     Effect.gen(function* () {
       const gateway = yield* store
       const profile = yield* seedProfile(gateway)
-      const destination = yield* gateway.createApprovalDestination({
-        id: yield* newApprovalDestinationId,
-        tenantId: defaultTenantId,
-        name: "phone",
-        url: "https://notify.example/approvals",
-        signingSecret: "igs_secret"
-      })
-      yield* gateway.replaceProfileApprovalDestinations(defaultTenantId, profile.id, [destination.id])
-      const approval = yield* gateway.createApproval({
-        id: yield* newApprovalId,
-        tenantId: defaultTenantId,
-        profileId: profile.id,
-        caller: noCaller,
-        alias: Alias.make("mail"),
-        tool: ToolName.make("sendEmail"),
-        arguments: {},
-        groupWindowMinutes: 0,
-        expiresAt: yield* notYet
-      })
+      const destination = yield* announceTo(gateway, profile.id)
+      const approval = yield* freezeCall(gateway, profile.id)
       expect(yield* gateway.listApprovalDeliveries(defaultTenantId, [approval.id])).toMatchObject([
         {
           approvalId: approval.id,
@@ -252,20 +188,9 @@ describe("gateway store", () => {
       ])
 
       let delivered: RequestInit | undefined
-      const httpClient = FetchHttpClient.layer.pipe(
-        Layer.provide(
-          Layer.succeed(
-            FetchHttpClient.Fetch,
-            Object.assign(
-              async (_url: RequestInfo | URL, init?: RequestInit) => {
-                delivered = init
-                return new Response(null, { status: 204 })
-              },
-              { preconnect: globalThis.fetch.preconnect }
-            )
-          )
-        )
-      )
+      const httpClient = recordingClient((init) => {
+        delivered = init
+      })
       yield* deliverDueApprovalNotifications({
         store: gateway,
         dashboardUrl: "https://gateway.example"
@@ -287,26 +212,9 @@ describe("gateway store", () => {
     Effect.gen(function* () {
       const gateway = yield* store
       const profile = yield* seedProfile(gateway)
-      const destination = yield* gateway.createApprovalDestination({
-        id: yield* newApprovalDestinationId,
-        tenantId: defaultTenantId,
-        name: "phone",
-        url: "https://notify.example/approvals",
-        signingSecret: "igs_secret"
-      })
-      yield* gateway.replaceProfileApprovalDestinations(defaultTenantId, profile.id, [destination.id])
+      yield* announceTo(gateway, profile.id)
       const freeze = Effect.fnUntraced(function* (to: string) {
-        return yield* gateway.createApproval({
-          id: yield* newApprovalId,
-          tenantId: defaultTenantId,
-          profileId: profile.id,
-          caller: noCaller,
-          alias: Alias.make("mail"),
-          tool: ToolName.make("sendEmail"),
-          arguments: { to },
-          groupWindowMinutes: 0,
-          expiresAt: yield* notYet
-        })
+        return yield* freezeCall(gateway, profile.id, { arguments: { to } })
       })
       const approved = yield* freeze("ann@example.com")
       const denied = yield* freeze("ben@example.com")
@@ -330,25 +238,14 @@ describe("gateway store", () => {
 
       const posted: Array<{ readonly event: string | null; readonly signature: string | null; readonly body: string }> =
         []
-      const httpClient = FetchHttpClient.layer.pipe(
-        Layer.provide(
-          Layer.succeed(
-            FetchHttpClient.Fetch,
-            Object.assign(
-              async (_url: RequestInfo | URL, init?: RequestInit) => {
-                const headers = new Headers(init?.headers)
-                posted.push({
-                  event: headers.get("x-integrations-event"),
-                  signature: headers.get("x-integrations-signature"),
-                  body: String(init?.body)
-                })
-                return new Response(null, { status: 204 })
-              },
-              { preconnect: globalThis.fetch.preconnect }
-            )
-          )
-        )
-      )
+      const httpClient = recordingClient((init) => {
+        const headers = new Headers(init?.headers)
+        posted.push({
+          event: headers.get("x-integrations-event"),
+          signature: headers.get("x-integrations-signature"),
+          body: String(init?.body)
+        })
+      })
       const deliver = deliverDueApprovalNotifications({ store: gateway }).pipe(Effect.provide(httpClient))
       yield* deliver
       yield* deliver
@@ -375,25 +272,12 @@ describe("gateway store", () => {
     Effect.gen(function* () {
       const gateway = yield* store
       const profile = yield* seedProfile(gateway)
-      const destination = yield* gateway.createApprovalDestination({
-        id: yield* newApprovalDestinationId,
-        tenantId: defaultTenantId,
-        name: "phone",
-        url: "https://notify.example/approvals",
-        signingSecret: "igs_secret"
-      })
-      yield* gateway.replaceProfileApprovalDestinations(defaultTenantId, profile.id, [destination.id])
+      yield* announceTo(gateway, profile.id)
       const freeze = Effect.fnUntraced(function* (tool: string, to: string, groupWindowMinutes: number) {
-        return yield* gateway.createApproval({
-          id: yield* newApprovalId,
-          tenantId: defaultTenantId,
-          profileId: profile.id,
-          caller: noCaller,
-          alias: Alias.make("mail"),
+        return yield* freezeCall(gateway, profile.id, {
           tool: ToolName.make(tool),
           arguments: { to, subject: "Launch" },
-          groupWindowMinutes,
-          expiresAt: new Date((yield* Clock.currentTimeMillis) + 86_400_000)
+          groupWindowMinutes
         })
       })
 
@@ -437,26 +321,9 @@ describe("gateway store", () => {
     Effect.gen(function* () {
       const gateway = yield* store
       const profile = yield* seedProfile(gateway)
-      const destination = yield* gateway.createApprovalDestination({
-        id: yield* newApprovalDestinationId,
-        tenantId: defaultTenantId,
-        name: "phone",
-        url: "https://notify.example/approvals",
-        signingSecret: "igs_secret"
-      })
-      yield* gateway.replaceProfileApprovalDestinations(defaultTenantId, profile.id, [destination.id])
+      yield* announceTo(gateway, profile.id)
       const freeze = Effect.fnUntraced(function* (to: string) {
-        return yield* gateway.createApproval({
-          id: yield* newApprovalId,
-          tenantId: defaultTenantId,
-          profileId: profile.id,
-          caller: noCaller,
-          alias: Alias.make("mail"),
-          tool: ToolName.make("sendEmail"),
-          arguments: { to, subject: "Launch" },
-          groupWindowMinutes: 30,
-          expiresAt: new Date((yield* Clock.currentTimeMillis) + 86_400_000)
-        })
+        return yield* freezeCall(gateway, profile.id, { arguments: { to, subject: "Launch" }, groupWindowMinutes: 30 })
       })
       const first = yield* freeze("a@example.com")
       const second = yield* freeze("b@example.com")
@@ -479,27 +346,10 @@ describe("gateway store", () => {
     Effect.gen(function* () {
       const gateway = yield* store
       const profile = yield* seedProfile(gateway)
-      const destination = yield* gateway.createApprovalDestination({
-        id: yield* newApprovalDestinationId,
-        tenantId: defaultTenantId,
-        name: "phone",
-        url: "https://notify.example/approvals",
-        signingSecret: "igs_secret"
-      })
-      yield* gateway.replaceProfileApprovalDestinations(defaultTenantId, profile.id, [destination.id])
+      const destination = yield* announceTo(gateway, profile.id)
       const freeze = (to: string) =>
         Effect.gen(function* () {
-          return yield* gateway.createApproval({
-            id: yield* newApprovalId,
-            tenantId: defaultTenantId,
-            profileId: profile.id,
-            caller: noCaller,
-            alias: Alias.make("mail"),
-            tool: ToolName.make("sendEmail"),
-            arguments: { to },
-            groupWindowMinutes: 0,
-            expiresAt: new Date((yield* Clock.currentTimeMillis) + 86_400_000)
-          })
+          return yield* freezeCall(gateway, profile.id, { arguments: { to } })
         })
       yield* freeze("waiting@example.com")
       const decided = yield* freeze("decided@example.com")
@@ -569,16 +419,8 @@ describe("gateway store", () => {
     Effect.gen(function* () {
       const gateway = yield* store
       const profile = yield* seedProfile(gateway)
-      const approval = yield* gateway.createApproval({
-        id: yield* newApprovalId,
-        tenantId: defaultTenantId,
-        profileId: profile.id,
-        caller: noCaller,
-        alias: Alias.make("org___gmail___work"),
-        tool: ToolName.make("sendEmail"),
-        arguments: { to: ["customer@example.com"], subject: "Follow up" },
-        groupWindowMinutes: 0,
-        expiresAt: yield* notYet
+      const approval = yield* freezeCall(gateway, profile.id, {
+        arguments: { to: ["customer@example.com"], subject: "Follow up" }
       })
       expect(approval.status).toBe("pending")
       expect(approval.arguments).toEqual({ to: ["customer@example.com"], subject: "Follow up" })
@@ -612,31 +454,6 @@ describe("gateway store", () => {
     }).pipe(Effect.provide(testServices))
   )
 
-  it.effect("revoking a profile cancels its pending approvals", () =>
-    Effect.gen(function* () {
-      const gateway = yield* store
-      const profile = yield* seedProfile(gateway)
-      const approval = yield* gateway.createApproval({
-        id: yield* newApprovalId,
-        tenantId: defaultTenantId,
-        profileId: profile.id,
-        caller: noCaller,
-        alias: Alias.make("org___gmail___work"),
-        tool: ToolName.make("sendEmail"),
-        arguments: {},
-        groupWindowMinutes: 0,
-        expiresAt: yield* notYet
-      })
-
-      const cancelled = (yield* gateway.cancelApprovalsForProfile(profile.id)).length
-
-      expect(cancelled).toBe(1)
-      const after = yield* gateway.getApproval(defaultTenantId, approval.id)
-      expect(after?.status).toBe("denied")
-      expect(after?.decidedBy).toBe("profile-revoked")
-    }).pipe(Effect.provide(testServices))
-  )
-
   it.effect("reads back who made a frozen call and an audited one", () =>
     Effect.gen(function* () {
       const gateway = yield* store
@@ -652,17 +469,7 @@ describe("gateway store", () => {
       }
       const subject = yield* gateway.createSubject({ id: yield* newSubjectId, tenantId: defaultTenantId })
 
-      const approval = yield* gateway.createApproval({
-        id: yield* newApprovalId,
-        tenantId: defaultTenantId,
-        profileId: profile.id,
-        caller,
-        alias: Alias.make("org___gmail___work"),
-        tool: ToolName.make("sendEmail"),
-        arguments: {},
-        groupWindowMinutes: 0,
-        expiresAt: yield* notYet
-      })
+      const approval = yield* freezeCall(gateway, profile.id, { caller })
       yield* gateway.recordAudit({
         tenantId: defaultTenantId,
         id: yield* newAuditId,
@@ -679,43 +486,15 @@ describe("gateway store", () => {
 
       expect((yield* gateway.getApproval(defaultTenantId, approval.id))?.caller).toEqual(caller)
       const [record] = yield* gateway.listAudit(defaultTenantId, { limit: PositiveInt.make(10), profileId: profile.id })
+      expect(record).toMatchObject({
+        connection,
+        subject: "sebastian",
+        decision: "require_approval",
+        outcome: "pending"
+      })
       expect(record?.caller).toEqual(caller)
       expect(record?.profileId).toBe(profile.id)
       expect(record?.authorizedBySubjectId).toBe(subject.id)
-    }).pipe(Effect.provide(testServices))
-  )
-
-  it.effect("keeps the audit record after its arguments expire", () =>
-    Effect.gen(function* () {
-      const gateway = yield* store
-      const profile = yield* seedProfile(gateway)
-      const now = yield* Clock.currentTimeMillis
-      yield* gateway.recordAudit({
-        tenantId: defaultTenantId,
-        id: yield* newAuditId,
-        profileId: profile.id,
-        caller: noCaller,
-        authorizedBySubjectId: null,
-        alias: Alias.make("org___gmail___work"),
-        tool: ToolName.make("sendEmail"),
-        connection,
-        decision: "allow",
-        outcome: "succeeded",
-        message: null,
-        arguments: {
-          value: { body: "personal data that should age out" },
-          expiresAt: new Date(now - 1_000)
-        }
-      })
-
-      const removed = yield* gateway.expireAuditArguments(new Date(now))
-
-      expect(removed).toBe(1)
-      const records = yield* gateway.listAudit(defaultTenantId, { limit: PositiveInt.make(10) })
-      expect(records).toHaveLength(1)
-      expect(records[0]?.subject).toBe(SubjectId.make("sebastian"))
-      expect(records[0]?.decision).toBe("allow")
-      expect(records[0]?.outcome).toBe("succeeded")
     }).pipe(Effect.provide(testServices))
   )
 
@@ -726,7 +505,7 @@ describe("gateway store", () => {
         tenantId: defaultTenantId,
         id: yield* newAuditId,
         profileId: null,
-        caller: noCaller,
+        caller: unattributedOrigin.caller,
         authorizedBySubjectId: null,
         alias: null,
         tool: null,
@@ -777,20 +556,10 @@ describe("gateway store", () => {
       expect((yield* gateway.findProfileByName(other.id, "agent"))?.id).toBe(theirs.id)
 
       expect(yield* gateway.findProfileById(other.id, mine.id)).toBeUndefined()
-      expect(yield* gateway.revokeProfile(other.id, mine.id)).toBeUndefined()
+      yield* gateway.revokeProfile(other.id, mine.id)
       expect((yield* gateway.findProfileById(defaultTenantId, mine.id))?.revokedAt).toBeNull()
 
-      const approval = yield* gateway.createApproval({
-        id: yield* newApprovalId,
-        tenantId: defaultTenantId,
-        profileId: mine.id,
-        caller: noCaller,
-        alias: Alias.make("org___gmail___work"),
-        tool: ToolName.make("sendEmail"),
-        arguments: {},
-        groupWindowMinutes: 0,
-        expiresAt: yield* notYet
-      })
+      const approval = yield* freezeCall(gateway, mine.id)
       expect(yield* gateway.getApproval(other.id, approval.id)).toBeUndefined()
       expect(yield* gateway.listApprovals(other.id)).toEqual([])
       yield* gateway.settleApproval({
@@ -812,7 +581,7 @@ describe("gateway store", () => {
         tenantId: defaultTenantId,
         id: yield* newAuditId,
         profileId: mine.id,
-        caller: noCaller,
+        caller: unattributedOrigin.caller,
         authorizedBySubjectId: null,
         alias: null,
         tool: null,

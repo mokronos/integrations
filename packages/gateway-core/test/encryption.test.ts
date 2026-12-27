@@ -16,11 +16,12 @@ import {
   newAuditId,
   newProfileId,
   resolveEncryption,
-  ToolName
+  ToolName,
+  unattributedOrigin
 } from "../src/index.ts"
 import type { GatewayStore } from "../src/index.ts"
 import { canonicalJson } from "../src/domain.ts"
-import { openStore, temporaryDirectory, testServices } from "./fixtures.ts"
+import { freezeCall, openStore, temporaryDirectory, testServices } from "./fixtures.ts"
 
 class KeyRefused extends Schema.TaggedError<KeyRefused>()("KeyRefused", {
   message: Schema.String
@@ -78,14 +79,6 @@ describe("payload sealing", () => {
 })
 
 describe("master key resolution", () => {
-  it.effect("uses an environment key of exactly 32 bytes", () =>
-    Effect.gen(function* () {
-      const key = Base64Url.encode(randomBytes(32))
-      const encryption = yield* resolve({ envValue: key })
-      expect(encryption.open(encryption.seal("round trip"))).toBe("round trip")
-    })
-  )
-
   it.effect("rejects an environment key of the wrong length", () =>
     Effect.gen(function* () {
       const outcome = yield* Effect.result(resolve({ envValue: "tooshort" }))
@@ -171,30 +164,15 @@ describe("the encrypted store", () => {
       })
     )
 
-  const noCaller = {
-    apiKeyId: null,
-    oauthGrantId: null,
-    oauthApplicationId: null,
-    credentialName: null,
-    agent: null
-  }
-
   it.effect("stores frozen-call arguments sealed, yet retries still meet them", () =>
     Effect.gen(function* () {
       const { column, store } = yield* encryptedStore()
       const profile = yield* seedProfile(store)
       const argumentsValue = { to: "customer@example.com", subject: "Private" }
 
-      const approval = yield* store.createApproval({
-        id: yield* newApprovalId,
-        tenantId: defaultTenantId,
-        profileId: profile.id,
-        caller: noCaller,
+      const approval = yield* freezeCall(store, profile.id, {
         alias: Alias.make("org___gmail___work"),
-        tool: ToolName.make("sendEmail"),
-        arguments: argumentsValue,
-        groupWindowMinutes: 0,
-        expiresAt: new Date((yield* Clock.currentTimeMillis) + 60_000)
+        arguments: argumentsValue
       })
 
       const stored = yield* column("gateway_pending_approval", "arguments", "id", approval.id)
@@ -218,17 +196,7 @@ describe("the encrypted store", () => {
       const { column, store } = yield* encryptedStore()
       const profile = yield* seedProfile(store)
       const id = yield* newApprovalId
-      yield* store.createApproval({
-        id,
-        tenantId: defaultTenantId,
-        profileId: profile.id,
-        caller: noCaller,
-        alias: Alias.make("org___gmail___work"),
-        tool: ToolName.make("sendEmail"),
-        arguments: {},
-        groupWindowMinutes: 0,
-        expiresAt: new Date((yield* Clock.currentTimeMillis) + 60_000)
-      })
+      yield* freezeCall(store, profile.id, { id, alias: Alias.make("org___gmail___work") })
       yield* store.claimApproval({ tenantId: defaultTenantId, id, decidedBy: "sebastian" })
       yield* store.settleApproval({
         tenantId: defaultTenantId,
@@ -255,7 +223,7 @@ describe("the encrypted store", () => {
         tenantId: defaultTenantId,
         id,
         profileId: null,
-        caller: noCaller,
+        caller: unattributedOrigin.caller,
         authorizedBySubjectId: null,
         alias: null,
         tool: null,

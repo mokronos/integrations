@@ -144,7 +144,7 @@ export interface ApprovalStore {
   expireApprovals(now: Date): Effect.Effect<ReadonlyArray<SettledApproval>, GatewayStoreError>
 }
 
-export const ApprovalRow = Schema.Struct({
+const ApprovalRow = Schema.Struct({
   id: ApprovalId,
   tenant_id: TenantId,
   group_id: Schema.NullOr(ApprovalId),
@@ -183,7 +183,7 @@ const ApprovalRuleRow = Schema.Struct({
 const questionOf = Schema.decodeUnknownEffect(Schema.fromJsonString(InputQuestion))
 
 /** Reads an approval row back, opening the columns it was sealed in with `open`. */
-export const approvalOf = (row: ApprovalRow, open: (sealed: string) => string) =>
+const approvalOf = (row: ApprovalRow, open: (sealed: string) => string) =>
   Effect.gen(function* () {
     const json = (sealed: string) => Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json))(open(sealed))
     const approval: PendingApproval = {
