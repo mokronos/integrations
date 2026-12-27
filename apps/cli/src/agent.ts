@@ -22,7 +22,7 @@ export const main = async (argv: ReadonlyArray<string>): Promise<void> => {
               process.exitCode = exitCodes.input
             })
       ),
-      commandSpan(argv),
+      commandSpan(rootCommand, argv),
       Effect.provide(Layer.merge(cliLayer("integrations-agent-cli"), BunHttpClient.layer))
     )
   )
