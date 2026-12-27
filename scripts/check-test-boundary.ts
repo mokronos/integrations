@@ -6,7 +6,8 @@
  */
 import { readdirSync, readFileSync, statSync } from "node:fs"
 import path from "node:path"
-import ts from "typescript"
+import { Schema } from "effect"
+import { type Argument, type StringLiteral, Visitor, parseSync } from "oxc-parser"
 
 const root = path.resolve(import.meta.dirname, "..")
 
@@ -42,23 +43,28 @@ const filesUnder = (entry: string): ReadonlyArray<string> =>
       ? [entry]
       : []
 
-const moduleSpecifiers = (source: ts.SourceFile): ReadonlyArray<ts.StringLiteral> => {
-  const found: Array<ts.StringLiteral> = []
-  const visit = (node: ts.Node): void => {
-    const specifier =
-      ts.isImportDeclaration(node) || ts.isExportDeclaration(node)
-        ? node.moduleSpecifier
-        : ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)
-          ? node.argument.literal
-          : ts.isCallExpression(node) &&
-              (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
-                (ts.isIdentifier(node.expression) && node.expression.text === "require"))
-            ? node.arguments[0]
-            : undefined
-    if (specifier !== undefined && ts.isStringLiteral(specifier)) found.push(specifier)
-    ts.forEachChild(node, visit)
+const isText = Schema.is(Schema.String)
+
+const isStringLiteral = (node: Argument): node is StringLiteral => node.type === "Literal" && isText(node.value)
+
+const moduleSpecifiers = (file: string, source: string): ReadonlyArray<StringLiteral> => {
+  const found: Array<StringLiteral> = []
+  const add = (specifier: Argument | null | undefined): void => {
+    if (specifier && isStringLiteral(specifier)) found.push(specifier)
   }
-  visit(source)
+  const { program, errors } = parseSync(file, source)
+  const [error] = errors
+  if (error !== undefined) throw new Error(`${path.relative(root, file)}: ${error.message}`)
+  new Visitor({
+    ImportDeclaration: (node) => add(node.source),
+    ExportAllDeclaration: (node) => add(node.source),
+    ExportNamedDeclaration: (node) => add(node.source),
+    ImportExpression: (node) => add(node.source),
+    TSImportType: (node) => add(node.source),
+    CallExpression: (node) => {
+      if (node.callee.type === "Identifier" && node.callee.name === "require") add(node.arguments[0])
+    }
+  }).visit(program)
   return found
 }
 
@@ -68,9 +74,9 @@ const checked = new Set<string>()
 const check = (file: string, testDirectory: string): void => {
   if (checked.has(file)) return
   checked.add(file)
-  const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true)
-  for (const literal of moduleSpecifiers(source)) {
-    const specifier = literal.text
+  const source = readFileSync(file, "utf8")
+  for (const literal of moduleSpecifiers(file, source)) {
+    const specifier = literal.value
     if (specifier.startsWith(".")) {
       const target = path.resolve(path.dirname(file), specifier)
       if (harnesses.has(target)) continue
@@ -81,8 +87,8 @@ const check = (file: string, testDirectory: string): void => {
     } else if (isPackageAllowed(specifier)) {
       continue
     }
-    const { line } = source.getLineAndCharacterOfPosition(literal.getStart())
-    problems.push(`${path.relative(root, file)}:${line + 1}: imports ${specifier}`)
+    const line = source.slice(0, literal.start).split("\n").length
+    problems.push(`${path.relative(root, file)}:${line}: imports ${specifier}`)
   }
 }
 
