@@ -288,7 +288,7 @@ describe("MCP OAuth authorization server", () => {
           headers: { "content-type": "application/x-www-form-urlencoded" },
           body: form.toString()
         })
-      const tokenResponse = yield* exchange(
+      const redeem = exchange(
         new URLSearchParams({
           grant_type: "authorization_code",
           client_id: application.client_id,
@@ -298,7 +298,9 @@ describe("MCP OAuth authorization server", () => {
           resource: "http://127.0.0.1:3210/mcp"
         })
       )
+      const tokenResponse = yield* redeem
       expect(tokenResponse.status).toBe(200)
+      expect((yield* redeem).status).toBe(400)
       const tokens = Schema.decodeUnknownSync(Tokens)(yield* Effect.promise(() => tokenResponse.json()))
 
       const mcpWithAccess = yield* request(gateway.handle, "/mcp", {
