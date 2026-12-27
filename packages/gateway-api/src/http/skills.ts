@@ -13,13 +13,12 @@ import type {
   Alias,
   ConnectionSkill,
   IntegrationError,
-  IntegrationSlug,
   IntegrationSkillsResponse,
   ResourceContents
 } from "@integragents/contracts"
 import { Integrations } from "@integragents/integrations"
 import { capture } from "./observability.ts"
-import { asCallerFailure } from "./operations.ts"
+import { asCallerFailure, requireIntegration } from "./operations.ts"
 import type { GatewayOperationServices } from "./operations.ts"
 import type { ProfileConnection } from "./resources.ts"
 import { integrationsMcpSkill } from "./skills/integrations-mcp.ts"
@@ -125,11 +124,10 @@ interface ConnectionSkills {
  * live, for the dashboard to show beside its tools. A server that cannot be
  * asked is named in `error` rather than failing the rest.
  */
-export const listIntegrationSkills = (slug: IntegrationSlug) =>
+export const listIntegrationSkills = (id: string) =>
   Effect.gen(function* () {
     const integrations = yield* Integrations
-    const found = yield* capture(integrations.findIntegration(slug))
-    if (Option.isNone(found)) return yield* new NotFound({ resource: "integration", id: slug })
+    const { slug } = yield* requireIntegration(id)
     const connections = yield* capture(integrations.listConnections({ integration: slug }))
     const listed = yield* Effect.forEach(
       connections,

@@ -1,4 +1,4 @@
-import { Context, Effect, Option, Schema } from "effect"
+import { Context, Effect, Option } from "effect"
 import { HttpServerResponse } from "effect/http"
 import { Forbidden, GatewayFailure, RateLimited, Unauthorized } from "@integragents/contracts"
 import type { Profile, ProfileCapability, ProfileId, SubjectId, TenantId } from "@integragents/contracts"
@@ -6,6 +6,7 @@ import type { ApiKey, CallOrigin, OAuthActor } from "@integragents/gateway-core/
 // By subpath: the API definition is imported by browser clients, and the
 // gateway-core index reaches the store.
 import { keyOrigin, oauthOrigin, SessionTokenHash } from "@integragents/gateway-core/domain"
+import { errorResponse } from "./error-response.ts"
 
 export { Forbidden, GatewayFailure, RateLimited, Unauthorized }
 
@@ -15,13 +16,10 @@ export type KeyRefusal = "unknown-key" | "key-revoked" | "profile-revoked"
 export const refusedKey = (refusal: KeyRefusal): Unauthorized | Forbidden =>
   refusal === "profile-revoked" ? new Forbidden({ code: refusal }) : new Unauthorized({ code: refusal })
 
-const encodeRateLimited = Schema.encodeSync(RateLimited)
-
 export const rateLimitedResponse = (retryAfterSeconds: number) =>
-  HttpServerResponse.jsonUnsafe(encodeRateLimited(new RateLimited({ retryAfterSeconds })), {
-    status: 429,
-    headers: { "retry-after": String(retryAfterSeconds) }
-  })
+  errorResponse(new RateLimited({ retryAfterSeconds })).pipe(
+    HttpServerResponse.setHeader("retry-after", String(retryAfterSeconds))
+  )
 
 export type Access = "public" | "delegated" | "provisioning" | "administrative" | "human"
 

@@ -1,25 +1,23 @@
-import { whenPresent, whenPresentMap } from "@integragents/contracts"
+import { whenPresent } from "@integragents/contracts"
 import { Integrations, listIntegrationOverviews, searchIntegrations } from "@integragents/integrations"
 import { httpsOnlyUrlPolicy, parseDestination } from "@integragents/integrations"
-import type { IntegrationServices } from "@integragents/integrations"
-import { Cause, Effect, Option } from "effect"
+import { Cause, Effect } from "effect"
 import { NotFound, NotImplemented } from "@integragents/contracts"
-import type { GatewayError } from "@integragents/contracts"
-import { HttpServerRequest, HttpServerResponse } from "effect/http"
+import { HttpServerRequest } from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
 import {
   clientMetadataPath,
   connectionRefOf,
   forgetConnection,
-  oauthBrowserPage,
   pageIntegration,
   providerRefusalOf,
   GatewayStoreService
 } from "@integragents/gateway-core"
-import type { BrowserPage, PageIntegration } from "@integragents/gateway-core"
+import type { FailurePage } from "@integragents/gateway-core"
 import { GatewayApi } from "../api.ts"
+import { browserPageResponse } from "../browser-page.ts"
 import { listIntegrationSkills } from "../skills.ts"
-import { callerProfileId, requireTenant } from "../authority.ts"
+import { callerProfileId, requireTenant } from "../identity.ts"
 import { GatewayConfig } from "../services.ts"
 import { OAuthFlowSessions } from "@integragents/gateway-core"
 import { capture, currentTraceId, undeclaredFailure } from "../observability.ts"
@@ -28,17 +26,11 @@ import {
   connectWithCredentials,
   discoverIntegration,
   removeConnectionByName,
+  requireIntegration,
   requireSlug,
   startOAuthConnection,
   validateReference
 } from "../operations.ts"
-
-const page = (status: number, content: BrowserPage): HttpServerResponse.HttpServerResponse =>
-  HttpServerResponse.text(oauthBrowserPage(content), {
-    status,
-    contentType: "text/html; charset=utf-8",
-    headers: { "cache-control": "no-store" }
-  })
 
 const requireProvisioner = Effect.all({ tenantId: requireTenant, profileId: callerProfileId })
 
@@ -46,16 +38,15 @@ export const ProvisioningLayer = HttpApiBuilder.group(GatewayApi, "provisioning"
   Effect.gen(function* () {
     const store = yield* GatewayStoreService
     const integrations = yield* Integrations
-    const integrationServices = yield* Effect.context<IntegrationServices>()
     const oauth = yield* OAuthFlowSessions
     const config = yield* GatewayConfig
     return handlers
       .handle("listIntegrations", () =>
         Effect.gen(function* () {
-          const integrations = yield* capture(listIntegrationOverviews().pipe(Effect.provide(integrationServices)))
+          const integrations = yield* capture(listIntegrationOverviews())
           return {
             integrations,
-            ...whenPresentMap("oauthCallbackUrl", config.oauthCallbackUrl?.(), (url) => url)
+            ...whenPresent("oauthCallbackUrl", config.oauthCallbackUrl?.())
           }
         })
       )
@@ -67,19 +58,16 @@ export const ProvisioningLayer = HttpApiBuilder.group(GatewayApi, "provisioning"
               ...whenPresent("connection", request.payload.connection),
               ...whenPresent("slug", request.payload.slug),
               ...whenPresent("name", request.payload.name)
-            }).pipe(Effect.provide(integrationServices))
+            })
           )
         })
       )
       .handle("renameIntegration", (request) =>
         Effect.gen(function* () {
-          const slug = yield* requireSlug(request.params["slug"])
-          const found = yield* capture(integrations.findIntegration(slug))
-          if (Option.isNone(found)) return yield* new NotFound({ resource: "integration", id: slug })
-          yield* capture(integrations.renameIntegration(slug, request.payload.name))
-          const renamed = yield* capture(integrations.findIntegration(slug))
-          if (Option.isNone(renamed)) return yield* new NotFound({ resource: "integration", id: slug })
-          return renamed.value
+          const integration = yield* requireIntegration(request.params["slug"])
+          const { name } = request.payload
+          yield* capture(integrations.renameIntegration(integration.slug, name))
+          return { ...integration, name }
         })
       )
       .handle("integrationTools", (request) =>
@@ -88,9 +76,7 @@ export const ProvisioningLayer = HttpApiBuilder.group(GatewayApi, "provisioning"
           return { tools: yield* capture(integrations.toolSummaries({ integration: slug })) }
         })
       )
-      .handle("integrationSkills", (request) =>
-        Effect.flatMap(requireSlug(request.params["slug"]), listIntegrationSkills)
-      )
+      .handle("integrationSkills", (request) => listIntegrationSkills(request.params["slug"]))
       .handle("describeTool", (request) =>
         Effect.gen(function* () {
           const slug = yield* requireSlug(request.params["slug"])
@@ -110,7 +96,7 @@ export const ProvisioningLayer = HttpApiBuilder.group(GatewayApi, "provisioning"
             {
               q: request.query["q"],
               limit: request.query["limit"],
-              ...whenPresentMap("kind", request.query["kind"], (k) => k)
+              ...whenPresent("kind", request.query["kind"])
             },
             whenPresent("registryUrl", config.registryUrl)
           )
@@ -136,7 +122,7 @@ export const ProvisioningLayer = HttpApiBuilder.group(GatewayApi, "provisioning"
       .handle("startOAuth", (request) =>
         Effect.gen(function* () {
           const provisioner = yield* requireProvisioner
-          return yield* asCallerFailure(startOAuthConnection(provisioner, request.payload), request.payload.integration)
+          return yield* startOAuthConnection(provisioner, request.payload)
         })
       )
       .handle("oauthSession", (request) =>
@@ -188,15 +174,9 @@ export const ProvisioningLayer = HttpApiBuilder.group(GatewayApi, "provisioning"
           const provider = providerRefusalOf(request.query)
           const failed = (
             status: number,
-            content: {
-              readonly title: string
-              readonly message: string
-              readonly flow?: string
-              readonly error?: GatewayError
-              readonly integration?: PageIntegration
-            }
+            content: Omit<FailurePage, "outcome" | "flow" | "traceId" | "provider"> & { readonly flow?: string }
           ) =>
-            page(status, {
+            browserPageResponse(status, {
               outcome: "failure",
               flow: "Connecting an integration with OAuth",
               traceId,
@@ -235,9 +215,7 @@ export const ProvisioningLayer = HttpApiBuilder.group(GatewayApi, "provisioning"
                 : { title: "Authorization refused", message: provider.description ?? provider.error }
             )
           }
-          const integration = yield* pageIntegration(session.integration).pipe(
-            Effect.provideService(Integrations, integrations)
-          )
+          const integration = yield* pageIntegration(session.integration)
           if (session.state.status === "failed") {
             return failed(400, {
               integration,
@@ -247,7 +225,7 @@ export const ProvisioningLayer = HttpApiBuilder.group(GatewayApi, "provisioning"
               ...whenPresent("error", session.state.error)
             })
           }
-          return page(200, {
+          return browserPageResponse(200, {
             outcome: "success",
             integration,
             title: `${integration.name} connected`,
@@ -258,11 +236,8 @@ export const ProvisioningLayer = HttpApiBuilder.group(GatewayApi, "provisioning"
       .handle("removeIntegration", (request) =>
         Effect.gen(function* () {
           const tenantId = yield* requireTenant
-          const slug = yield* requireSlug(request.params["slug"])
-          const found = yield* capture(integrations.findIntegration(slug))
-          if (Option.isNone(found)) return yield* new NotFound({ resource: "integration", id: slug })
-          const connections = yield* capture(integrations.listConnections())
-          const owned = connections.filter((connection) => connection.integration === slug)
+          const { slug } = yield* requireIntegration(request.params["slug"])
+          const owned = yield* capture(integrations.listConnections({ integration: slug }))
           yield* Effect.forEach(owned, (connection) =>
             forgetConnection({
               store,

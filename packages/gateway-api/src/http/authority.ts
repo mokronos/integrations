@@ -31,20 +31,9 @@ import {
 } from "./identity.ts"
 import type { Access, Principal } from "./identity.ts"
 
-export {
-  callerProfileId,
-  currentSession,
-  decidedBy,
-  Forbidden,
-  Identity,
-  requireProfileCaller,
-  requireTenant,
-  Unauthorized
-} from "./identity.ts"
 import { capture } from "./observability.ts"
 import { gatewayApiResource } from "./authorization-server.ts"
 import { GatewayConfig } from "./services.ts"
-export type { Principal } from "./identity.ts"
 
 const sessionCookieName = "integrations_session"
 
@@ -358,5 +347,3 @@ export const authorityLayer = (
     Layer.provide(RateLimiter.layer.pipe(Layer.provide(RateLimiter.layerStoreMemory))),
     Layer.provide(webCryptoLayer)
   )
-
-export { Authority }

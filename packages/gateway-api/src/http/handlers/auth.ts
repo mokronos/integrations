@@ -3,16 +3,13 @@ import { HttpServerResponse } from "effect/http"
 import type { HttpClient } from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
 import { SubjectId, TenantId, type CryptoServices } from "@integragents/contracts"
-import { LoginHandoffHash } from "@integragents/gateway-core"
-import type { GoogleIdentityOAuth } from "@integragents/gateway-core"
+import type { GoogleIdentityOAuth, LoginHandoffHash } from "@integragents/gateway-core"
 import {
   googleIdentityAuthorizationUrl,
   googleIdentityCallbackUrl,
   resolveGoogleIdentity
 } from "@integragents/gateway-core"
 import { generateLoginHandoff, hashLoginHandoff, newSubjectId, newTenantId } from "@integragents/gateway-core"
-import { oauthBrowserPage } from "@integragents/gateway-core"
-import type { BrowserPage } from "@integragents/gateway-core"
 import { generateSessionToken, hashPassword, verifyPassword } from "@integragents/gateway-core"
 import type { GatewayStore, GatewayStoreError, LoginRecord } from "@integragents/gateway-core"
 import { GatewayStoreService } from "@integragents/gateway-core"
@@ -26,23 +23,24 @@ import {
   integrationLogoUrl
 } from "@integragents/contracts"
 import { GatewayApi } from "../api.ts"
-import { clearSessionCookie, Forbidden, Identity, setSessionCookie } from "../authority.ts"
+import { browserPageResponse } from "../browser-page.ts"
+import { clearSessionCookie, setSessionCookie } from "../authority.ts"
+import { Forbidden, Identity } from "../identity.ts"
 import type { SignInPolicy } from "../services.ts"
 import { SessionPolicy } from "../services.ts"
 import { capture, currentTraceId } from "../observability.ts"
-
-const page = (status: number, content: BrowserPage): HttpServerResponse.HttpServerResponse =>
-  HttpServerResponse.text(oauthBrowserPage(content), {
-    status,
-    contentType: "text/html; charset=utf-8",
-    headers: { "cache-control": "no-store" }
-  })
 
 const googlePage = { name: "Google", logoUrl: integrationLogoUrl("google.com") }
 
 const signInFailed = (status: number, content: { readonly title: string; readonly message: string }) =>
   Effect.map(currentTraceId, (traceId) =>
-    page(status, { outcome: "failure", flow: "Signing in with Google", integration: googlePage, traceId, ...content })
+    browserPageResponse(status, {
+      outcome: "failure",
+      flow: "Signing in with Google",
+      integration: googlePage,
+      traceId,
+      ...content
+    })
   )
 
 const verifyLoginPassword = Effect.fn("Auth.verifyLoginPassword")(function* (
@@ -231,15 +229,15 @@ export const AuthLayer = HttpApiBuilder.group(GatewayApi, "auth", (handlers) =>
             return yield* signInFailed(outcome.status, { title: outcome.title, message: outcome.message })
           }
           yield* startSession(outcome.token)
-          if (outcome.handoffHash !== null) {
-            return page(200, {
+          if (state.handoffHash !== null) {
+            return browserPageResponse(200, {
               outcome: "success",
               integration: googlePage,
               title: "Signed in",
               message: "The terminal is authenticated. You can close this window and return to ii."
             })
           }
-          return HttpServerResponse.redirect(outcome.returnPath ?? "/", {
+          return HttpServerResponse.redirect(state.returnPath ?? "/", {
             status: 302,
             headers: { "cache-control": "no-store" }
           })
@@ -433,8 +431,6 @@ type GoogleCallbackOutcome =
     }
   | {
       readonly _tag: "signedIn"
-      readonly handoffHash: string | null
-      readonly returnPath: string | null
       readonly token: string
     }
 
@@ -445,7 +441,7 @@ const completeGoogleSignIn = (
   },
   google: GoogleIdentityOAuth,
   code: string,
-  state: { readonly handoffHash: string | null; readonly returnPath: string | null },
+  state: { readonly handoffHash: LoginHandoffHash | null },
   issueSession: (
     subjectId: SubjectId,
     tenantId: TenantId
@@ -508,7 +504,7 @@ const completeGoogleSignIn = (
     if (handoffHash !== null) {
       const completed = yield* capture(
         store.completeLoginHandoff({
-          requestHash: LoginHandoffHash.make(handoffHash),
+          requestHash: handoffHash,
           subjectId: login.subjectId,
           tenantId: login.tenantId,
           email: login.email
@@ -526,8 +522,6 @@ const completeGoogleSignIn = (
     const session = yield* issueSession(login.subjectId, login.tenantId)
     return {
       _tag: "signedIn",
-      handoffHash: state.handoffHash,
-      returnPath: state.returnPath,
       token: session.token
     } as const
   })

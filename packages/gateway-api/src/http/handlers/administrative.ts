@@ -17,11 +17,9 @@ import { BlobStore, httpsOnlyUrlPolicy, Integrations, parseDestination } from "@
 import { Duration, Effect, Stream } from "effect"
 import { HttpApiBuilder } from "effect/http-api"
 import {
-  Alias,
   connectionRefKey,
-  ProfileId,
-  ToolName,
   type PendingApproval,
+  type ProfileId,
   type ProfileToolInput,
   type TenantId
 } from "@integragents/contracts"
@@ -47,7 +45,7 @@ import { deliverDueApprovalNotifications } from "@integragents/gateway-core"
 import { GatewayEvents, GatewayStoreService } from "@integragents/gateway-core"
 import type { GatewayResource, GatewayResourceChange } from "@integragents/gateway-core"
 import { GatewayApi } from "../api.ts"
-import { decidedBy, requireTenant } from "../authority.ts"
+import { decidedBy, requireTenant } from "../identity.ts"
 import { GatewayConfig } from "../services.ts"
 import { capture } from "../observability.ts"
 
@@ -138,7 +136,7 @@ export const AdministrativeLayer = HttpApiBuilder.group(GatewayApi, "administrat
               id: `${entry.connection.integration}/${entry.connection.name}/${entry.tool}`
             })
           }
-          routes.set(key, { connection: entry.connection, tool: ToolName.make(entry.tool), decision: entry.decision })
+          routes.set(key, entry)
         }
         return [...routes.values()]
       })
@@ -209,8 +207,8 @@ export const AdministrativeLayer = HttpApiBuilder.group(GatewayApi, "administrat
               ...(countsOf.get(profile.id) ?? { tools: 0, approvalTools: 0, keys: 0 }),
               applications: grants.filter((grant) => grant.profileId === profile.id && grant.revokedAt === null).length
             })),
-            ...whenPresentMap("gatewayUrl", config.dashboardUrl?.(), (url) => url),
-            ...whenPresentMap("mcpUrl", config.mcpUrl?.(), (url) => url)
+            ...whenPresent("gatewayUrl", config.dashboardUrl?.()),
+            ...whenPresent("mcpUrl", config.mcpUrl?.())
           }
         })
       )
@@ -233,25 +231,19 @@ export const AdministrativeLayer = HttpApiBuilder.group(GatewayApi, "administrat
               name,
               tools,
               capabilities: body.capabilities ?? source?.capabilities ?? [],
-              ...whenPresentMap("approvalMethod", body.approvalMethod ?? source?.approvalMethod, (method) => method),
-              ...whenPresentMap("mcpSurface", body.mcpSurface ?? source?.mcpSurface, (surface) => surface),
-              ...whenPresentMap(
+              ...whenPresent("approvalMethod", body.approvalMethod ?? source?.approvalMethod),
+              ...whenPresent("mcpSurface", body.mcpSurface ?? source?.mcpSurface),
+              ...whenPresent(
                 "approvalGroupWindowMinutes",
-                body.approvalGroupWindowMinutes ?? source?.approvalGroupWindowMinutes,
-                (minutes) => minutes
+                body.approvalGroupWindowMinutes ?? source?.approvalGroupWindowMinutes
               ),
-              ...whenPresentMap(
-                "includeNewTools",
-                body.includeNewTools ?? source?.includeNewTools,
-                (include) => include
-              ),
+              ...whenPresent("includeNewTools", body.includeNewTools ?? source?.includeNewTools),
               approvalExpiryMinutes:
                 body.approvalExpiryMinutes === undefined ? source?.approvalExpiryMinutes : body.approvalExpiryMinutes,
-              ...whenPresentMap("subjects", body.subjects ?? source?.subjects, (subjects) => subjects),
-              ...whenPresentMap(
+              ...whenPresent("subjects", body.subjects ?? source?.subjects),
+              ...whenPresent(
                 "destinationIds",
-                source === undefined ? undefined : yield* capture(store.listProfileApprovalDestinationIds(source.id)),
-                (ids) => ids
+                source === undefined ? undefined : yield* capture(store.listProfileApprovalDestinationIds(source.id))
               )
             })
           )
@@ -494,7 +486,7 @@ export const AdministrativeLayer = HttpApiBuilder.group(GatewayApi, "administrat
                 tenantId: yield* requireTenant,
                 id: request.params["id"],
                 decidedBy: yield* decidedBy,
-                ...whenPresentMap("arguments", request.payload.arguments, (edited) => edited)
+                ...whenPresent("arguments", request.payload.arguments)
               }
             )
           )
@@ -548,7 +540,7 @@ export const AdministrativeLayer = HttpApiBuilder.group(GatewayApi, "administrat
           yield* capture(
             deliverDueApprovalNotifications({
               store,
-              ...whenPresentMap("dashboardUrl", config.dashboardUrl?.(), (url) => url)
+              ...whenPresent("dashboardUrl", config.dashboardUrl?.())
             })
           )
           return report
@@ -559,11 +551,11 @@ export const AdministrativeLayer = HttpApiBuilder.group(GatewayApi, "administrat
           const tenantId = yield* requireTenant
           const query = request.query
           const filter = {
-            ...whenPresentMap("profileId", query["profileId"], ProfileId.make),
-            ...whenPresentMap("alias", query["alias"], Alias.make),
+            ...whenPresent("profileId", query["profileId"]),
+            ...whenPresent("alias", query["alias"]),
             ...whenPresent("tool", query["tool"]),
-            ...whenPresentMap("outcome", query["outcome"], (o) => o),
-            ...whenPresentMap("since", query["since"], (since) => since)
+            ...whenPresent("outcome", query["outcome"]),
+            ...whenPresent("since", query["since"])
           }
           const limit = query["limit"]
           const offset = query["offset"]

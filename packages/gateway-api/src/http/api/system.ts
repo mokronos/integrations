@@ -21,40 +21,14 @@ export const SystemGroup = HttpApiGroup.make("system")
   )
   .middleware(Authority)
 
+const unmatched = { success: Schema.Never.pipe(HttpApiSchema.status(404)) }
+
 export const FallbackGroup = HttpApiGroup.make("fallback")
-  .add(
-    HttpApiEndpoint.make("GET")("unmatchedGet", "/*", {
-      success: Schema.Never.pipe(HttpApiSchema.status(404))
-    })
-      .annotate(Unmetered, true)
-      .annotate(RequiredAccess, "public")
-  )
-  .add(
-    HttpApiEndpoint.make("POST")("unmatchedPost", "/*", {
-      success: Schema.Never.pipe(HttpApiSchema.status(404))
-    })
-      .annotate(Unmetered, true)
-      .annotate(RequiredAccess, "public")
-  )
-  .add(
-    HttpApiEndpoint.make("PUT")("unmatchedPut", "/*", {
-      success: Schema.Never.pipe(HttpApiSchema.status(404))
-    })
-      .annotate(Unmetered, true)
-      .annotate(RequiredAccess, "public")
-  )
-  .add(
-    HttpApiEndpoint.make("PATCH")("unmatchedPatch", "/*", {
-      success: Schema.Never.pipe(HttpApiSchema.status(404))
-    })
-      .annotate(Unmetered, true)
-      .annotate(RequiredAccess, "public")
-  )
-  .add(
-    HttpApiEndpoint.make("DELETE")("unmatchedDelete", "/*", {
-      success: Schema.Never.pipe(HttpApiSchema.status(404))
-    })
-      .annotate(Unmetered, true)
-      .annotate(RequiredAccess, "public")
-  )
+  .add(HttpApiEndpoint.get("unmatchedGet", "/*", unmatched))
+  .add(HttpApiEndpoint.post("unmatchedPost", "/*", unmatched))
+  .add(HttpApiEndpoint.put("unmatchedPut", "/*", unmatched))
+  .add(HttpApiEndpoint.patch("unmatchedPatch", "/*", unmatched))
+  .add(HttpApiEndpoint.delete("unmatchedDelete", "/*", unmatched))
+  .annotateEndpoints(Unmetered, true)
+  .annotateEndpoints(RequiredAccess, "public")
   .middleware(Authority)

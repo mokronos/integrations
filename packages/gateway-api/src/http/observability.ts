@@ -30,10 +30,6 @@ const loggingCapture: ErrorSink = {
 
 export class ErrorCapture extends Context.Service<ErrorCapture, ErrorSink>()("@integragents/gateway-api/ErrorCapture") {
   static readonly logging: Layer.Layer<ErrorCapture> = Layer.succeed(ErrorCapture, loggingCapture)
-
-  static readonly noop: Layer.Layer<ErrorCapture> = Layer.succeed(ErrorCapture, {
-    captureException: () => Effect.void
-  })
 }
 
 const resolveCapture: Effect.Effect<ErrorSink> = Effect.map(

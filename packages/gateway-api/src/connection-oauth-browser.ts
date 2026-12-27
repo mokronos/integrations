@@ -1,25 +1,23 @@
 import { Deferred, Duration, Effect } from "effect"
 import type { Scope } from "effect"
+import { HttpServerResponse } from "effect/http"
 import type { Connection } from "@integragents/contracts"
 import { completeOAuthFlow } from "@integragents/integrations"
 import {
   decodeAuthorizationRequest,
   OAuthFlowError,
-  oauthBrowserPage,
   oauthStep,
   pageIntegration,
   prepareFlow,
   providerRefusalOf,
   toGatewayError
 } from "@integragents/gateway-core"
-import type { AuthorizationRequest, BrowserPage, OAuthOperations } from "@integragents/gateway-core"
+import type { AuthorizationRequest, BrowserPage, FailurePage, OAuthOperations } from "@integragents/gateway-core"
+import { browserPageResponse } from "./http/browser-page.ts"
 import { currentTraceId } from "./http/observability.ts"
 
 const browserResponse = (status: number, page: BrowserPage): Response =>
-  new Response(oauthBrowserPage(page), {
-    status,
-    headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }
-  })
+  HttpServerResponse.toWeb(browserPageResponse(status, page))
 
 const callbackRefusal = (params: URLSearchParams) =>
   providerRefusalOf({
@@ -39,7 +37,7 @@ export const authorizeInBrowser = Effect.fn("OAuth.authorizeInBrowser")(function
   const flow = `Connecting ${input.integration} (connection "${input.connection}") with OAuth`
   const failed = (
     status: number,
-    content: Omit<Extract<BrowserPage, { readonly outcome: "failure" }>, "outcome" | "flow" | "traceId" | "integration">
+    content: Omit<FailurePage, "outcome" | "flow" | "traceId" | "integration">
   ): Response => browserResponse(status, { outcome: "failure", flow, traceId, integration, ...content })
   const arrived = yield* Deferred.make<URLSearchParams>()
   const rendered = Promise.withResolvers<Response>()

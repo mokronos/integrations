@@ -1,10 +1,9 @@
-import { Effect, Option, Schema } from "effect"
+import { Effect, Schema } from "effect"
 import {
   ConnectionName,
   connectionOwner,
   IntegrationSlug,
   isDelegationTemplate,
-  NotFound,
   PositiveInt,
   summarize,
   whenPresent,
@@ -15,7 +14,13 @@ import { Integrations, listIntegrationOverviews, searchIntegrations } from "@int
 import { GatewayStoreService, listEffectiveTools, OAuthFlowSessions } from "@integragents/gateway-core"
 import type { EffectiveTool, OAuthSession } from "@integragents/gateway-core"
 import { capture } from "./observability.ts"
-import { asCallerFailure, discoverIntegration, readUntil, requireSlug, startOAuthConnection } from "./operations.ts"
+import {
+  asCallerFailure,
+  discoverIntegration,
+  readUntil,
+  requireIntegration,
+  startOAuthConnection
+} from "./operations.ts"
 import { GatewayConfig } from "./services.ts"
 
 /**
@@ -160,12 +165,8 @@ const isUrl = (service: string): boolean => /^https?:\/\//i.test(service)
 
 /** The integration behind a service id or a URL, registered on the way when the URL is new. */
 const resolveService = Effect.fn("Gateway.resolveService")(function* (profile: Profile, service: string) {
+  if (!isUrl(service)) return yield* requireIntegration(service)
   const integrations = yield* Integrations
-  if (!isUrl(service)) {
-    const found = yield* capture(integrations.findIntegration(yield* requireSlug(service)))
-    if (Option.isNone(found)) return yield* new NotFound({ resource: "integration", id: service })
-    return found.value
-  }
   const known = (yield* capture(integrations.listIntegrations())).find(({ displayUrl }) => displayUrl === service)
   if (known !== undefined) return known
   const provisioner = { tenantId: profile.tenantId, profileId: profile.id }
@@ -303,12 +304,9 @@ export const connectService = Effect.fn("Gateway.connectService")(function* (
   }
   const open = input.wait && session !== undefined ? sessionLink(session.state) : undefined
   if (open !== undefined) return waiting(signIn, open)
-  const started = yield* asCallerFailure(
-    startOAuthConnection(
-      { tenantId: profile.tenantId, profileId: profile.id },
-      { integration: slug, connection: account }
-    ),
-    slug
+  const started = yield* startOAuthConnection(
+    { tenantId: profile.tenantId, profileId: profile.id },
+    { integration: slug, connection: account }
   )
   return started.state.status === "connected" ? yield* connected : waiting(signIn, sessionLink(started.state))
 })

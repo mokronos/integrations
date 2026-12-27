@@ -27,8 +27,7 @@ import {
   ProfileToolInput,
   ListedApproval,
   PendingApproval,
-  SubjectId,
-  TenantId
+  SubjectId
 } from "@integragents/contracts"
 import {
   Alias,
@@ -45,7 +44,8 @@ import {
 } from "@integragents/contracts"
 import { Authority } from "../middleware.ts"
 import { RequiredAccess } from "../identity.ts"
-import { EffectiveTool, Json } from "./shared.ts"
+import { Subject } from "@integragents/gateway-core/domain"
+import { EffectiveTool } from "./shared.ts"
 
 const PageQuery = {
   limit: PositiveIntFromString.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(PositiveInt.make(50)))),
@@ -99,7 +99,6 @@ const ProfileSummary = Schema.Struct({
   applications: Schema.Number
 })
 
-const SubjectView = Schema.Struct({ id: SubjectId, tenantId: TenantId, createdAt: Schema.Date })
 const CreateSubjectBody = Schema.Struct({ id: Schema.optional(SubjectId) })
 
 const SettledOutcome = Schema.Union([InvocationSucceeded, InvocationFailed, InvocationInputRequired])
@@ -147,13 +146,13 @@ export const AdministrativeGroup = HttpApiGroup.make("administrative")
   )
   .add(
     HttpApiEndpoint.get("listSubjects", "/v1/subjects", {
-      success: Schema.Struct({ subjects: Schema.Array(SubjectView) })
+      success: Schema.Struct({ subjects: Schema.Array(Subject) })
     }).annotate(RequiredAccess, "administrative")
   )
   .add(
     HttpApiEndpoint.post("createSubject", "/v1/subjects", {
       payload: CreateSubjectBody,
-      success: HttpApiSchema.status(201)(SubjectView),
+      success: HttpApiSchema.status(201)(Subject),
       error: AlreadyExists
     }).annotate(RequiredAccess, "administrative")
   )
@@ -334,7 +333,7 @@ export const AdministrativeGroup = HttpApiGroup.make("administrative")
     HttpApiEndpoint.post("approve", "/v1/approvals/:id/approve", {
       params: { id: ApprovalId },
       /** `arguments` runs instead of the frozen ones, once they pass the tool's input schema. */
-      payload: Schema.Struct({ arguments: Schema.optional(Json) }),
+      payload: Schema.Struct({ arguments: Schema.optional(Schema.Json) }),
       success: Schema.Struct({
         approval: PendingApproval,
         outcome: SettledOutcome

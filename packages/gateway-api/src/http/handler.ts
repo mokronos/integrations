@@ -13,18 +13,16 @@ import {
 import { HttpApiBuilder } from "effect/http-api"
 import { HttpApiSchemaError } from "effect/http-api/HttpApiError"
 import { GatewayApi } from "./api.ts"
-import { Authority, authorityLayer, CurrentRequestContext } from "./authority.ts"
+import { authorityLayer, CurrentRequestContext } from "./authority.ts"
+import type { Authority } from "./middleware.ts"
 import type { RateLimits } from "./authority.ts"
-import {
-  AdministrativeLayer,
-  AuthLayer,
-  DelegatedLayer,
-  AppsLayer,
-  FallbackLayer,
-  OAuthLayer,
-  ProvisioningLayer,
-  SystemLayer
-} from "./handlers.ts"
+import { AdministrativeLayer } from "./handlers/administrative.ts"
+import { AppsLayer } from "./handlers/apps.ts"
+import { AuthLayer } from "./handlers/auth.ts"
+import { DelegatedLayer } from "./handlers/delegated.ts"
+import { OAuthLayer } from "./handlers/oauth.ts"
+import { ProvisioningLayer } from "./handlers/provisioning.ts"
+import { FallbackLayer, SystemLayer } from "./handlers/system-fallback.ts"
 import { BackgroundScope, ControlPlaneAssets, GatewayConfig, SessionPolicy } from "./services.ts"
 import { ErrorCapture, undeclaredFailure } from "./observability.ts"
 import { errorResponse } from "./error-response.ts"
@@ -167,15 +165,6 @@ const failureLayer = (limits: BodyLimits) =>
 
 export const defaultMaxBodyBytes = 1024 * 1024
 
-const settingsOf = (options: GatewayHandlerOptions): GatewaySettings => ({
-  retentionDays: options.retentionDays,
-  ...whenPresent("dashboardUrl", options.dashboardUrl),
-  ...whenPresent("oauthCallbackUrl", options.oauthCallbackUrl),
-  ...whenPresent("mcpUrl", options.mcpUrl),
-  ...whenPresent("registryUrl", options.registryUrl),
-  ...whenPresent("signInProfiles", options.signInProfiles)
-})
-
 export const gatewayAppLayer = (options: GatewayHandlerOptions) => {
   const errorCapture =
     options.errorCapture === undefined ? ErrorCapture.logging : Layer.succeed(ErrorCapture, options.errorCapture)
@@ -184,7 +173,7 @@ export const gatewayAppLayer = (options: GatewayHandlerOptions) => {
   const dependencies = Layer.mergeAll(
     errorCapture,
     services,
-    Layer.succeed(GatewayConfig, settingsOf(options)),
+    Layer.succeed(GatewayConfig, options),
     options.sessions === undefined ? SessionPolicy.closed : Layer.succeed(SessionPolicy, options.sessions),
     ControlPlaneAssets.layerOf(options.webAssets)
   )
@@ -218,7 +207,7 @@ export const gatewayAppLayer = (options: GatewayHandlerOptions) => {
     Layer.provideMerge(errorCapture)
   )
   const authority = (options.authority ?? authorityLayer(whenPresent("rateLimits", options.rateLimits))).pipe(
-    Layer.provide(Layer.merge(services, Layer.succeed(GatewayConfig, settingsOf(options))))
+    Layer.provide(Layer.merge(services, Layer.succeed(GatewayConfig, options)))
   )
   return base.pipe(Layer.provideMerge(groups), Layer.provideMerge(authority))
 }
@@ -254,7 +243,7 @@ export const createGatewayHandler = (options: GatewayHandlerOptions): GatewayHan
         options.httpClient,
         webCryptoLayer,
         Layer.succeedContext(services),
-        Layer.succeed(GatewayConfig, settingsOf(options)),
+        Layer.succeed(GatewayConfig, options),
         options.errorCapture === undefined ? ErrorCapture.logging : Layer.succeed(ErrorCapture, options.errorCapture)
       )
     )
@@ -269,13 +258,9 @@ export const createGatewayHandler = (options: GatewayHandlerOptions): GatewayHan
       toHandler: (context) => Effect.succeed(Context.getUnsafe(HttpRouter.HttpRouter)(context).asHttpEffect())
     }
   )
-  const contextFor = (requestContext: GatewayRequestContext | undefined) =>
-    requestContext === undefined
-      ? undefined
-      : Context.makeUnsafe(new Map([[String(CurrentRequestContext.key), requestContext]]))
   const oauth = createMcpOAuthHandler({
     store: options.store,
-    settings: settingsOf(options),
+    settings: options,
     httpClient: options.httpClient,
     telemetry,
     ...whenPresent("registrationLimitPerMinute", options.rateLimits?.addressPerMinute)
@@ -283,7 +268,7 @@ export const createGatewayHandler = (options: GatewayHandlerOptions): GatewayHan
   const mcp = createMcpGatewayHandler({
     store: options.store,
     services,
-    settings: settingsOf(options),
+    settings: options,
     httpClient: options.httpClient,
     telemetry,
     ...whenPresent("errorCapture", options.errorCapture),
@@ -293,11 +278,11 @@ export const createGatewayHandler = (options: GatewayHandlerOptions): GatewayHan
     handle: async (request, requestContext) => {
       const oauthResponse = await oauth.handle(request, requestContext)
       if (oauthResponse !== undefined) return oauthResponse
-      const discovery = serveDiscoveryDocument(request, settingsOf(options).mcpUrl?.())
+      const discovery = serveDiscoveryDocument(request, options.mcpUrl?.())
       if (discovery !== undefined) return discovery
       return new URL(request.url).pathname === "/mcp"
         ? mcp.handle(request)
-        : web.handler(request, contextFor(requestContext) ?? Context.empty())
+        : web.handler(request, Context.make(CurrentRequestContext, requestContext ?? {}))
     },
     dispose: async () => {
       await Effect.runPromise(Scope.close(background, Exit.void))

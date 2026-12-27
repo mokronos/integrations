@@ -18,18 +18,6 @@ import { DateTime, Duration, Effect, Exit, Layer, ManagedRuntime, Option, Schema
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http"
 import type { GatewaySettings } from "./services.ts"
 
-const ClientMetadata = Schema.Struct({
-  client_id: Schema.optional(Schema.String),
-  client_name: Schema.String.check(Schema.isMinLength(1)),
-  redirect_uris: Schema.optional(Schema.Array(Schema.String)),
-  client_uri: Schema.optional(Schema.String),
-  logo_uri: Schema.optional(Schema.String),
-  grant_types: Schema.optional(Schema.Array(Schema.String)),
-  response_types: Schema.optional(Schema.Array(Schema.String)),
-  token_endpoint_auth_method: Schema.optional(Schema.String),
-  application_type: Schema.optional(Schema.String)
-})
-
 const DcrMetadata = Schema.Struct({
   client_name: Schema.String.check(Schema.isMinLength(1)),
   redirect_uris: Schema.optional(Schema.Array(Schema.String)),
@@ -40,6 +28,8 @@ const DcrMetadata = Schema.Struct({
   token_endpoint_auth_method: Schema.optional(Schema.String),
   application_type: Schema.optional(Schema.String)
 })
+
+const ClientMetadata = Schema.Struct({ client_id: Schema.optional(Schema.String), ...DcrMetadata.fields })
 
 class OAuthClientMetadataError extends Schema.TaggedError<OAuthClientMetadataError>()("OAuthClientMetadataError", {
   message: Schema.String
@@ -220,9 +210,6 @@ export interface McpOAuthAuthentication {
 }
 
 export interface McpOAuthHandle {
-  readonly enabled: boolean
-  readonly resource: string | undefined
-  readonly metadataUrl: string | undefined
   handle(request: Request, context?: { readonly remoteAddress?: string }): Promise<Response | undefined>
   authenticate(token: string): Promise<McpOAuthAuthentication | undefined>
   challenge(error?: string): string
@@ -365,7 +352,6 @@ export const createMcpOAuthHandler = (options: {
 
   const authorize = (request: Request) =>
     Effect.gen(function* () {
-      if (resource === undefined || issuer === undefined) return oauthError("server_error", "OAuth is unavailable", 503)
       const query = new URL(request.url).searchParams
       const clientIdentifier = query.get("client_id")
       const redirectUri = query.get("redirect_uri")
@@ -551,7 +537,6 @@ export const createMcpOAuthHandler = (options: {
 
   const token = (request: Request) =>
     Effect.gen(function* () {
-      if (resource === undefined) return oauthError("server_error", "OAuth is unavailable", 503)
       const form = new URLSearchParams(yield* requestText(request))
       const clientIdentifier = form.get("client_id")
       const requestedResource = form.get("resource")
@@ -579,9 +564,7 @@ export const createMcpOAuthHandler = (options: {
               form.get("redirect_uri") ?? "",
               requestedResource
             )
-          : grantType === "refresh_token"
-            ? yield* refreshTokens(form.get("refresh_token") ?? "", clientIdentifier, requestedResource)
-            : undefined
+          : yield* refreshTokens(form.get("refresh_token") ?? "", clientIdentifier, requestedResource)
       if (issued === undefined) return oauthError("invalid_grant", "The authorization grant is invalid or expired")
       return tokenResponse(issued)
     })
@@ -605,9 +588,6 @@ export const createMcpOAuthHandler = (options: {
     )
 
   return {
-    enabled,
-    resource,
-    metadataUrl,
     challenge: (error) => (metadataUrl === undefined ? "Bearer" : bearerChallenge(metadataUrl, error)),
     authenticate: async (secret) => {
       if (!enabled || resource === undefined) return undefined
@@ -619,7 +599,7 @@ export const createMcpOAuthHandler = (options: {
       )
     },
     handle: async (request, context) => {
-      if (!enabled || issuer === undefined || resourceUrl === undefined) return undefined
+      if (resourceUrl === undefined) return undefined
       const url = new URL(request.url)
       if (
         request.method === "OPTIONS" &&

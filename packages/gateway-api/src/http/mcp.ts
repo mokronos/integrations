@@ -38,7 +38,7 @@ import {
   whenPresent,
   whenPresentMap
 } from "@integragents/contracts"
-import type { InputRequests, Json, Profile, SubjectId, TenantId, ToolDecision } from "@integragents/contracts"
+import type { InputRequests, Json, Profile, SubjectId, TenantId } from "@integragents/contracts"
 import { Integrations, unrelayableInputMessage } from "@integragents/integrations"
 import type { IntegrationServices } from "@integragents/integrations"
 import {
@@ -56,9 +56,9 @@ import { Headers, HttpTraceContext } from "effect/http"
 import type { HttpClient } from "effect/http"
 import {
   agentToolsFor,
-  approvalDescription,
   approvalForm,
   approvalInputKey,
+  awaitsApproval,
   decodeApprovalAnswer,
   invokeTool
 } from "./mcp-tools.ts"
@@ -72,6 +72,7 @@ import { serveTasks, taskOf, tasksExtension } from "./mcp-tasks.ts"
 import type { ResourceRun } from "./mcp-resources.ts"
 import type { AgentTool, ApprovalPrompt, McpCaller, ToolOutput } from "./mcp-tools.ts"
 import { capture, ErrorCapture, undeclaredFailure } from "./observability.ts"
+import type { McpOAuthHandle } from "./authorization-server.ts"
 import { refusedKey } from "./identity.ts"
 import type { ErrorSink } from "./observability.ts"
 import { findProfileApproval } from "./operations.ts"
@@ -151,22 +152,10 @@ const outputSchemaOf = (schema: Json | undefined): StandardSchemaWithJSON<Json> 
     : undefined
 
 /** The approval decision belongs in the description: the model reads that. */
-const describeEffectiveTool = (tool: {
-  readonly description?: string | undefined
-  readonly decision: ToolDecision
-}): string | undefined => {
-  const approval = approvalDescription(tool.decision)
-  return approval === undefined
-    ? tool.description
-    : tool.description === undefined
-      ? approval
-      : `${tool.description}\n\n${approval}`
+const describeEffectiveTool = (tool: EffectiveTool): string | undefined => {
+  if (tool.decision !== "require_approval") return tool.description
+  return tool.description === undefined ? awaitsApproval : `${tool.description}\n\n${awaitsApproval}`
 }
-
-const contentOf = (text: string, isError: boolean): CallToolResult => ({
-  content: [{ type: "text", text }],
-  isError
-})
 
 /** The error as agents read it, with the same fields in structured form for clients that parse them. */
 const errorResultOf = (error: GatewayError) => ({
@@ -223,7 +212,6 @@ const elicitationOf = (context: ServerContext): McpCaller["elicitation"] => {
 }
 
 const approvalPromptOf = (context: ServerContext): ApprovalPrompt => {
-  if (!elicitationOf(context).form) return { kind: "unsupported" }
   const answer = inputResponse(context.mcpReq.inputResponses, approvalInputKey)
   if (answer.kind !== "elicit") return { kind: "unanswered" }
   if (answer.action !== "accept") return { kind: "answered", action: answer.action, remember: false }
@@ -263,7 +251,10 @@ const interactionOf = (context: ServerContext): Interaction => {
 
 const relayedRound = (inputRequests: InputRequests, requestState: string, elicitation: McpCaller["elicitation"]) =>
   Option.match(relayedRequests(inputRequests, elicitation, upstreamInputPrefix), {
-    onNone: () => contentOf(unrelayableInputMessage(inputRequests), true),
+    onNone: (): ToolReply => ({
+      content: [{ type: "text", text: unrelayableInputMessage(inputRequests) }],
+      isError: true
+    }),
     onSome: (relayed) => inputRequired({ inputRequests: relayed, requestState })
   })
 
@@ -384,18 +375,7 @@ export interface McpGatewayOptions {
   readonly httpClient: Layer.Layer<HttpClient.HttpClient>
   readonly telemetry: Layer.Layer<never>
   readonly errorCapture?: ErrorSink
-  readonly oauth?: {
-    readonly authenticate: (token: string) => Promise<
-      | {
-          readonly profile: Profile
-          readonly actor: OAuthActor
-          readonly expiresAt: Date
-          readonly scope: "mcp"
-        }
-      | undefined
-    >
-    readonly challenge: (error?: string) => string
-  }
+  readonly oauth?: Pick<McpOAuthHandle, "authenticate" | "challenge">
 }
 
 /** The credential behind an MCP request: one of the profile's keys, or an OAuth app acting for a person. */
