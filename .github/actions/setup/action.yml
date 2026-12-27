@@ -6,5 +6,5 @@ runs:
     - uses: oven-sh/setup-bun@v2
       with:
         bun-version-file: .bun-version
-    - run: bun install --frozen-lockfile
+    - run: bun install --frozen-lockfile || bun install --frozen-lockfile
       shell: bash
