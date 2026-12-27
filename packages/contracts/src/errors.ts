@@ -456,6 +456,23 @@ export class GatewayFailure extends Schema.TaggedError<GatewayFailure>()(
   }
 }
 
+/** The tool ran, but the gateway could not save what came of it, so a repeat would do it twice. */
+export class CallNotRecorded extends Schema.TaggedError<CallNotRecorded>()(
+  "CallNotRecorded",
+  { tool: Schema.String, traceId: Schema.String, ...presented },
+  { httpApiStatus: 500 }
+) {
+  override get message(): string {
+    return `${this.tool} ran, but the gateway could not record it`
+  }
+  override get hint(): string | undefined {
+    return `Do not call it again: check in the service what it did, and give trace ${this.traceId} to the gateway's operator`
+  }
+  override get retryable(): boolean {
+    return false
+  }
+}
+
 export const DiscoveryFailure = Schema.Literals(["no-scheme", "unsupported-scheme", "unreachable", "not-recognized"])
 
 /** A URL that is neither an MCP endpoint nor an OpenAPI document the gateway could read. */
@@ -895,6 +912,7 @@ export const GatewayError = Schema.Union([
   LoginHandoffFailed,
   NotImplemented,
   GatewayFailure,
+  CallNotRecorded,
   DiscoveryFailed,
   SpecInvalid,
   McpServerFailed,
@@ -951,7 +969,7 @@ export const presentError = (error: GatewayError): ErrorPresentation => {
     hint: error.hint,
     retryable: error.retryable,
     category: categoryOf(error, status),
-    traceId: error._tag === "GatewayFailure" ? error.traceId : undefined,
+    traceId: error._tag === "GatewayFailure" || error._tag === "CallNotRecorded" ? error.traceId : undefined,
     field: error._tag === "InvalidInput" ? error.field : undefined,
     issues: error._tag === "InvalidInput" ? (error.issues ?? []) : []
   }

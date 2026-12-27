@@ -13,7 +13,7 @@ import {
 } from "../domain.ts"
 import type { AuditApproval, Authorized, ConnectionRef, PendingApproval } from "../domain.ts"
 import { invalidArguments } from "../invocation/arguments.ts"
-import { boundToolAddress, executeAuthorized } from "../invocation/execute.ts"
+import { boundToolAddress, executeAuthorized, savingOutcome } from "../invocation/execute.ts"
 import { newApprovalRuleId } from "../keys.ts"
 import type { ApprovalStore, AuditStore, GatewayStoreError, ProfileStore, SealedStateStore } from "../store/index.ts"
 
@@ -196,9 +196,10 @@ export const approveApproval = Effect.fn("Approvals.approve")(function* (
         ...whenPresent("idempotencyKey", frozen.idempotencyKey)
       }
     )
-    yield* settleApproved(store, { tenantId, id, decidedBy }, outcome)
+    const saving = savingOutcome(authorization.profileTool.tool, outcome)
+    yield* saving(settleApproved(store, { tenantId, id, decidedBy }, outcome))
     if (outcome.status === "input-required" && waiting !== undefined) yield* store.collectApproval(tenantId, id)
-    const settled = yield* store.getApproval(tenantId, id)
+    const settled = yield* saving(store.getApproval(tenantId, id))
     if (settled === undefined) return yield* new NotFound({ resource: "approval", id })
     return { approval: settled, outcome }
   }).pipe(Effect.uninterruptible)

@@ -25,7 +25,6 @@ import {
   asJson,
   describeError,
   GatewayError,
-  GatewayFailure,
   gatewayVersion,
   isJsonObject,
   mcpAppMimeType,
@@ -52,7 +51,7 @@ import {
   reachableBy
 } from "@integragents/gateway-core"
 import type { ApiKey, EffectiveTool, GatewayStore, Interaction, OAuthActor } from "@integragents/gateway-core"
-import { Cause, Context, Effect, Exit, Fiber, Layer, ManagedRuntime, Option, Schema, Stream } from "effect"
+import { Cause, Context, Effect, Fiber, Layer, ManagedRuntime, Option, Result, Schema, Stream } from "effect"
 import { Headers, HttpTraceContext } from "effect/http"
 import type { HttpClient } from "effect/http"
 import {
@@ -72,7 +71,7 @@ import { serveSkills } from "./mcp-skills.ts"
 import { serveTasks, taskOf, tasksExtension } from "./mcp-tasks.ts"
 import type { ResourceRun } from "./mcp-resources.ts"
 import type { AgentTool, ApprovalPrompt, McpCaller, ToolOutput } from "./mcp-tools.ts"
-import { capture, ErrorCapture, traceIdFor } from "./observability.ts"
+import { capture, ErrorCapture, undeclaredFailure } from "./observability.ts"
 import { refusedKey } from "./identity.ts"
 import type { ErrorSink } from "./observability.ts"
 import { findProfileApproval } from "./operations.ts"
@@ -344,7 +343,7 @@ const resultOf = (
         onFailure: (cause) =>
           Option.match(Cause.findErrorOption(cause), {
             onSome: (failure) => Effect.succeed(errorResultOf(failure)),
-            onNone: () => Effect.map(traceIdFor(cause), (traceId) => errorResultOf(new GatewayFailure({ traceId })))
+            onNone: () => Effect.map(undeclaredFailure(cause), errorResultOf)
           })
       }),
       Effect.withSpan("Mcp.callTool", {
@@ -361,17 +360,19 @@ const protocolRun =
   (runtime: McpRuntime): ResourceRun =>
   (effect, context) =>
     runtime
-      .runPromiseExit(effect.pipe(Effect.withSpan("Mcp.request", spanOptionsFor(context.http?.req))), {
-        signal: context.mcpReq.signal
-      })
-      .then((exit) => {
-        if (Exit.isSuccess(exit)) return exit.value
-        const error = Option.getOrUndefined(Cause.findErrorOption(exit.cause))
-        if (error?._tag === "NotFound") throw new ResourceNotFoundError(error.id, describeError(error))
-        throw new ProtocolError(
-          ProtocolErrorCode.InternalError,
-          error === undefined ? "The gateway failed to read the resource" : describeError(error)
-        )
+      .runPromise(
+        effect.pipe(
+          Effect.catchDefect((defect) => Effect.flatMap(undeclaredFailure(Cause.die(defect)), Effect.fail)),
+          Effect.result,
+          Effect.withSpan("Mcp.request", spanOptionsFor(context.http?.req))
+        ),
+        { signal: context.mcpReq.signal }
+      )
+      .then((result) => {
+        if (Result.isSuccess(result)) return result.success
+        const error = result.failure
+        if (error._tag === "NotFound") throw new ResourceNotFoundError(error.id, describeError(error))
+        throw new ProtocolError(ProtocolErrorCode.InternalError, describeError(error))
       })
 
 export interface McpGatewayOptions {

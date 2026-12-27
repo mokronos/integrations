@@ -3,7 +3,7 @@ import { Integrations, listIntegrationOverviews, searchIntegrations } from "@int
 import { httpsOnlyUrlPolicy, parseDestination } from "@integragents/integrations"
 import type { IntegrationServices } from "@integragents/integrations"
 import { Cause, Effect, Option } from "effect"
-import { GatewayFailure, NotFound, NotImplemented } from "@integragents/contracts"
+import { NotFound, NotImplemented } from "@integragents/contracts"
 import type { GatewayError } from "@integragents/contracts"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
@@ -23,7 +23,7 @@ import { listIntegrationSkills } from "../skills.ts"
 import { callerProfileId, requireTenant } from "../authority.ts"
 import { GatewayConfig } from "../services.ts"
 import { OAuthFlowSessions } from "@integragents/gateway-core"
-import { capture, currentTraceId, traceIdFor } from "../observability.ts"
+import { capture, currentTraceId, undeclaredFailure } from "../observability.ts"
 import {
   asCallerFailure,
   connectWithCredentials,
@@ -220,7 +220,7 @@ export const ProvisioningLayer = HttpApiBuilder.group(GatewayApi, "provisioning"
             return failed(500, {
               title: "Authorization failed",
               message: "The gateway could not record the authorization.",
-              error: new GatewayFailure({ traceId: yield* traceIdFor(Cause.fail(completed.failure)) })
+              error: yield* undeclaredFailure(Cause.fail(completed.failure))
             })
           }
           const session = completed.success

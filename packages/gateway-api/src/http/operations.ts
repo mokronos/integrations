@@ -48,7 +48,7 @@ import type {
   OAuthSessionError,
   PasswordError
 } from "@integragents/gateway-core"
-import { capture, ErrorCapture, traceIdFor } from "./observability.ts"
+import { capture, ErrorCapture, undeclaredFailure } from "./observability.ts"
 import { BackgroundScope, GatewayConfig } from "./services.ts"
 import { OAuthFlowSessions } from "@integragents/gateway-core"
 
@@ -106,7 +106,7 @@ export const invokeDependencies: Effect.Effect<
           store,
           ...whenPresentMap("dashboardUrl", config.dashboardUrl?.(), (url) => url)
         })
-      ).pipe(Effect.catchCause(traceIdFor), Effect.forkIn(background), Effect.asVoid)
+      ).pipe(Effect.catchCause(undeclaredFailure), Effect.forkIn(background), Effect.asVoid)
   }
 })
 

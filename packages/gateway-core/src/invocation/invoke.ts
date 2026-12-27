@@ -29,7 +29,7 @@ import type {
 } from "../domain.ts"
 import { approvalOutcome, outcomeFor } from "../approvals/decided.ts"
 import { approveApproval, denyApproval, settleApproved } from "../approvals/decide.ts"
-import { auditFor, boundToolAddress, executeAuthorized } from "./execute.ts"
+import { auditFor, boundToolAddress, executeAuthorized, savingOutcome } from "./execute.ts"
 import { openRound } from "./input-rounds.ts"
 import { newApprovalId, newAuditId } from "../keys.ts"
 import { consultReviewer, reviewerIdentity } from "../approvals/reviewer.ts"
@@ -162,16 +162,18 @@ const freezeOrCollect = Effect.fn("Invocation.freezeOrCollect")(function* (
     (yield* store.collectApproval(authorization.profile.tenantId, existing.id))
   ) {
     if (collected.status === "input-required") return collected
-    yield* store.recordAudit(
-      yield* auditFor(
-        authorization,
-        collected.status,
-        collected.status === "denied" ? collected.reason : `result of approval ${existing.id} collected`,
-        argumentsValue,
-        retentionDays,
-        origin
+    yield* store
+      .recordAudit(
+        yield* auditFor(
+          authorization,
+          collected.status,
+          collected.status === "denied" ? collected.reason : `result of approval ${existing.id} collected`,
+          argumentsValue,
+          retentionDays,
+          origin
+        )
       )
-    )
+      .pipe(savingOutcome(authorization.profileTool.tool, collected))
     return collected
   }
 
@@ -251,7 +253,7 @@ const freezeOrCollect = Effect.fn("Invocation.freezeOrCollect")(function* (
       Effect.catchTags({ NotFound: raced, ApprovalConflict: raced, InvalidInput: raced })
     )
     if (decided.status === "succeeded" || decided.status === "failed")
-      yield* store.collectApproval(tenantId, approval.id)
+      yield* store.collectApproval(tenantId, approval.id).pipe(savingOutcome(authorization.profileTool.tool, decided))
     return decided
   }
   if (review?.verdict.verdict === "deny") {
@@ -384,7 +386,7 @@ const settle = Effect.fn("Invocation.settle")(
       )
     }
     const outcome = yield* decide(key)
-    yield* rememberKeyed(store, keyed, outcome)
+    yield* rememberKeyed(store, keyed, outcome).pipe(savingOutcome(authorization.profileTool.tool, outcome))
     return outcome
   },
   Effect.tap((outcome) => Effect.annotateCurrentSpan("invocation.outcome", outcome.status))
@@ -546,8 +548,9 @@ const continueRound = Effect.fn("Invocation.continueRound")(function* (
       ...whenPresent("calledWith", edited === null ? undefined : input.arguments),
       ...whenPresent("idempotencyKey", resumed.idempotencyKey ?? undefined)
     })
-    yield* settleApproved(store, { tenantId, id: approvalId, decidedBy: resumed.decidedBy }, outcome)
-    yield* store.collectApproval(tenantId, approvalId)
+    const saving = savingOutcome(authorization.profileTool.tool, outcome)
+    yield* saving(settleApproved(store, { tenantId, id: approvalId, decidedBy: resumed.decidedBy }, outcome))
+    yield* saving(store.collectApproval(tenantId, approvalId))
     return outcome
   }).pipe(Effect.uninterruptible)
 })
