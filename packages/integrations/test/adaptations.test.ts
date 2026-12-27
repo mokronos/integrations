@@ -1,39 +1,31 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { ConnectionName, IntegrationSlug, objectEntries, property } from "@integragents/contracts"
+import { objectEntries, property } from "@integragents/contracts"
 import type { Json } from "@integragents/contracts"
-import { captureOpenApiTools } from "../src/catalog/capture.ts"
 import { splitArguments } from "../src/openapi/arguments.ts"
-import { compileSpec } from "../src/openapi/compile.ts"
 import { buildRequest } from "../src/openapi/request.ts"
+import { compileHttpTools } from "./support/openapi.ts"
 
-const compileOne = (server: string, operation: Json, securitySchemes: Json = {}) =>
-  Effect.gen(function* () {
-    const spec = yield* compileSpec(
-      "https://example.com/openapi.json",
-      JSON.stringify({
-        openapi: "3.0.3",
-        info: { title: "Example", version: "1" },
-        servers: [{ url: server }],
-        components: { securitySchemes },
-        paths: { "/items/{id}": { get: operation } }
-      })
-    )
-    const [tool] = yield* captureOpenApiTools(
-      { owner: "org", integration: IntegrationSlug.make("example"), connection: ConnectionName.make("default") },
-      spec,
-      0
-    )
-    if (tool === undefined || tool.call.kind !== "http") return yield* Effect.die("no HTTP tool")
-    const call = tool.call
-    return {
-      arguments: Object.keys(objectEntries(property(tool.inputSchema ?? null, "properties"))),
-      build: (input: Record<string, Json>) => {
-        const split = splitArguments(call, input)
-        return buildRequest({ call, server, parameters: split.parameters, requestBody: split.requestBody })
-      }
+const compileOne = Effect.fnUntraced(function* (server: string, operation: Json, securitySchemes: Json = {}) {
+  const { httpTool } = yield* compileHttpTools(
+    "https://example.com/openapi.json",
+    JSON.stringify({
+      openapi: "3.0.3",
+      info: { title: "Example", version: "1" },
+      servers: [{ url: server }],
+      components: { securitySchemes },
+      paths: { "/items/{id}": { get: operation } }
+    })
+  )
+  const { call, inputSchema } = httpTool("get_items_by_id")
+  return {
+    arguments: Object.keys(objectEntries(property(inputSchema ?? null, "properties"))),
+    build: (input: Record<string, Json>) => {
+      const split = splitArguments(call, input)
+      return buildRequest({ call, server, parameters: split.parameters, requestBody: split.requestBody })
     }
-  })
+  }
+})
 
 const parameter = (name: string, location: string): Json => ({
   name,

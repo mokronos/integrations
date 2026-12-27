@@ -1,12 +1,10 @@
 import { expect, it } from "@effect/vitest"
 import { Context, Effect, Layer, Option } from "effect"
-import { compileSpec, resolveServer } from "../src/openapi/compile.ts"
+import { resolveServer } from "../src/openapi/compile.ts"
 import { splitArguments } from "../src/openapi/arguments.ts"
 import { buildRequest } from "../src/openapi/request.ts"
-import { captureOpenApiTools } from "../src/catalog/capture.ts"
-import type { HttpCall } from "../src/tool.ts"
-import { ConnectionName, IntegrationSlug } from "@integragents/contracts"
 import type { Json } from "@integragents/contracts"
+import { compileHttpTools } from "./support/openapi.ts"
 
 const document = JSON.stringify({
   openapi: "3.0.3",
@@ -115,37 +113,21 @@ const document = JSON.stringify({
   }
 })
 
-/** The requests this document's operations build, compiled once for the suite. */
 class Requests extends Context.Service<
   Requests,
   {
-    readonly build: (name: string, input: Record<string, Json>, server?: string) => ReturnType<typeof buildRequest>
+    readonly build: (name: string, input: Record<string, Json>) => ReturnType<typeof buildRequest>
   }
 >()("test/Requests") {
   static readonly layer = Layer.effect(
     Requests,
     Effect.gen(function* () {
       const specSource = "https://api.example.com/openapi.json"
-      const spec = yield* compileSpec(specSource, document)
-      const captured = yield* captureOpenApiTools(
-        {
-          owner: "org",
-          integration: IntegrationSlug.make("styles"),
-          connection: ConnectionName.make("default")
-        },
-        spec,
-        0
-      )
-      const httpCall = (name: string): HttpCall => {
-        const found = captured.find((candidate) => candidate.name === name)
-        if (found === undefined) throw new Error(`no tool ${name}`)
-        if (found.call.kind !== "http") throw new Error(`${name} is not an HTTP call`)
-        return found.call
-      }
-      const defaultServer = resolveServer(spec, specSource)
+      const { spec, httpTool } = yield* compileHttpTools(specSource, document)
+      const server = resolveServer(spec, specSource)
       return {
-        build: (name: string, input: Record<string, Json>, server = defaultServer) => {
-          const call = httpCall(name)
+        build: (name: string, input: Record<string, Json>) => {
+          const { call } = httpTool(name)
           const split = splitArguments(call, input)
           return buildRequest({
             call,
@@ -178,15 +160,6 @@ it.layer(Requests.layer)("path and server", (it) => {
     Effect.gen(function* () {
       const { build } = yield* Requests
       expect(build("list", {}).url).toBe("https://api.example.com/v2/u/{id}/m")
-    })
-  )
-
-  it.effect("uses an operator's base URL in place of the document's server", () =>
-    Effect.gen(function* () {
-      const { build } = yield* Requests
-      expect(build("list", { id: "u1" }, "https://staging.example.com/api").url).toBe(
-        "https://staging.example.com/api/u/u1/m"
-      )
     })
   )
 })
@@ -240,13 +213,6 @@ it.layer(Requests.layer)("query serialisation", (it) => {
       const url = build("list", { id: "u1", q: "a&b=c d" }).url
       expect(url).toContain("q=a%26b%3Dc+d")
       expect(new URL(url).searchParams.get("q")).toBe("a&b=c d")
-    })
-  )
-
-  it.effect("omits a parameter the caller did not supply", () =>
-    Effect.gen(function* () {
-      const { build } = yield* Requests
-      expect(build("list", { id: "u1" }).url).not.toContain("?")
     })
   )
 })

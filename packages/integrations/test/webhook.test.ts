@@ -37,7 +37,6 @@ const event = JSON.stringify({
 
 interface Signed {
   readonly id?: string
-  readonly timestamp?: number
   readonly body?: string
   readonly signedBody?: string
   readonly secrets?: ReadonlyArray<WebhookSecret>
@@ -48,7 +47,7 @@ interface Signed {
 /** A POST as an MCP server would send it, signed over `signedBody` (the body itself unless a test tampers). */
 const post = (options: Signed = {}) => {
   const id = options.id ?? "msg_2KWPBgLlAfxdpx2AI54pPJ85f4W"
-  const timestamp = String(options.timestamp ?? now)
+  const timestamp = String(now)
   const body = options.body ?? event
   const signature = (options.secrets ?? [secret])
     .map((key) => webhookSignature(key, id, timestamp, options.signedBody ?? body))

@@ -85,7 +85,6 @@ const WireSubscription = Schema.Struct({
 })
 const decodeSubscription = Schema.decodeUnknownEffect(WireSubscription)
 
-/** `events/list` pages followed before the listing is cut short. */
 const maxPages = 50
 
 const descriptorOf = (wire: typeof WireEventType.Type): Option.Option<EventTypeDescriptor> => {
@@ -145,7 +144,6 @@ const send = (
         .pipe(Effect.catchTag("SessionFailure", refusalOf(endpoint, method)))
     : Effect.fail(notOffered(endpoint, method))
 
-/** Every event type the server lists, across its pages; none from a server without the extension. */
 export const listEventTypes = (
   session: Session,
   endpoint: string

@@ -73,14 +73,11 @@ describe("the URL policy", () => {
   })
 })
 
-const recordingConnect = (answers: ReadonlyArray<Response>) => {
+const recordingConnect = (first: Response) => {
   const seen: Array<{ readonly url: string; readonly headers: Headers }> = []
-  let next = 0
   const connect: Connect = (url, init) => {
     seen.push({ url: url.href, headers: new Headers(init.headers) })
-    const answer = answers[next] ?? new Response("done")
-    next += 1
-    return Promise.resolve(answer)
+    return Promise.resolve(seen.length === 1 ? first : new Response("done"))
   }
   return { seen, connect }
 }
@@ -90,7 +87,7 @@ const redirect = (location: string, status = 302) => new Response(null, { status
 describe("checked fetch", () => {
   it.effect("refuses a redirect into private address space", () =>
     Effect.gen(function* () {
-      const { connect } = recordingConnect([redirect("https://169.254.169.254/latest")])
+      const { connect } = recordingConnect(redirect("https://169.254.169.254/latest"))
       const failure = yield* Effect.flip(
         Effect.tryPromise(() => checkedFetch(defaultUrlPolicy, connect)("https://api.example.com/start"))
       )
@@ -100,7 +97,7 @@ describe("checked fetch", () => {
 
   it.effect("drops credentials when a redirect leaves the origin", () =>
     Effect.gen(function* () {
-      const { seen, connect } = recordingConnect([redirect("https://cdn.example.net/file")])
+      const { seen, connect } = recordingConnect(redirect("https://cdn.example.net/file"))
       yield* Effect.promise(() =>
         checkedFetch(defaultUrlPolicy, connect)("https://api.example.com/start", {
           headers: { authorization: "Bearer secret", "x-api-key": "secret", accept: "application/json" }
@@ -112,7 +109,7 @@ describe("checked fetch", () => {
 
   it.effect("hands back a redirect that would replay a request body", () =>
     Effect.gen(function* () {
-      const { seen, connect } = recordingConnect([redirect("https://api.example.com/other", 307)])
+      const { seen, connect } = recordingConnect(redirect("https://api.example.com/other", 307))
       const response = yield* Effect.promise(() =>
         checkedFetch(defaultUrlPolicy, connect)("https://api.example.com/start", { method: "POST", body: "payload" })
       )
@@ -262,7 +259,6 @@ describe("native connect", () => {
   )
 })
 
-/** Answers every name with loopback, where the tests' servers listen. */
 const toLoopback: AddressLookup = (_hostname, _options, callback) =>
   callback(null, [{ address: "127.0.0.1", family: 4 }])
 

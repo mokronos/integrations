@@ -153,6 +153,5 @@ export const exemptHostname = (hostname: string, policy: UrlPolicy): boolean =>
     return pattern !== undefined && hostMatches(pattern, hostname)
   })
 
-/** Whether a resolved address may be connected to under `policy`. */
 export const permittedAddress = (address: string, policy: UrlPolicy): boolean =>
   isPublicAddress(address) || (policy.allowLoopbackHttp && isLoopbackAddress(address))

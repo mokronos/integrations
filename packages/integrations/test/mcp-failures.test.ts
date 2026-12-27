@@ -1,37 +1,18 @@
 import { describe, expect, it } from "@effect/vitest"
-import { freePort } from "@integragents/contracts/test-fixtures"
-import { Effect, Exit, Layer, Option, Schema } from "effect"
-import type { Scope } from "effect"
-import { Egress } from "../src/egress/egress.ts"
-import { defaultUrlPolicy } from "../src/egress/url-policy.ts"
-import { McpError } from "../src/errors.ts"
+import { property } from "@integragents/contracts"
+import { freePort, loopbackServer } from "@integragents/contracts/test-fixtures"
+import { Effect, Option } from "effect"
+import type { McpError } from "../src/errors.ts"
 import { McpClient } from "../src/mcp/client.ts"
-
-const JsonRpcRequest = Schema.Struct({
-  id: Schema.optional(Schema.Union([Schema.Number, Schema.String])),
-  method: Schema.String,
-  params: Schema.optional(Schema.Struct({ protocolVersion: Schema.optional(Schema.String) }))
-})
-type JsonRpcRequest = typeof JsonRpcRequest.Type
-const decodeRequest = Schema.decodeUnknownOption(Schema.fromJsonString(JsonRpcRequest))
+import { complete, decodeRequest, discovered, listTools, probe, server, services } from "./support/mcp-server.ts"
+import type { JsonRpcRequest } from "./support/mcp-server.ts"
 
 const tool = { name: "create_payment", inputSchema: { type: "object", properties: {} } }
-
-const complete = { resultType: "complete", ttlMs: 0, cacheScope: "private" }
 
 const modernAnswer = (request: JsonRpcRequest, callTool: (id: JsonRpcRequest["id"]) => Response): Response => {
   switch (request.method) {
     case "server/discover":
-      return Response.json({
-        jsonrpc: "2.0",
-        id: request.id,
-        result: {
-          ...complete,
-          supportedVersions: ["2026-07-28"],
-          capabilities: { tools: { listChanged: false } },
-          _meta: { "io.modelcontextprotocol/serverInfo": { name: "Payments", version: "1" } }
-        }
-      })
+      return discovered(request.id, "Payments", { tools: { listChanged: false } })
     case "tools/list":
       return Response.json({ jsonrpc: "2.0", id: request.id, result: { ...complete, tools: [tool] } })
     case "tools/call":
@@ -41,47 +22,22 @@ const modernAnswer = (request: JsonRpcRequest, callTool: (id: JsonRpcRequest["id
   }
 }
 
-interface Fixture {
-  readonly endpoint: string
-  readonly userAgents: ReadonlyArray<string | null>
-  readonly toolCalls: () => number
-}
+const serve = Effect.fnUntraced(function* (
+  handle: (request: Request, body: Option.Option<JsonRpcRequest>) => Response
+) {
+  const userAgents: Array<string | null> = []
+  let calls = 0
+  const origin = yield* loopbackServer(async (request) => {
+    if (!new URL(request.url).pathname.startsWith("/.well-known/")) {
+      userAgents.push(request.headers.get("user-agent"))
+    }
+    const body = request.method === "POST" ? decodeRequest(await request.text()) : Option.none()
+    if (Option.exists(body, (found) => found.method === "tools/call")) calls++
+    return handle(request, body)
+  })
+  return { endpoint: `${origin}/mcp`, userAgents, toolCalls: () => calls }
+})
 
-const serve = (
-  handle: (request: Request, body: Option.Option<JsonRpcRequest>, origin: string) => Response | Promise<Response>
-): Effect.Effect<Fixture, never, Scope.Scope> =>
-  Effect.acquireRelease(
-    Effect.sync(() => {
-      const userAgents: Array<string | null> = []
-      let calls = 0
-      const server: ReturnType<typeof Bun.serve> = Bun.serve({
-        hostname: "127.0.0.1",
-        port: 0,
-        idleTimeout: 0,
-        async fetch(request) {
-          if (!new URL(request.url).pathname.startsWith("/.well-known/")) {
-            userAgents.push(request.headers.get("user-agent"))
-          }
-          const body = request.method === "POST" ? decodeRequest(await request.text()) : Option.none()
-          if (Option.exists(body, (found) => found.method === "tools/call")) calls++
-          return handle(request, body, `http://127.0.0.1:${server.port}`)
-        }
-      })
-      return { server, userAgents, toolCalls: () => calls }
-    }),
-    ({ server }) => Effect.promise(() => server.stop(true))
-  ).pipe(
-    Effect.map(({ server, userAgents, toolCalls }) => ({
-      endpoint: `http://127.0.0.1:${server.port}/mcp`,
-      userAgents,
-      toolCalls
-    }))
-  )
-
-/** Answers every POST the same way. */
-const answering = (response: () => Response) => serve(() => response())
-
-/** A modern endpoint whose tools/call answer is `callTool`. */
 const modern = (callTool: (id: JsonRpcRequest["id"]) => Response) =>
   serve((request, body) =>
     request.method !== "POST" || Option.isNone(body)
@@ -116,7 +72,7 @@ const legacySse = serve(
       const result =
         message.method === "initialize"
           ? {
-              protocolVersion: message.params?.protocolVersion ?? "2025-06-18",
+              protocolVersion: property(message.params ?? null, "protocolVersion") ?? "2025-06-18",
               capabilities: { tools: {} },
               serverInfo: { name: "LegacySse", version: "1" }
             }
@@ -163,22 +119,8 @@ const sessionful = Effect.fnUntraced(function* (unknownSession: (id: JsonRpcRequ
   return { ...served, opened, forget: () => sessions.clear() }
 })
 
-const services = McpClient.layer.pipe(Layer.provide(Egress.layer(defaultUrlPolicy)))
-
-const server = (endpoint: string) => ({ endpoint, era: Option.none() })
-
-const listTools = (endpoint: string) =>
-  Effect.flatMap(McpClient, (mcp) => mcp.listTools(server(endpoint), Option.none()))
-
 const callTool = (endpoint: string) =>
   Effect.flatMap(McpClient, (mcp) => mcp.callTool(server(endpoint), Option.none(), "create_payment", {}))
-
-const failureOf = <A>(effect: Effect.Effect<A, McpError, McpClient>) =>
-  Effect.flatMap(Effect.exit(effect), (exit) =>
-    Exit.isFailure(exit) && exit.cause.reasons[0]?._tag === "Fail" && exit.cause.reasons[0].error instanceof McpError
-      ? Effect.succeed(exit.cause.reasons[0].error)
-      : Effect.die(new Error("expected an McpError"))
-  )
 
 describe("MCP upstream failures", () => {
   it.live("names the reason an HTTP status gives, and nothing from the body", () =>
@@ -198,8 +140,8 @@ describe("MCP upstream failures", () => {
         [() => new Response("<html>boom</html>", { status: 502 }), "unavailable"]
       ]
       for (const [response, reason] of cases) {
-        const { endpoint } = yield* answering(response)
-        const failed = yield* failureOf(listTools(endpoint))
+        const { endpoint } = yield* serve(response)
+        const failed = yield* Effect.flip(listTools(endpoint))
         expect(failed.reason).toBe(reason)
         expect(failed.detail).not.toMatch(/secret|slow down|boom|no$/)
       }
@@ -215,7 +157,7 @@ describe("MCP upstream failures", () => {
             headers: { "www-authenticate": 'Bearer error="insufficient_scope", scope="payments:write payments:read"' }
           })
       )
-      const failed = yield* failureOf(callTool(endpoint))
+      const failed = yield* Effect.flip(callTool(endpoint))
       expect({ reason: failed.reason, requiredScopes: failed.requiredScopes }).toEqual({
         reason: "forbidden",
         requiredScopes: ["payments:write", "payments:read"]
@@ -310,7 +252,7 @@ describe("MCP upstream failures", () => {
     Effect.gen(function* () {
       const fixture = yield* modern((id) => Response.json({ jsonrpc: "2.0", id, result: { ...complete, content: [] } }))
 
-      yield* Effect.flatMap(McpClient, (mcp) => mcp.probe(fixture.endpoint))
+      yield* probe(fixture.endpoint)
       yield* callTool(fixture.endpoint)
 
       expect(fixture.userAgents.length).toBeGreaterThan(1)
@@ -336,29 +278,29 @@ describe("MCP upstream failures", () => {
         }
         return Response.json({ jsonrpc: "2.0", id, result })
       })
-      const found = yield* Effect.flatMap(McpClient, (mcp) => mcp.probe(endpoint))
+      const found = yield* probe(endpoint)
       expect({ era: found.era, serverName: found.serverName }).toEqual({ era: "legacy", serverName: "Older" })
     }).pipe(Effect.provide(services))
   )
 
   it.live("does not add a protected server while its OAuth metadata is down", () =>
     Effect.gen(function* () {
-      const { endpoint } = yield* serve((request, _body, origin) => {
-        const path = new URL(request.url).pathname
+      const { endpoint } = yield* serve((request) => {
+        const { origin, pathname: path } = new URL(request.url)
         if (path.startsWith("/.well-known/oauth-protected-resource")) {
           return Response.json({ resource: `${origin}/mcp`, authorization_servers: [origin] })
         }
         return new Response(null, { status: path === "/mcp" ? 401 : 503 })
       })
-      const failed = yield* failureOf(Effect.flatMap(McpClient, (mcp) => mcp.probe(endpoint)))
+      const failed = yield* Effect.flip(probe(endpoint))
       expect(failed.reason).toBe("unavailable")
     }).pipe(Effect.provide(services))
   )
 
   it.live("adds a protected server that publishes no OAuth metadata", () =>
     Effect.gen(function* () {
-      const { endpoint } = yield* answering(() => new Response(null, { status: 401 }))
-      const found = yield* Effect.flatMap(McpClient, (mcp) => mcp.probe(endpoint))
+      const { endpoint } = yield* serve(() => new Response(null, { status: 401 }))
+      const found = yield* probe(endpoint)
       expect({ auth: found.requiresAuthentication, oauth: found.requiresOAuth }).toEqual({ auth: true, oauth: false })
     }).pipe(Effect.provide(services))
   )
@@ -368,7 +310,7 @@ describe("MCP upstream failures", () => {
       const port = yield* freePort
       const unreachable = `http://127.0.0.1:${port}/mcp?token=secret`
 
-      const failed = yield* failureOf(listTools(unreachable))
+      const failed = yield* Effect.flip(listTools(unreachable))
 
       expect(failed.reason).toBe("network")
       expect(failed.detail).toBe(`could not reach 127.0.0.1:${port}`)

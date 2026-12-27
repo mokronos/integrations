@@ -221,11 +221,6 @@ export const connectionMethods = (access: ConnectionAccess) =>
       return captured.tools.map(toTool)
     })
 
-    /**
-     * Asks every MCP connection whose tool list is due for it again, and
-     * answers the ones whose tools changed. A server that cannot be reached
-     * is tried again later; the catalog keeps what it last said.
-     */
     const refreshDueConnections = Effect.fn("Integrations.refreshDueConnections")(function* () {
       const now = yield* Clock.currentTimeMillis
       // Asked every minute, so the look itself is no span.

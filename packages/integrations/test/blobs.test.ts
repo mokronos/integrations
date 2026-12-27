@@ -7,6 +7,7 @@ import { Effect, Layer, Option, Schema, Stream } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { BlobHandle, blobHandleKey } from "@integragents/contracts"
 import type { Json } from "@integragents/contracts"
+import { loopbackServer } from "@integragents/contracts/test-fixtures"
 import { OpenApiInvoker } from "../src/openapi/invoke.ts"
 import { temporarySqlLayer } from "../src/runtime.ts"
 import { SqlClient } from "effect/sql"
@@ -18,75 +19,67 @@ const stores = [
 ] as const
 
 const decodeHandle = Schema.decodeUnknownSync(BlobHandle)
+const decodeRows = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ rows: Schema.Array(Schema.Number) })))
 
 const zipBytes = new Uint8Array(200_000)
 for (let index = 0; index < zipBytes.length; index += 1) {
   zipBytes[index] = (index * 7 + 13) % 256
 }
 
-const server = Effect.acquireRelease(
-  Effect.sync(() =>
-    Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch(request) {
-        const url = new URL(request.url)
-        if (url.pathname === "/binary") {
-          return new Response(zipBytes, {
-            headers: {
-              "content-type": "application/zip",
-              "content-disposition": 'attachment; filename="archive.zip"'
-            }
-          })
-        }
-        if (url.pathname === "/upload") {
-          return request.bytes().then(
-            (received) =>
-              new Response(
-                JSON.stringify({
-                  bytes: received.length,
-                  sha256: createHash("sha256").update(received).digest("hex"),
-                  contentType: request.headers.get("content-type")
-                }),
-                { headers: { "content-type": "application/json" } }
-              )
-          )
-        }
-        if (url.pathname === "/form") {
-          return request.formData().then(async (form) =>
-            Response.json(
-              await Promise.all(
-                [...new Set(form.keys())].flatMap((name) =>
-                  form.getAll(name).map(async (value) =>
-                    value instanceof File
-                      ? [
-                          name,
-                          value.name,
-                          value.type,
-                          createHash("sha256")
-                            .update(await value.bytes())
-                            .digest("hex")
-                        ]
-                      : [name, value]
-                  )
-                )
-              )
-            )
-          )
-        }
-        if (url.pathname === "/large") {
-          return new Response(JSON.stringify({ rows: Array.from({ length: 4000 }, (_, i) => i) }), {
-            headers: { "content-type": "application/json" }
-          })
-        }
-        return new Response(JSON.stringify({ ok: true }), {
-          headers: { "content-type": "application/json" }
-        })
+const server = loopbackServer((request) => {
+  const url = new URL(request.url)
+  if (url.pathname === "/binary") {
+    return new Response(zipBytes, {
+      headers: {
+        "content-type": "application/zip",
+        "content-disposition": 'attachment; filename="archive.zip"'
       }
     })
-  ),
-  (running) => Effect.promise(() => running.stop())
-)
+  }
+  if (url.pathname === "/upload") {
+    return request.bytes().then(
+      (received) =>
+        new Response(
+          JSON.stringify({
+            bytes: received.length,
+            sha256: createHash("sha256").update(received).digest("hex"),
+            contentType: request.headers.get("content-type")
+          }),
+          { headers: { "content-type": "application/json" } }
+        )
+    )
+  }
+  if (url.pathname === "/form") {
+    return request.formData().then(async (form) =>
+      Response.json(
+        await Promise.all(
+          [...new Set(form.keys())].flatMap((name) =>
+            form.getAll(name).map(async (value) =>
+              value instanceof File
+                ? [
+                    name,
+                    value.name,
+                    value.type,
+                    createHash("sha256")
+                      .update(await value.bytes())
+                      .digest("hex")
+                  ]
+                : [name, value]
+            )
+          )
+        )
+      )
+    )
+  }
+  if (url.pathname === "/large") {
+    return new Response(JSON.stringify({ rows: Array.from({ length: 4000 }, (_, i) => i) }), {
+      headers: { "content-type": "application/json" }
+    })
+  }
+  return new Response(JSON.stringify({ ok: true }), {
+    headers: { "content-type": "application/json" }
+  })
+})
 
 const upload = (baseUrl: string, blobId: string) =>
   send(baseUrl, "/upload", "application/octet-stream", { [blobHandleKey]: blobId })
@@ -136,8 +129,8 @@ for (const [where, store] of stores) {
   describe(`byte-faithful responses, with blobs in ${where}`, () => {
     it.live("preserves binary content exactly instead of decoding it as text", () =>
       Effect.gen(function* () {
-        const running = yield* server
-        const result = yield* invoke(running.url.origin, "/binary", 64 * 1024)
+        const origin = yield* server
+        const result = yield* invoke(origin, "/binary", 64 * 1024)
         const handle = decodeHandle(result)
 
         expect(handle.contentType).toBe("application/zip")
@@ -153,8 +146,8 @@ for (const [where, store] of stores) {
 
     it.live("writes oversized text to disk rather than truncating it", () =>
       Effect.gen(function* () {
-        const running = yield* server
-        const result = yield* invoke(running.url.origin, "/large", 1024)
+        const origin = yield* server
+        const result = yield* invoke(origin, "/large", 1024)
         const handle = decodeHandle(result)
 
         expect(handle.note).toContain("exceeds")
@@ -162,23 +155,20 @@ for (const [where, store] of stores) {
 
         const blobs = yield* BlobStore
         const stored = yield* blobs.readAll(handle[blobHandleKey])
-        const parsed: unknown = JSON.parse(new TextDecoder().decode(stored))
-        expect(
-          Schema.decodeUnknownSync(Schema.Struct({ rows: Schema.Array(Schema.Number) }))(parsed).rows
-        ).toHaveLength(4000)
+        expect(decodeRows(new TextDecoder().decode(stored)).rows).toHaveLength(4000)
       }).pipe(Effect.provide(services), Effect.scoped)
     )
 
     it.live("streams stored bytes back out as a request body", () =>
       Effect.gen(function* () {
-        const running = yield* server
+        const origin = yield* server
         const blobs = yield* BlobStore
         const stored = yield* blobs.write(
           { contentType: "application/zip", filename: "archive.zip" },
           Stream.succeed(zipBytes)
         )
 
-        const echoed = yield* upload(running.url.origin, stored.id)
+        const echoed = yield* upload(origin, stored.id)
         const report = Schema.decodeUnknownSync(
           Schema.Struct({
             bytes: Schema.Number,
@@ -195,13 +185,13 @@ for (const [where, store] of stores) {
 
     it.live("sends a multipart form with stored files among its fields", () =>
       Effect.gen(function* () {
-        const running = yield* server
+        const origin = yield* server
         const blobs = yield* BlobStore
         const stored = yield* blobs.write(
           { contentType: "application/zip", filename: "archive.zip" },
           Stream.succeed(zipBytes)
         )
-        const received = yield* send(running.url.origin, "/form", "multipart/form-data", {
+        const received = yield* send(origin, "/form", "multipart/form-data", {
           purpose: "backup",
           tags: ["a", "b"],
           file: { [blobHandleKey]: stored.id }
@@ -217,16 +207,16 @@ for (const [where, store] of stores) {
 
     it.live("says which file is missing when an upload names one that expired", () =>
       Effect.gen(function* () {
-        const running = yield* server
-        const failure = yield* Effect.flip(upload(running.url.origin, "0".repeat(32)))
+        const origin = yield* server
+        const failure = yield* Effect.flip(upload(origin, "0".repeat(32)))
         expect(failure).toMatchObject({ _tag: "NotFound", resource: "blob", id: "0".repeat(32) })
       }).pipe(Effect.provide(services), Effect.scoped)
     )
 
     it.live("keeps small JSON inline", () =>
       Effect.gen(function* () {
-        const running = yield* server
-        const result = yield* invoke(running.url.origin, "/small", 64 * 1024)
+        const origin = yield* server
+        const result = yield* invoke(origin, "/small", 64 * 1024)
         expect(result).toEqual({ ok: true })
       }).pipe(Effect.provide(services), Effect.scoped)
     )

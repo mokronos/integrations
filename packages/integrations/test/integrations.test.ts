@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Clock, Effect, Layer, Option } from "effect"
 import { TestClock } from "effect/testing"
-import type { EventTypeDescriptor, Json, ResourceContents, ResourceEntry, SkillEntry } from "@integragents/contracts"
+import type { EventTypeDescriptor, Json } from "@integragents/contracts"
 import { CatalogStore } from "../src/catalog/store.ts"
 import {
   CredentialStore,
@@ -9,18 +9,19 @@ import {
   oauthClientCredentialKey,
   encodeTokens
 } from "../src/storage/credentials.ts"
+import type { StoredTokens } from "../src/storage/credentials.ts"
 import { McpError } from "../src/errors.ts"
 import { Integrations } from "../src/integrations.ts"
+import type { IntegrationFailure } from "../src/integrations/access.ts"
 import { listIntegrationOverviews } from "../src/overview.ts"
 import { McpClient } from "../src/mcp/client.ts"
 import type { McpCredential, McpServer } from "../src/mcp/client.ts"
 import { OAuthFlows } from "../src/oauth/flows.ts"
 import { OpenApiInvoker } from "../src/openapi/invoke.ts"
-import { SpecCache } from "../src/openapi/cache.ts"
 import { stubbedLayer } from "../src/runtime.ts"
 import { Database } from "../src/storage/database.ts"
 import { AuthTemplateSlug, OAuthClientSlug } from "../src/catalog/ids.ts"
-import { ConnectionName, connectionAddress, IntegrationSlug } from "@integragents/contracts"
+import { ConnectionName, connectionAddress, IntegrationSlug, whenPresent, whenTrue } from "@integragents/contracts"
 import { ToolAddress } from "@integragents/contracts"
 import type { McpProbe } from "@integragents/contracts"
 
@@ -39,104 +40,60 @@ const notesProbe: McpProbe = {
 
 const stubMcp = (
   options: {
-    readonly readOnly?: boolean
     readonly omitReadOnlyHint?: boolean
     readonly writeNoteHints?: {
       readonly destructiveHint?: boolean
       readonly idempotentHint?: boolean
       readonly openWorldHint?: boolean
     }
-    /** What else the server says about write_note: a title, icons, metadata. */
     readonly writeNote?: {
       readonly title?: string
       readonly icons?: ReadonlyArray<{ readonly src: string }>
       readonly _meta?: Record<string, Json>
     }
     readonly onCall?: (tool: string, credential: Option.Option<string>) => void
-    readonly resources?: ReadonlyArray<ResourceEntry>
-    readonly skills?: ReadonlyArray<SkillEntry>
-    readonly contents?: Record<string, ReadonlyArray<ResourceContents>>
-    readonly onRead?: (uri: string, credential: Option.Option<string>) => void
     readonly onList?: () => void
     /** Tools listed after the two every stub has. */
     readonly alsoListed?: ReadonlyArray<{ readonly name: string; readonly description: string }>
   } = {}
-): Layer.Layer<McpClient> =>
-  Layer.effect(
-    McpClient,
-    Effect.sync(() => ({
-      probe: () =>
-        Effect.succeed({
-          connected: true,
-          requiresAuthentication: false,
-          requiresOAuth: false,
-          supportsDynamicRegistration: false,
-          scopes: [],
-          name: "Notes",
-          slug: "notes",
-          era: "legacy",
-          serverName: "Notes",
-          instructions: "A notebook."
-        }),
-      listTools: () => {
-        options.onList?.()
-        const searchNotes =
-          options.omitReadOnlyHint === true
-            ? {
-                name: "search_notes",
-                description: "Search the notebook.",
-                inputSchema: { type: "object", properties: { q: { type: "string" } } }
-              }
-            : {
-                name: "search_notes",
-                description: "Search the notebook.",
-                inputSchema: { type: "object", properties: { q: { type: "string" } } },
-                annotations: { readOnlyHint: options.readOnly ?? true }
-              }
-        return Effect.succeed({
-          era: "legacy",
-          ttlMs: Option.none(),
-          eventTypes: Option.some([{ name: "note.added", description: "A note was added", delivery: ["poll"] }]),
-          tools: [
-            searchNotes,
-            {
-              name: "write_note",
-              description: "Add a note.",
-              inputSchema: { type: "object", properties: { body: { type: "string" } } },
-              annotations: { readOnlyHint: false, ...options.writeNoteHints },
-              ...options.writeNote
-            },
-            ...(options.alsoListed ?? [])
-          ]
-        })
-      },
-      listResources: () => Effect.succeed(options.resources ?? []),
-      listSkills: () => Effect.succeed(options.skills ?? []),
-      getSkill: (_server, _credential, uri) =>
-        Effect.succeed(Option.fromNullishOr((options.skills ?? []).find((skill) => skill.uri === uri))),
-      pollEvents: () => Effect.succeed({ events: [], cursor: "after-1", truncated: false, hasMore: false }),
-      subscribeEvents: () => Effect.die("unused"),
-      unsubscribeEvents: () => Effect.die("unused"),
-      readResource: (_server, credential, uri) => {
-        options.onRead?.(
-          uri,
-          Option.map(credential, (value) => value.headerValue)
-        )
-        return Effect.succeed(options.contents?.[uri] ?? [])
-      },
-      callTool: (_endpoint, credential, tool) => {
-        options.onCall?.(
-          tool,
-          Option.map(credential, (value) => value.headerValue)
-        )
-        return Effect.succeed({
-          kind: "complete" as const,
-          result: { content: [{ type: "text", text: `${tool} ran` }] },
-          declined: []
-        })
-      }
-    }))
-  )
+) =>
+  Layer.mock(McpClient)({
+    listTools: () => {
+      options.onList?.()
+      return Effect.succeed({
+        era: "legacy",
+        ttlMs: Option.none(),
+        eventTypes: Option.some([{ name: "note.added", description: "A note was added", delivery: ["poll"] }]),
+        tools: [
+          {
+            name: "search_notes",
+            description: "Search the notebook.",
+            inputSchema: { type: "object", properties: { q: { type: "string" } } },
+            ...whenTrue(options.omitReadOnlyHint !== true, () => ({ annotations: { readOnlyHint: true } }))
+          },
+          {
+            name: "write_note",
+            description: "Add a note.",
+            inputSchema: { type: "object", properties: { body: { type: "string" } } },
+            annotations: { readOnlyHint: false, ...options.writeNoteHints },
+            ...options.writeNote
+          },
+          ...(options.alsoListed ?? [])
+        ]
+      })
+    },
+    callTool: (_endpoint, credential, tool) => {
+      options.onCall?.(
+        tool,
+        Option.map(credential, (value) => value.headerValue)
+      )
+      return Effect.succeed({
+        kind: "complete",
+        result: { content: [{ type: "text", text: `${tool} ran` }] },
+        declined: []
+      })
+    }
+  })
 
 const rejectingMcp: Layer.Layer<McpClient> = Layer.effect(
   McpClient,
@@ -167,20 +124,10 @@ const mcpAccepting = (token: string): Layer.Layer<McpClient> =>
 const testIntegrations = (mcp: Layer.Layer<McpClient> = stubMcp()) =>
   stubbedLayer(Layer.mergeAll(mcp, Layer.mock(OpenApiInvoker)({})))
 
-/** Names the services a program under test needs, without running it. */
-const withIntegrations = <A, E>(
-  operation: Effect.Effect<
-    A,
-    E,
-    Integrations | CatalogStore | CredentialStore | Database | McpClient | OAuthFlows | OpenApiInvoker | SpecCache
-  >,
-  mcp?: Layer.Layer<McpClient>
-) => operation.pipe(Effect.provide(testIntegrations(mcp)))
-
 const notes = IntegrationSlug.make("notes")
 const primary = ConnectionName.make("primary")
 
-const install = Effect.fn("install")(function* () {
+const install = Effect.fn("install")(function* (value?: string) {
   const host = yield* Integrations
   yield* host.addMcp({
     endpoint: "https://notes.example.com/mcp",
@@ -192,8 +139,39 @@ const install = Effect.fn("install")(function* () {
     owner: "org",
     integration: notes,
     name: primary,
-    template: AuthTemplateSlug.make("none")
+    template: AuthTemplateSlug.make("none"),
+    ...whenPresent("value", value)
   })
+})
+
+/** Stores the integration and an OAuth connection to it that holds `tokens`. */
+const installOAuth = Effect.fn("installOAuth")(function* (tokens: StoredTokens, name = primary) {
+  const now = yield* Clock.currentTimeMillis
+  const store = yield* CatalogStore
+  const credentials = yield* CredentialStore
+  yield* store.putIntegration({
+    slug: notes,
+    name: "Notes",
+    description: "A notebook.",
+    kind: "mcp",
+    endpoint: "https://notes.example.com/mcp",
+    authMethods: [{ id: "oauth2", label: "OAuth", kind: "oauth", template: "oauth2" }],
+    createdAt: now
+  })
+  yield* store.putConnection({
+    owner: "org",
+    integration: notes,
+    name,
+    template: AuthTemplateSlug.make("oauth2"),
+    provider: "oauth",
+    oauthClient: "notes-client",
+    oauthClientOwner: "org",
+    createdAt: now
+  })
+  yield* credentials.set(
+    connectionCredentialKey(connectionAddress({ owner: "org", integration: notes, connection: name })),
+    encodeTokens(tokens)
+  )
 })
 
 describe("the catalog", () => {
@@ -222,44 +200,7 @@ describe("the catalog", () => {
   it.effect("reports an expired OAuth connection without a refresh token as requiring authorization", () =>
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis
-      const store = yield* CatalogStore
-      const credentials = yield* CredentialStore
-      yield* store.putIntegration({
-        slug: notes,
-        name: "Notes",
-        description: "A notebook.",
-        kind: "mcp",
-        endpoint: "https://notes.example.com/mcp",
-        authMethods: [
-          {
-            id: "oauth2",
-            label: "OAuth",
-            kind: "oauth",
-            template: "oauth2"
-          }
-        ],
-        createdAt: now
-      })
-      yield* store.putConnection({
-        owner: "org",
-        integration: notes,
-        name: primary,
-        template: AuthTemplateSlug.make("oauth2"),
-        provider: "oauth",
-        oauthClient: "notes-client",
-        oauthClientOwner: "org",
-        createdAt: now
-      })
-      yield* credentials.set(
-        connectionCredentialKey(
-          connectionAddress({
-            owner: "org",
-            integration: notes,
-            connection: primary
-          })
-        ),
-        encodeTokens({ accessToken: "expired", expiresAt: now - 1 })
-      )
+      yield* installOAuth({ accessToken: "expired", expiresAt: now - 1 })
       const connections = yield* (yield* Integrations).listConnections()
       const connection = connections[0]
 
@@ -279,38 +220,14 @@ describe("the catalog", () => {
   it.effect(
     "asks for authorization again when the provider rejects a token that cannot be refreshed, on calls, event polls and resource reads alike",
     () => {
-      const rejected = (
+      const rejected = <A>(
         name: ConnectionName,
-        attempt: (host: Integrations["Service"], tool: ToolAddress) => Effect.Effect<unknown, { readonly _tag: string }>
+        attempt: (host: Integrations["Service"], tool: ToolAddress) => Effect.Effect<A, IntegrationFailure>
       ) =>
         Effect.gen(function* () {
-          const now = yield* Clock.currentTimeMillis
-          const store = yield* CatalogStore
-          const credentials = yield* CredentialStore
           const host = yield* Integrations
-          yield* store.putIntegration({
-            slug: notes,
-            name: "Notes",
-            description: "A notebook.",
-            kind: "mcp",
-            endpoint: "https://notes.example.com/mcp",
-            authMethods: [{ id: "oauth2", label: "OAuth", kind: "oauth", template: "oauth2" }],
-            createdAt: now
-          })
-          yield* store.putConnection({
-            owner: "org",
-            integration: notes,
-            name,
-            template: AuthTemplateSlug.make("oauth2"),
-            provider: "oauth",
-            oauthClient: "notes-client",
-            oauthClientOwner: "org",
-            createdAt: now
-          })
-          yield* credentials.set(
-            connectionCredentialKey(connectionAddress({ owner: "org", integration: notes, connection: name })),
-            encodeTokens({ accessToken: "revoked" })
-          )
+          const store = yield* CatalogStore
+          yield* installOAuth({ accessToken: "revoked" }, name)
           yield* host.refreshConnection({ owner: "org", integration: notes, name })
           const [tool] = yield* store.listTools({ integration: notes, connection: name })
           const failure = yield* Effect.flip(attempt(host, tool?.address ?? ToolAddress.make("missing")))
@@ -338,44 +255,7 @@ describe("the catalog", () => {
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis
       const tokenExpiry = now + 3_600_000
-      const store = yield* CatalogStore
-      const credentials = yield* CredentialStore
-      yield* store.putIntegration({
-        slug: notes,
-        name: "Notes",
-        description: "A notebook.",
-        kind: "mcp",
-        endpoint: "https://notes.example.com/mcp",
-        authMethods: [
-          {
-            id: "oauth2",
-            label: "OAuth",
-            kind: "oauth",
-            template: "oauth2"
-          }
-        ],
-        createdAt: now
-      })
-      yield* store.putConnection({
-        owner: "org",
-        integration: notes,
-        name: primary,
-        template: AuthTemplateSlug.make("oauth2"),
-        provider: "oauth",
-        oauthClient: "notes-client",
-        oauthClientOwner: "org",
-        createdAt: now
-      })
-      yield* credentials.set(
-        connectionCredentialKey(
-          connectionAddress({
-            owner: "org",
-            integration: notes,
-            connection: primary
-          })
-        ),
-        encodeTokens({ accessToken: "current", expiresAt: tokenExpiry })
-      )
+      yield* installOAuth({ accessToken: "current", expiresAt: tokenExpiry })
       const connections = yield* (yield* Integrations).listConnections()
       const connection = connections[0]
 
@@ -388,44 +268,7 @@ describe("the catalog", () => {
   it.effect("reports no expiry for an OAuth grant that renews itself", () =>
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis
-      const store = yield* CatalogStore
-      const credentials = yield* CredentialStore
-      yield* store.putIntegration({
-        slug: notes,
-        name: "Notes",
-        description: "A notebook.",
-        kind: "mcp",
-        endpoint: "https://notes.example.com/mcp",
-        authMethods: [
-          {
-            id: "oauth2",
-            label: "OAuth",
-            kind: "oauth",
-            template: "oauth2"
-          }
-        ],
-        createdAt: now
-      })
-      yield* store.putConnection({
-        owner: "org",
-        integration: notes,
-        name: primary,
-        template: AuthTemplateSlug.make("oauth2"),
-        provider: "oauth",
-        oauthClient: "notes-client",
-        oauthClientOwner: "org",
-        createdAt: now
-      })
-      yield* credentials.set(
-        connectionCredentialKey(
-          connectionAddress({
-            owner: "org",
-            integration: notes,
-            connection: primary
-          })
-        ),
-        encodeTokens({ accessToken: "current", refreshToken: "renew", expiresAt: now + 3_600_000 })
-      )
+      yield* installOAuth({ accessToken: "current", refreshToken: "renew", expiresAt: now + 3_600_000 })
       const connections = yield* (yield* Integrations).listConnections()
       const connection = connections[0]
 
@@ -449,41 +292,17 @@ describe("the catalog", () => {
 
   it.effect("refuses to guess a credential for a template the integration dropped", () =>
     Effect.gen(function* () {
-      const outcome = yield* withIntegrations(
-        Effect.result(
-          Effect.gen(function* () {
-            const host = yield* Integrations
-            const store = yield* CatalogStore
-            yield* install()
-            const found = yield* store.findIntegration(notes)
-            const record = Option.getOrThrow(found)
-            yield* store.putIntegration({
-              ...record,
-              authMethods: [
-                {
-                  id: "oauth2",
-                  label: "OAuth",
-                  kind: "oauth",
-                  template: "oauth2"
-                }
-              ]
-            })
-            return yield* host.refreshConnection({
-              owner: "org",
-              integration: notes,
-              name: primary
-            })
-          })
-        )
-      )
-      expect(outcome._tag).toBe("Failure")
-      if (outcome._tag === "Failure") {
-        expect(outcome.failure._tag).toBe("InvalidInput")
-        if (outcome.failure._tag === "InvalidInput") {
-          expect(outcome.failure.problem).toContain("no longer offers")
-        }
-      }
-    })
+      const host = yield* Integrations
+      const store = yield* CatalogStore
+      yield* install()
+      const record = Option.getOrThrow(yield* store.findIntegration(notes))
+      yield* store.putIntegration({
+        ...record,
+        authMethods: [{ id: "oauth2", label: "OAuth", kind: "oauth", template: "oauth2" }]
+      })
+      const refused = yield* Effect.flip(host.refreshConnection({ owner: "org", integration: notes, name: primary }))
+      expect(refused).toMatchObject({ _tag: "InvalidInput", problem: expect.stringContaining("no longer offers") })
+    }).pipe(Effect.provide(testIntegrations()))
   )
 
   it.effect("renames an integration without moving what addresses it", () =>
@@ -506,20 +325,8 @@ describe("the catalog", () => {
     Effect.gen(function* () {
       const host = yield* Integrations
       const credentials = yield* CredentialStore
-      yield* host.addMcp({
-        endpoint: "https://notes.example.com/mcp",
-        name: "Notes",
-        slug: notes,
-        probe: notesProbe
-      })
       const address = connectionAddress({ owner: "org", integration: notes, connection: primary })
-      yield* host.createConnection({
-        owner: "org",
-        integration: notes,
-        name: primary,
-        template: AuthTemplateSlug.make("none"),
-        value: "secret"
-      })
+      yield* install("secret")
       const before = yield* credentials.get(connectionCredentialKey(address))
       yield* host.removeIntegration(notes)
       const after = yield* credentials.get(connectionCredentialKey(address))
@@ -570,62 +377,21 @@ describe("the catalog", () => {
 describe("connections", () => {
   it.effect("refuses a template the integration does not offer", () =>
     Effect.gen(function* () {
-      const outcome = yield* withIntegrations(
-        Effect.result(
-          Effect.gen(function* () {
-            const host = yield* Integrations
-            yield* install()
-            return yield* host.createConnection({
-              owner: "org",
-              integration: notes,
-              name: ConnectionName.make("second"),
-              template: AuthTemplateSlug.make("bearer")
-            })
-          })
-        )
+      const host = yield* Integrations
+      yield* install()
+      const refused = yield* Effect.flip(
+        host.createConnection({
+          owner: "org",
+          integration: notes,
+          name: ConnectionName.make("second"),
+          template: AuthTemplateSlug.make("bearer")
+        })
       )
-      expect(outcome._tag).toBe("Failure")
-      if (outcome._tag === "Failure") {
-        expect(outcome.failure._tag).toBe("InvalidInput")
-      }
-    })
+      expect(refused._tag).toBe("InvalidInput")
+    }).pipe(Effect.provide(testIntegrations()))
   )
 
   it.effect("keeps nothing of an attempt the server refused, nor replaces what worked", () =>
-    withIntegrations(
-      Effect.gen(function* () {
-        const host = yield* Integrations
-        const credentials = yield* CredentialStore
-        yield* host.addMcp({
-          endpoint: "https://notes.example.com/mcp",
-          name: "Notes",
-          slug: notes,
-          probe: { ...notesProbe, connected: false, requiresAuthentication: true }
-        })
-        const template = AuthTemplateSlug.make(
-          Option.getOrThrow(yield* host.findIntegration(notes)).authMethods[0]?.template ?? ""
-        )
-        const connectWith = (value: string) =>
-          Effect.result(host.createConnection({ owner: "org", integration: notes, name: primary, template, value }))
-        const held = Effect.gen(function* () {
-          const address = connectionAddress({ owner: "org", integration: notes, connection: primary })
-          return {
-            connections: (yield* host.listConnections({ integration: notes })).length,
-            secret: Option.getOrNull(yield* credentials.get(connectionCredentialKey(address)))
-          }
-        })
-
-        expect((yield* connectWith("mistyped"))._tag).toBe("Failure")
-        expect(yield* held).toEqual({ connections: 0, secret: null })
-        expect((yield* connectWith("right"))._tag).toBe("Success")
-        expect((yield* connectWith("mistyped"))._tag).toBe("Failure")
-        expect(yield* held).toEqual({ connections: 1, secret: "right" })
-      }),
-      mcpAccepting("right")
-    )
-  )
-
-  it.effect("drops the credential with the connection", () =>
     Effect.gen(function* () {
       const host = yield* Integrations
       const credentials = yield* CredentialStore
@@ -633,16 +399,35 @@ describe("connections", () => {
         endpoint: "https://notes.example.com/mcp",
         name: "Notes",
         slug: notes,
-        probe: notesProbe
+        probe: { ...notesProbe, connected: false, requiresAuthentication: true }
       })
+      const template = AuthTemplateSlug.make(
+        Option.getOrThrow(yield* host.findIntegration(notes)).authMethods[0]?.template ?? ""
+      )
+      const connectWith = (value: string) =>
+        Effect.result(host.createConnection({ owner: "org", integration: notes, name: primary, template, value }))
+      const held = Effect.gen(function* () {
+        const address = connectionAddress({ owner: "org", integration: notes, connection: primary })
+        return {
+          connections: (yield* host.listConnections({ integration: notes })).length,
+          secret: Option.getOrNull(yield* credentials.get(connectionCredentialKey(address)))
+        }
+      })
+
+      expect((yield* connectWith("mistyped"))._tag).toBe("Failure")
+      expect(yield* held).toEqual({ connections: 0, secret: null })
+      expect((yield* connectWith("right"))._tag).toBe("Success")
+      expect((yield* connectWith("mistyped"))._tag).toBe("Failure")
+      expect(yield* held).toEqual({ connections: 1, secret: "right" })
+    }).pipe(Effect.provide(testIntegrations(mcpAccepting("right"))))
+  )
+
+  it.effect("drops the credential with the connection", () =>
+    Effect.gen(function* () {
+      const host = yield* Integrations
+      const credentials = yield* CredentialStore
       const address = connectionAddress({ owner: "org", integration: notes, connection: primary })
-      yield* host.createConnection({
-        owner: "org",
-        integration: notes,
-        name: primary,
-        template: AuthTemplateSlug.make("none"),
-        value: "secret"
-      })
+      yield* install("secret")
       const before = yield* credentials.get(connectionCredentialKey(address))
       yield* host.removeConnection({ owner: "org", integration: notes, name: primary })
       const after = yield* credentials.get(connectionCredentialKey(address))
@@ -653,257 +438,145 @@ describe("connections", () => {
 })
 
 describe("tools", () => {
-  it.effect("captures once, so listing never reaches the endpoint again", () =>
-    Effect.gen(function* () {
-      let listings = 0
-      const counted = stubMcp({
-        onList: () => {
-          listings += 1
-        }
-      })
-      const seen = yield* withIntegrations(
-        Effect.gen(function* () {
-          const host = yield* Integrations
-          yield* install()
-          const afterConnect = listings
-          yield* host.listTools({ integration: notes })
-          yield* host.listTools({ integration: notes })
-          yield* host.toolSummaries({ integration: notes })
-          yield* host.describeTool({ integration: notes, name: "search_notes" })
-          return { afterConnect, afterReads: listings }
-        }),
-        counted
-      )
-      expect(seen.afterConnect).toBe(1)
-      expect(seen.afterReads).toBe(1)
-    })
-  )
+  it.effect("captures once, so only a refresh reaches the endpoint again", () => {
+    let listings = 0
+    const counted = stubMcp({ onList: () => (listings += 1) })
+    return Effect.gen(function* () {
+      const host = yield* Integrations
+      yield* install()
+      expect(listings).toBe(1)
+      yield* host.listTools({ integration: notes })
+      yield* host.listTools({ integration: notes })
+      yield* host.toolSummaries({ integration: notes })
+      yield* host.describeTool({ integration: notes, name: "search_notes" })
+      expect(listings).toBe(1)
+      yield* host.refreshConnection({ owner: "org", integration: notes, name: primary })
+      expect(listings).toBe(2)
+    }).pipe(Effect.provide(testIntegrations(counted)))
+  })
 
-  it.effect("keeps the tools it can address when a server repeats a name or lists an unusable one", () =>
-    withIntegrations(
-      Effect.gen(function* () {
-        yield* install()
-        const listed = yield* Effect.flatMap(Integrations, (host) => host.listTools({ integration: notes }))
-        expect(listed.map(({ name, description }) => [String(name), description])).toEqual([
-          ["search_notes", "Search the notebook."],
-          ["write_note", "Add a note."]
-        ])
-      }),
-      stubMcp({
-        alsoListed: [
-          { name: "write_note", description: "Listed again." },
-          { name: "", description: "Has no name." },
-          { name: "two\nlines", description: "Has a name no address can hold." }
-        ]
-      })
-    )
-  )
+  it.effect("keeps the tools it can address when a server repeats a name or lists an unusable one", () => {
+    const alsoListed = [
+      { name: "write_note", description: "Listed again." },
+      { name: "", description: "Has no name." },
+      { name: "two\nlines", description: "Has a name no address can hold." }
+    ]
+    return Effect.gen(function* () {
+      yield* install()
+      const listed = yield* Effect.flatMap(Integrations, (host) => host.listTools({ integration: notes }))
+      expect(listed.map(({ name, description }) => [String(name), description])).toEqual([
+        ["search_notes", "Search the notebook."],
+        ["write_note", "Add a note."]
+      ])
+    }).pipe(Effect.provide(testIntegrations(stubMcp({ alsoListed }))))
+  })
 
-  it.effect("re-reads the endpoint only when asked to refresh", () =>
-    Effect.gen(function* () {
-      let listings = 0
-      const counted = stubMcp({
-        onList: () => {
-          listings += 1
-        }
-      })
-      const seen = yield* withIntegrations(
-        Effect.gen(function* () {
-          const host = yield* Integrations
-          yield* install()
-          yield* host.refreshConnection({ owner: "org", integration: notes, name: primary })
-          return listings
-        }),
-        counted
-      )
-      expect(seen).toBe(2)
+  it.effect("drops a tool the upstream stopped exposing", () => {
+    let shrunk = false
+    const search = { name: "search_notes", description: "", annotations: { readOnlyHint: true } }
+    const write = { name: "write_note", description: "", annotations: { readOnlyHint: false } }
+    const shrinking = Layer.mock(McpClient)({
+      listTools: () =>
+        Effect.succeed({
+          era: "legacy",
+          ttlMs: Option.none(),
+          eventTypes: Option.none(),
+          tools: shrunk ? [search] : [search, write]
+        })
     })
-  )
-
-  it.effect("drops a tool the upstream stopped exposing", () =>
-    Effect.gen(function* () {
-      let shrunk = false
-      const shrinking = Layer.effect(
-        McpClient,
-        Effect.sync(() => ({
-          probe: () =>
-            Effect.succeed({
-              connected: true,
-              requiresAuthentication: false,
-              requiresOAuth: false,
-              supportsDynamicRegistration: false,
-              scopes: [],
-              name: "Notes",
-              slug: "notes",
-              era: "legacy",
-              serverName: "Notes",
-              instructions: null
-            }),
-          listTools: () =>
-            Effect.succeed({
-              era: "legacy",
-              ttlMs: Option.none(),
-              eventTypes: Option.none(),
-              tools: shrunk
-                ? [{ name: "search_notes", description: "", annotations: { readOnlyHint: true } }]
-                : [
-                    { name: "search_notes", description: "", annotations: { readOnlyHint: true } },
-                    { name: "write_note", description: "", annotations: { readOnlyHint: false } }
-                  ]
-            }),
-          listResources: () => Effect.die("unused"),
-          readResource: () => Effect.die("unused"),
-          listSkills: () => Effect.die("unused"),
-          getSkill: () => Effect.die("unused"),
-          pollEvents: () => Effect.die("unused"),
-          subscribeEvents: () => Effect.die("unused"),
-          unsubscribeEvents: () => Effect.die("unused"),
-          callTool: () => Effect.succeed({ kind: "complete" as const, result: { content: [] }, declined: [] })
-        }))
-      )
-      const names = yield* withIntegrations(
-        Effect.gen(function* () {
-          const host = yield* Integrations
-          yield* install()
-          const before = (yield* host.toolSummaries({ integration: notes })).length
-          shrunk = true
-          yield* host.refreshConnection({ owner: "org", integration: notes, name: primary })
-          const after = yield* host.toolSummaries({ integration: notes })
-          return { before, after: after.map((tool) => String(tool.name)) }
-        }),
-        shrinking
-      )
-      expect(names).toEqual({ before: 2, after: ["search_notes"] })
-    })
-  )
+    return Effect.gen(function* () {
+      const host = yield* Integrations
+      yield* install()
+      expect(yield* host.toolSummaries({ integration: notes })).toHaveLength(2)
+      shrunk = true
+      yield* host.refreshConnection({ owner: "org", integration: notes, name: primary })
+      const left = yield* host.toolSummaries({ integration: notes })
+      expect(left.map((tool) => String(tool.name))).toEqual(["search_notes"])
+    }).pipe(Effect.provide(testIntegrations(shrinking)))
+  })
 
   it.effect(
     "asks a server for its tools and event types again once its list goes stale, and names the connections that changed",
-    () =>
-      Effect.gen(function* () {
-        let grown = false
-        let listings = 0
-        const created: EventTypeDescriptor = {
-          name: "ticket.created",
-          description: "A ticket was opened",
-          delivery: ["poll"]
-        }
-        const closed: EventTypeDescriptor = { name: "ticket.closed", description: "", delivery: ["webhook", "poll"] }
-        const growing = Layer.effect(
-          McpClient,
-          Effect.sync(() => ({
-            probe: () => Effect.succeed(notesProbe),
-            listTools: () =>
-              Effect.succeed({
-                era: "modern" as const,
-                ttlMs: Option.some(10 * 60 * 1000),
-                // The second listing's events/list failed: what the catalog holds stays.
-                eventTypes: grown
-                  ? Option.some([created, closed, created])
-                  : ++listings === 2
-                    ? Option.none()
-                    : Option.some([created]),
-                tools: grown
-                  ? [
-                      { name: "search_notes", description: "", annotations: { readOnlyHint: true } },
-                      { name: "archive_note", description: "", annotations: { readOnlyHint: false } }
-                    ]
-                  : [{ name: "search_notes", description: "", annotations: { readOnlyHint: true } }]
-              }),
-            listResources: () => Effect.die("unused"),
-            readResource: () => Effect.die("unused"),
-            listSkills: () => Effect.die("unused"),
-            getSkill: () => Effect.die("unused"),
-            pollEvents: () => Effect.die("unused"),
-            subscribeEvents: () => Effect.die("unused"),
-            unsubscribeEvents: () => Effect.die("unused"),
-            callTool: () => Effect.die("unused")
-          }))
-        )
-        const rounds = yield* withIntegrations(
-          Effect.gen(function* () {
-            const host = yield* Integrations
-            yield* install()
-            const eventNames = () =>
-              Effect.map(host.listEventTypes({ integration: notes }), (types) => types.map((type) => type.name))
-            const fresh = yield* host.refreshDueConnections()
-            yield* TestClock.adjust("11 minutes")
-            const unchanged = yield* host.refreshDueConnections()
-            const kept = yield* eventNames()
-            grown = true
-            yield* TestClock.adjust("11 minutes")
-            const changed = yield* host.refreshDueConnections()
-            const tools = (yield* host.toolSummaries({ integration: notes })).map((tool) => String(tool.name))
-            const [closedType] = yield* host.listEventTypes({ integration: notes, connection: primary })
-            return { fresh, unchanged, changed, tools, kept, events: yield* eventNames(), closedType }
-          }),
-          growing
-        )
-        expect(rounds).toEqual({
-          fresh: [],
-          unchanged: [],
-          changed: [{ owner: "org", integration: notes, name: primary }],
-          tools: ["archive_note", "search_notes"],
-          kept: ["ticket.created"],
-          events: ["ticket.closed", "ticket.created"],
-          closedType: expect.objectContaining({
-            owner: "org",
-            integration: notes,
-            connection: primary,
-            delivery: ["webhook", "poll"]
+    () => {
+      let grown = false
+      let listings = 0
+      const created: EventTypeDescriptor = {
+        name: "ticket.created",
+        description: "A ticket was opened",
+        delivery: ["poll"]
+      }
+      const closed: EventTypeDescriptor = { name: "ticket.closed", description: "", delivery: ["webhook", "poll"] }
+      const search = { name: "search_notes", description: "", annotations: { readOnlyHint: true } }
+      const archive = { name: "archive_note", description: "", annotations: { readOnlyHint: false } }
+      const growing = Layer.mock(McpClient)({
+        listTools: () =>
+          Effect.succeed({
+            era: "modern",
+            ttlMs: Option.some(10 * 60 * 1000),
+            // The second listing's events/list failed: what the catalog holds stays.
+            eventTypes: grown
+              ? Option.some([created, closed, created])
+              : ++listings === 2
+                ? Option.none()
+                : Option.some([created]),
+            tools: grown ? [search, archive] : [search]
           })
-        })
       })
+      return Effect.gen(function* () {
+        const host = yield* Integrations
+        yield* install()
+        const eventNames = () =>
+          Effect.map(host.listEventTypes({ integration: notes }), (types) => types.map((type) => type.name))
+        expect(yield* host.refreshDueConnections()).toEqual([])
+        yield* TestClock.adjust("11 minutes")
+        expect(yield* host.refreshDueConnections()).toEqual([])
+        expect(yield* eventNames()).toEqual(["ticket.created"])
+        grown = true
+        yield* TestClock.adjust("11 minutes")
+        expect(yield* host.refreshDueConnections()).toEqual([{ owner: "org", integration: notes, name: primary }])
+        const tools = yield* host.toolSummaries({ integration: notes })
+        expect(tools.map((tool) => String(tool.name))).toEqual(["archive_note", "search_notes"])
+        expect(yield* eventNames()).toEqual(["ticket.closed", "ticket.created"])
+        const [closedType] = yield* host.listEventTypes({ integration: notes, connection: primary })
+        expect(closedType).toMatchObject({
+          owner: "org",
+          integration: notes,
+          connection: primary,
+          delivery: ["webhook", "poll"]
+        })
+      }).pipe(Effect.provide(testIntegrations(growing)))
+    }
   )
 
-  it.effect("names what a server offers instead when it dropped the tool a call asks for", () =>
-    Effect.gen(function* () {
-      let renamed = false
-      const renaming = Layer.effect(
-        McpClient,
-        Effect.map(McpClient, (client) => ({
-          ...client,
-          listTools: () =>
-            Effect.succeed({
-              era: "modern" as const,
-              ttlMs: Option.none(),
-              eventTypes: Option.none(),
-              tools: [{ name: renamed ? "SearchNotes" : "search_notes", description: "" }]
-            }),
-          callTool: (_server: McpServer, _credential: Option.Option<McpCredential>, tool: string) =>
-            Effect.succeed({
-              kind: "complete" as const,
-              declined: [],
-              result: { isError: true, content: [{ type: "text", text: `Unknown tool: ${tool}` }] }
-            })
-        }))
-      ).pipe(Layer.provide(stubMcp()))
-      const failures = yield* withIntegrations(
-        Effect.gen(function* () {
-          const host = yield* Integrations
-          yield* install()
-          const search = Effect.flip(host.execute(ToolAddress.make("tools.notes.org.primary.search_notes"), {}))
-          const stillOffered = yield* search
-          renamed = true
-          const dropped = yield* search
-          yield* host.refreshDueConnections()
-          return { stillOffered, dropped, afterRefresh: yield* search }
+  it.effect("names what a server offers instead when it dropped the tool a call asks for", () => {
+    let renamed = false
+    const renaming = Layer.mock(McpClient)({
+      listTools: () =>
+        Effect.succeed({
+          era: "modern",
+          ttlMs: Option.none(),
+          eventTypes: Option.none(),
+          tools: [{ name: renamed ? "SearchNotes" : "search_notes", description: "" }]
         }),
-        renaming
-      )
-      const gone = expect.objectContaining({
-        _tag: "ToolGone",
-        integration: notes,
-        tool: "search_notes",
-        offered: ["SearchNotes"]
-      })
-      expect(failures).toEqual({
-        stillOffered: expect.objectContaining({ _tag: "ToolCallFailed", detail: "Unknown tool: search_notes" }),
-        dropped: gone,
-        afterRefresh: gone
-      })
+      callTool: (_server, _credential, tool) =>
+        Effect.succeed({
+          kind: "complete",
+          declined: [],
+          result: { isError: true, content: [{ type: "text", text: `Unknown tool: ${tool}` }] }
+        })
     })
-  )
+    return Effect.gen(function* () {
+      const host = yield* Integrations
+      yield* install()
+      const search = Effect.flip(host.execute(ToolAddress.make("tools.notes.org.primary.search_notes"), {}))
+      const gone = { _tag: "ToolGone", integration: notes, tool: "search_notes", offered: ["SearchNotes"] }
+      expect(yield* search).toMatchObject({ _tag: "ToolCallFailed", detail: "Unknown tool: search_notes" })
+      renamed = true
+      expect(yield* search).toMatchObject(gone)
+      yield* host.refreshDueConnections()
+      expect(yield* search).toMatchObject(gone)
+    }).pipe(Effect.provide(testIntegrations(renaming)))
+  })
 
   it.effect("addresses every tool a connection exposes", () =>
     Effect.gen(function* () {
@@ -1015,53 +688,42 @@ describe("tools", () => {
 
   it.effect("keeps a tool's destructive and idempotent hints next to read-only", () =>
     Effect.gen(function* () {
-      const hints = yield* withIntegrations(
-        Effect.gen(function* () {
-          const host = yield* Integrations
-          yield* install()
-          const tools = yield* host.toolSummaries({ integration: notes })
-          return Object.fromEntries(
-            tools.map((tool) => [
-              tool.name,
-              { readOnly: tool.readOnly, destructive: tool.destructive, idempotent: tool.idempotent }
-            ])
-          )
-        }),
-        stubMcp({ writeNoteHints: { destructiveHint: false, idempotentHint: true } })
+      const host = yield* Integrations
+      yield* install()
+      const tools = yield* host.toolSummaries({ integration: notes })
+      const hints = Object.fromEntries(
+        tools.map(({ name, readOnly, destructive, idempotent }) => [name, { readOnly, destructive, idempotent }])
       )
       expect(hints).toEqual({
         search_notes: { readOnly: true, destructive: false, idempotent: true },
         write_note: { readOnly: false, destructive: false, idempotent: true }
       })
-    })
+    }).pipe(
+      Effect.provide(testIntegrations(stubMcp({ writeNoteHints: { destructiveHint: false, idempotentHint: true } })))
+    )
   )
 
-  it.effect("keeps a tool's title, open-world hint, icons and metadata as its server gave them", () =>
-    Effect.gen(function* () {
-      const tool = yield* withIntegrations(
-        Effect.gen(function* () {
-          const host = yield* Integrations
-          yield* install()
-          return yield* host.describeTool({ integration: notes, name: "write_note" })
-        }),
-        stubMcp({
-          writeNoteHints: { openWorldHint: false },
-          writeNote: {
-            title: "Write a note",
-            icons: [{ src: "https://notes.example/pen.svg" }],
-            _meta: { ui: { resourceUri: "ui://notes/editor.html" } }
-          }
-        })
-      )
-      expect(tool).toMatchObject({
+  it.effect("keeps a tool's title, open-world hint, icons and metadata as its server gave them", () => {
+    const described = stubMcp({
+      writeNoteHints: { openWorldHint: false },
+      writeNote: {
+        title: "Write a note",
+        icons: [{ src: "https://notes.example/pen.svg" }],
+        _meta: { ui: { resourceUri: "ui://notes/editor.html" } }
+      }
+    })
+    return Effect.gen(function* () {
+      const host = yield* Integrations
+      yield* install()
+      expect(yield* host.describeTool({ integration: notes, name: "write_note" })).toMatchObject({
         title: "Write a note",
         description: "Add a note.",
         openWorld: false,
         icons: [{ src: "https://notes.example/pen.svg" }],
         meta: { ui: { resourceUri: "ui://notes/editor.html" } }
       })
-    })
-  )
+    }).pipe(Effect.provide(testIntegrations(described)))
+  })
 
   it.effect("assumes a tool that only says it writes may destroy and is not safe to repeat", () =>
     Effect.gen(function* () {
@@ -1077,17 +739,11 @@ describe("tools", () => {
 
   it.effect("requires approval when a source declares no read-only hint at all", () =>
     Effect.gen(function* () {
-      const decisions = yield* withIntegrations(
-        Effect.gen(function* () {
-          const host = yield* Integrations
-          yield* install()
-          const tools = yield* host.toolSummaries({ integration: notes })
-          return tools.map((tool) => tool.defaultDecision)
-        }),
-        stubMcp({ omitReadOnlyHint: true })
-      )
-      expect(decisions).toEqual(["require_approval", "require_approval"])
-    })
+      const host = yield* Integrations
+      yield* install()
+      const tools = yield* host.toolSummaries({ integration: notes })
+      expect(tools.map((tool) => tool.defaultDecision)).toEqual(["require_approval", "require_approval"])
+    }).pipe(Effect.provide(testIntegrations(stubMcp({ omitReadOnlyHint: true }))))
   )
 
   it.effect("resolves a tool by integration and name as well as by address", () =>
@@ -1106,20 +762,11 @@ describe("tools", () => {
 
   it.effect("rejects an address it holds no tool for", () =>
     Effect.gen(function* () {
-      const outcome = yield* withIntegrations(
-        Effect.result(
-          Effect.gen(function* () {
-            const host = yield* Integrations
-            yield* install()
-            return yield* host.execute(ToolAddress.make("tools.notes.org.absent.search_notes"), {})
-          })
-        )
-      )
-      expect(outcome._tag).toBe("Failure")
-      if (outcome._tag === "Failure") {
-        expect(outcome.failure._tag).toBe("NotFound")
-      }
-    })
+      const host = yield* Integrations
+      yield* install()
+      const refused = yield* Effect.flip(host.execute(ToolAddress.make("tools.notes.org.absent.search_notes"), {}))
+      expect(refused._tag).toBe("NotFound")
+    }).pipe(Effect.provide(testIntegrations()))
   )
 
   it("cannot be handed an address that is not addressable", () => {
@@ -1127,72 +774,33 @@ describe("tools", () => {
     expect(() => ToolAddress.make("notes.org.primary.search_notes")).toThrow()
   })
 
-  it.effect("surfaces a server-reported tool error as a failure, naming input it declined to ask for", () =>
-    Effect.gen(function* () {
-      const failing = Layer.effect(
-        McpClient,
-        Effect.sync(() => ({
-          probe: () =>
-            Effect.succeed({
-              connected: true,
-              requiresAuthentication: false,
-              requiresOAuth: false,
-              supportsDynamicRegistration: false,
-              scopes: [],
-              name: "Notes",
-              slug: "notes",
-              era: "legacy",
-              serverName: "Notes",
-              instructions: null
-            }),
-          listTools: () =>
-            Effect.succeed({
-              era: "legacy",
-              ttlMs: Option.none(),
-              eventTypes: Option.none(),
-              tools: [
-                {
-                  name: "search_notes",
-                  description: "Search the notebook.",
-                  annotations: { readOnlyHint: true }
-                }
-              ]
-            }),
-          listResources: () => Effect.die("unused"),
-          readResource: () => Effect.die("unused"),
-          listSkills: () => Effect.die("unused"),
-          getSkill: () => Effect.die("unused"),
-          pollEvents: () => Effect.die("unused"),
-          subscribeEvents: () => Effect.die("unused"),
-          unsubscribeEvents: () => Effect.die("unused"),
-          callTool: () =>
-            Effect.succeed({
-              kind: "complete" as const,
-              result: { content: [{ type: "text", text: "the notebook is locked" }], isError: true },
-              declined: ["Unlock code?"]
-            })
-        }))
-      )
-      const outcome = yield* withIntegrations(
-        Effect.result(
-          Effect.gen(function* () {
-            const host = yield* Integrations
-            yield* install()
-            return yield* host.execute(ToolAddress.make("tools.notes.org.primary.search_notes"), {})
-          })
-        ),
-        failing
-      )
-      expect(outcome._tag).toBe("Failure")
-      if (outcome._tag === "Failure") {
-        expect(outcome.failure._tag).toBe("ToolCallFailed")
-        expect(outcome.failure.message).toContain("the notebook is locked")
-        expect(outcome.failure.message).toContain(
-          "The server asked for input the gateway cannot relay to this caller: Unlock code?"
-        )
-      }
+  it.effect("surfaces a server-reported tool error as a failure, naming input it declined to ask for", () => {
+    const failing = Layer.mock(McpClient)({
+      listTools: () =>
+        Effect.succeed({
+          era: "legacy",
+          ttlMs: Option.none(),
+          eventTypes: Option.none(),
+          tools: [{ name: "search_notes", description: "Search the notebook.", annotations: { readOnlyHint: true } }]
+        }),
+      callTool: () =>
+        Effect.succeed({
+          kind: "complete",
+          result: { content: [{ type: "text", text: "the notebook is locked" }], isError: true },
+          declined: ["Unlock code?"]
+        })
     })
-  )
+    return Effect.gen(function* () {
+      const host = yield* Integrations
+      yield* install()
+      const failure = yield* Effect.flip(host.execute(ToolAddress.make("tools.notes.org.primary.search_notes"), {}))
+      expect(failure._tag).toBe("ToolCallFailed")
+      expect(failure.message).toContain("the notebook is locked")
+      expect(failure.message).toContain(
+        "The server asked for input the gateway cannot relay to this caller: Unlock code?"
+      )
+    }).pipe(Effect.provide(testIntegrations(failing)))
+  })
 
   it.effect("unwraps an MCP envelope on the way out", () =>
     Effect.gen(function* () {
@@ -1203,21 +811,15 @@ describe("tools", () => {
     }).pipe(Effect.provide(testIntegrations()))
   )
 
-  it.effect("sends no credential for a connection that needs none", () =>
-    Effect.gen(function* () {
-      const seen: Array<Option.Option<string>> = []
-      yield* withIntegrations(
-        Effect.gen(function* () {
-          const host = yield* Integrations
-          yield* install()
-          yield* host.execute(ToolAddress.make("tools.notes.org.primary.search_notes"), {})
-        }),
-        stubMcp({ onCall: (_tool, credential) => seen.push(credential) })
-      )
-      expect(seen).toHaveLength(1)
-      expect(Option.isNone(seen[0] ?? Option.none())).toBe(true)
-    })
-  )
+  it.effect("sends no credential for a connection that needs none", () => {
+    const seen: Array<Option.Option<string>> = []
+    return Effect.gen(function* () {
+      const host = yield* Integrations
+      yield* install()
+      yield* host.execute(ToolAddress.make("tools.notes.org.primary.search_notes"), {})
+      expect(seen).toEqual([Option.none()])
+    }).pipe(Effect.provide(testIntegrations(stubMcp({ onCall: (_tool, credential) => seen.push(credential) }))))
+  })
 })
 
 describe("an OpenAPI document that changed", () => {
@@ -1248,23 +850,21 @@ describe("an OpenAPI document that changed", () => {
     })
 
   it.effect("is read again once every integration made from it is gone", () =>
-    withIntegrations(
-      Effect.gen(function* () {
-        const host = yield* Integrations
-        const store = yield* CatalogStore
-        yield* publish("listPets")
-        yield* add("pets")
-        yield* add("more_pets")
+    Effect.gen(function* () {
+      const host = yield* Integrations
+      const store = yield* CatalogStore
+      yield* publish("listPets")
+      yield* add("pets")
+      yield* add("more_pets")
 
-        yield* host.removeIntegration(IntegrationSlug.make("pets"))
-        expect(Option.isSome(yield* store.findSpecDocument(source))).toBe(true)
-        yield* host.removeIntegration(IntegrationSlug.make("more_pets"))
-        expect(Option.isNone(yield* store.findSpecDocument(source))).toBe(true)
+      yield* host.removeIntegration(IntegrationSlug.make("pets"))
+      expect(Option.isSome(yield* store.findSpecDocument(source))).toBe(true)
+      yield* host.removeIntegration(IntegrationSlug.make("more_pets"))
+      expect(Option.isNone(yield* store.findSpecDocument(source))).toBe(true)
 
-        yield* publish("listAllPets")
-        expect(yield* add("pets")).toEqual(["listAllPets"])
-      })
-    )
+      yield* publish("listAllPets")
+      expect(yield* add("pets")).toEqual(["listAllPets"])
+    }).pipe(Effect.provide(testIntegrations()))
   )
 })
 
@@ -1273,89 +873,85 @@ describe("recompiling OpenAPI tools", () => {
   const items = IntegrationSlug.make("items")
 
   it.effect("rebuilds stored tools that an older compile left behind", () =>
-    withIntegrations(
-      Effect.gen(function* () {
-        const store = yield* CatalogStore
-        const host = yield* Integrations
-        yield* store.putSpecDocument(
-          source,
-          JSON.stringify({
-            openapi: "3.0.3",
-            info: { title: "Items", version: "1" },
-            servers: [{ url: "https://items.example.com" }],
-            paths: {
-              "/items": {
-                get: {
-                  operationId: "listItems",
-                  parameters: [{ name: "filter[status]", in: "query", schema: { type: "string" } }],
-                  responses: { "200": { description: "ok" } }
-                }
+    Effect.gen(function* () {
+      const store = yield* CatalogStore
+      const host = yield* Integrations
+      yield* store.putSpecDocument(
+        source,
+        JSON.stringify({
+          openapi: "3.0.3",
+          info: { title: "Items", version: "1" },
+          servers: [{ url: "https://items.example.com" }],
+          paths: {
+            "/items": {
+              get: {
+                operationId: "listItems",
+                parameters: [{ name: "filter[status]", in: "query", schema: { type: "string" } }],
+                responses: { "200": { description: "ok" } }
               }
             }
-          })
-        )
-        yield* host.addOpenApi({ spec: source, slug: items })
-        yield* host.createConnection({
-          owner: "org",
-          integration: items,
-          name: primary,
-          template: AuthTemplateSlug.make("none")
+          }
         })
-        const current = yield* store.listTools({ integration: items })
-        yield* store.replaceTools(
-          { owner: "org", integration: items, name: primary },
-          current.map((tool) => ({ ...tool, inputSchema: { type: "object", properties: { "filter[status]": {} } } }))
-        )
-
-        yield* host.recompileOpenApiTools()
-
-        const rebuilt = yield* store.listTools({ integration: items })
-        expect(rebuilt.map((tool) => tool.inputSchema)).toEqual(current.map((tool) => tool.inputSchema))
+      )
+      yield* host.addOpenApi({ spec: source, slug: items })
+      yield* host.createConnection({
+        owner: "org",
+        integration: items,
+        name: primary,
+        template: AuthTemplateSlug.make("none")
       })
-    )
+      const current = yield* store.listTools({ integration: items })
+      yield* store.replaceTools(
+        { owner: "org", integration: items, name: primary },
+        current.map((tool) => ({ ...tool, inputSchema: { type: "object", properties: { "filter[status]": {} } } }))
+      )
+
+      yield* host.recompileOpenApiTools()
+
+      const rebuilt = yield* store.listTools({ integration: items })
+      expect(rebuilt.map((tool) => tool.inputSchema)).toEqual(current.map((tool) => tool.inputSchema))
+    }).pipe(Effect.provide(testIntegrations()))
   )
 
   it.effect("keeps the stored tools of an integration it cannot rebuild and goes on to the next", () =>
-    withIntegrations(
-      Effect.gen(function* () {
-        const store = yield* CatalogStore
-        const host = yield* Integrations
-        const database = yield* Database
-        const added = yield* Effect.forEach(["first", "second"], (name) =>
-          Effect.gen(function* () {
-            const spec = `https://${name}.example.com/openapi.json`
-            const slug = IntegrationSlug.make(name)
-            yield* store.putSpecDocument(
-              spec,
-              JSON.stringify({
-                openapi: "3.0.3",
-                info: { title: name, version: "1" },
-                paths: { "/items": { get: { operationId: "listItems", responses: { "200": { description: "ok" } } } } }
-              })
-            )
-            yield* host.addOpenApi({ spec, slug })
-            yield* host.createConnection({
-              owner: "org",
-              integration: slug,
-              name: primary,
-              template: AuthTemplateSlug.make("none")
+    Effect.gen(function* () {
+      const store = yield* CatalogStore
+      const host = yield* Integrations
+      const database = yield* Database
+      const added = yield* Effect.forEach(["first", "second"], (name) =>
+        Effect.gen(function* () {
+          const spec = `https://${name}.example.com/openapi.json`
+          const slug = IntegrationSlug.make(name)
+          yield* store.putSpecDocument(
+            spec,
+            JSON.stringify({
+              openapi: "3.0.3",
+              info: { title: name, version: "1" },
+              paths: { "/items": { get: { operationId: "listItems", responses: { "200": { description: "ok" } } } } }
             })
-            return slug
+          )
+          yield* host.addOpenApi({ spec, slug })
+          yield* host.createConnection({
+            owner: "org",
+            integration: slug,
+            name: primary,
+            template: AuthTemplateSlug.make("none")
           })
-        )
-        yield* database.query({ sql: "UPDATE tool SET description = 'stale'" })
-        yield* database.query({
-          sql: `CREATE TRIGGER refuse_first BEFORE INSERT ON tool WHEN NEW.integration = 'first'
-                BEGIN SELECT RAISE(ABORT, 'refused'); END`
+          return slug
         })
-
-        yield* host.recompileOpenApiTools()
-
-        const descriptions = yield* Effect.forEach(added, (integration) =>
-          Effect.map(store.listTools({ integration }), (tools) => tools.map((tool) => tool.description))
-        )
-        expect(descriptions).toEqual([["stale"], [""]])
+      )
+      yield* database.query({ sql: "UPDATE tool SET description = 'stale'" })
+      yield* database.query({
+        sql: `CREATE TRIGGER refuse_first BEFORE INSERT ON tool WHEN NEW.integration = 'first'
+              BEGIN SELECT RAISE(ABORT, 'refused'); END`
       })
-    )
+
+      yield* host.recompileOpenApiTools()
+
+      const descriptions = yield* Effect.forEach(added, (integration) =>
+        Effect.map(store.listTools({ integration }), (tools) => tools.map((tool) => tool.description))
+      )
+      expect(descriptions).toEqual([["stale"], [""]])
+    }).pipe(Effect.provide(testIntegrations()))
   )
 })

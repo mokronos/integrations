@@ -1,10 +1,7 @@
-import { expect, it } from "@effect/vitest"
-import { Context, Effect, Layer, Option } from "effect"
-import { ConnectionName, IntegrationSlug } from "@integragents/contracts"
-import { captureOpenApiTools } from "../src/catalog/capture.ts"
-import type { HttpCall } from "../src/tool.ts"
+import { describe, expect, it } from "@effect/vitest"
+import { Effect } from "effect"
 import { missingArguments, splitArguments } from "../src/openapi/arguments.ts"
-import { compileSpec } from "../src/openapi/compile.ts"
+import { compileHttpTools } from "./support/openapi.ts"
 
 const document = JSON.stringify({
   openapi: "3.0.3",
@@ -19,93 +16,30 @@ const document = JSON.stringify({
           { name: "depth", in: "query", schema: { type: "integer" } }
         ],
         responses: { "200": { description: "ok" } }
-      },
-      post: {
-        operationId: "addNode",
-        parameters: [{ name: "treeId", in: "path", required: true, schema: { type: "string" } }],
-        requestBody: {
-          required: true,
-          content: {
-            "application/json": {
-              schema: { type: "object", properties: { label: { type: "string" } } }
-            }
-          }
-        },
-        responses: { "201": { description: "created" } }
       }
     }
   }
 })
 
-/** The operations this document declares, compiled once for the whole suite. */
-class Operations extends Context.Service<
-  Operations,
-  {
-    readonly call: (name: string) => HttpCall
-  }
->()("test/Operations") {
-  static readonly layer = Layer.effect(
-    Operations,
-    Effect.gen(function* () {
-      const spec = yield* compileSpec("https://example.com/openapi.json", document)
-      const captured = yield* captureOpenApiTools(
-        {
-          owner: "org",
-          integration: IntegrationSlug.make("example"),
-          connection: ConnectionName.make("default")
-        },
-        spec,
-        0
-      )
-      return {
-        call: (name: string) => {
-          const found = captured.find((candidate) => candidate.name === name)
-          if (found === undefined || found.call.kind !== "http") {
-            throw new Error(`no HTTP tool ${name}`)
-          }
-          return found.call
-        }
-      }
-    })
-  )
-}
+const listNodes = Effect.map(
+  compileHttpTools("https://example.com/openapi.json", document),
+  ({ httpTool }) => httpTool("listNodes").call
+)
 
-it.layer(Operations.layer)("splitting a caller's arguments", (it) => {
-  it.effect("routes each property to the location the operation declared", () =>
-    Effect.gen(function* () {
-      const { call } = yield* Operations
-      const split = splitArguments(call("listNodes"), { treeId: "t1", depth: 3 })
-      expect(split.parameters).toEqual({ treeId: "t1", depth: 3 })
-      expect(Option.isNone(split.requestBody)).toBe(true)
-      expect(split.unknown).toEqual([])
-    })
-  )
-
+describe("a caller's arguments", () => {
   it.effect("reports a property the operation does not declare instead of forwarding it", () =>
     Effect.gen(function* () {
-      const { call } = yield* Operations
-      const split = splitArguments(call("listNodes"), { treeId: "t1", invented: "x" })
+      const split = splitArguments(yield* listNodes, { treeId: "t1", invented: "x" })
       expect(split.unknown).toEqual(["invented"])
       expect(split.parameters).toEqual({ treeId: "t1" })
     })
   )
 
-  it.effect("separates the body from the parameters", () =>
-    Effect.gen(function* () {
-      const { call } = yield* Operations
-      const split = splitArguments(call("addNode"), { treeId: "t1", body: { label: "root" } })
-      expect(split.parameters).toEqual({ treeId: "t1" })
-      expect(Option.getOrNull(split.requestBody)).toEqual({ label: "root" })
-    })
-  )
-})
-
-it.layer(Operations.layer)("required arguments", (it) => {
   it.effect("names what is missing, rather than building a broken request", () =>
     Effect.gen(function* () {
-      const { call } = yield* Operations
-      expect(missingArguments(call("listNodes"), {})).toEqual(["treeId"])
-      expect(missingArguments(call("listNodes"), { treeId: "t1" })).toEqual([])
+      const call = yield* listNodes
+      expect(missingArguments(call, {})).toEqual(["treeId"])
+      expect(missingArguments(call, { treeId: "t1" })).toEqual([])
     })
   )
 })

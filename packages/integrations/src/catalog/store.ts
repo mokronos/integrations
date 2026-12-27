@@ -537,7 +537,6 @@ export class CatalogStore extends Context.Service<
         })
       )
 
-      /** A connection's tools and event types leave with it, so none of them can be found or run any more. */
       const removeConnection = Effect.fn("CatalogStore.removeConnection")((reference: ConnectionReference) =>
         batch([
           {

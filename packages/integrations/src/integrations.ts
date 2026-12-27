@@ -102,16 +102,10 @@ export class Integrations extends Context.Service<
      * catalog: captured with each connection's tools and refreshed with them.
      */
     readonly listEventTypes: (filter?: ToolFilter) => Effect.Effect<ReadonlyArray<EventType>, StorageError>
-    /** One `events/poll` on a connection, with its credential: what happened since `cursor`, and the next cursor. */
     readonly pollEvents: (
       reference: ConnectionReference,
       poll: EventPoll
     ) => Effect.Effect<EventPollResult, IntegrationFailure>
-    /**
-     * One `events/subscribe` on a connection: a webhook subscription to `url`,
-     * signed with `secret`, made or refreshed. Subscribe again before
-     * `refreshBefore`; the server keeps nothing the client does not renew.
-     */
     readonly subscribeEvents: (
       reference: ConnectionReference,
       subscribe: EventSubscribe

@@ -755,7 +755,6 @@ export type Protocol = ReturnType<typeof makeProtocol>
 /** Discovery is read when a server is added and again when someone connects to it, usually moments later. */
 const discoveryFreshness = Duration.minutes(5)
 
-/** The OAuth wire protocol over this process's egress. */
 export class OAuthProtocol extends Context.Service<OAuthProtocol, Protocol>()(
   "@integragents/integrations/OAuthProtocol"
 ) {
