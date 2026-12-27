@@ -40,7 +40,6 @@ export const NullableJsonText = Schema.NullOr(JsonText)
 
 export const Owner = Schema.Literals(["org", "user"])
 
-/** The four columns a connection is stored in wherever a row names one. */
 export const ConnectionColumns = {
   owner: Owner,
   subject: Schema.NullOr(SubjectId),
@@ -67,7 +66,6 @@ export const connectionArgs = (connection: ConnectionRef): ReadonlyArray<SqlValu
   connection.name
 ]
 
-/** The five columns a call's caller is stored in. */
 export const CallerColumns = {
   api_key_id: Schema.NullOr(ApiKeyId),
   oauth_grant_id: Schema.NullOr(OAuthGrantId),

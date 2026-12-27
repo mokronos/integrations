@@ -414,7 +414,6 @@ describe("gateway http surface", () => {
         body: { alias: "org___calendar___main", name: "event.created" }
       })
 
-      // Only what the profile's connections offer, under their aliases.
       expect(listed.body["eventTypes"]).toEqual([
         { alias, name: "email.received", description: "A message arrived", delivery: ["poll", "webhook"] }
       ])

@@ -25,7 +25,6 @@ import { temporaryDirectory, testEncryption, testServices } from "./fixtures.ts"
 
 const services = Layer.merge(testServices, FetchHttpClient.layer)
 
-/** A gateway on a loopback port, stopped when the test's scope ends. */
 const gatewayOn = (hostname: string) =>
   Effect.flatMap(temporaryDirectory("gateway-serve-"), (home) =>
     Effect.acquireRelease(

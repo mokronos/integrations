@@ -52,10 +52,7 @@ export interface SealedStateStore {
   openState(token: string): Effect.Effect<Option.Option<string>>
 }
 
-/**
- * Everything the gateway keeps. Each member answers with an Effect: the store
- * runs on a SqlClient, so there is no promise boundary to lift over.
- */
+/** Everything the gateway keeps. */
 export interface GatewayStore
   extends
     SealedStateStore,

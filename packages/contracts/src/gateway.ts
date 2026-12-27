@@ -40,6 +40,8 @@ export type OAuthGrantId = typeof OAuthGrantId.Type
 /**
  * The caller's name for one call, the same on every retry of it, such as a
  * harness's run and tool-call ids. Printable ASCII, at most 255 characters.
+ * A repeat gets the first call's outcome, or waits on its approval, instead of
+ * running again, and is refused when it names another tool or other arguments.
  */
 export const IdempotencyKey = Schema.String.check(
   Schema.isMinLength(1),

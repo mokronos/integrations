@@ -104,7 +104,6 @@ const stubIntegrations = (
     readonly failWith?: IntegrationFailure
     /** What every connection's server publishes as skills. */
     readonly skills?: ReadonlyArray<SkillEntry>
-    /** The event types the catalog holds. */
     readonly eventTypes?: ReadonlyArray<EventType>
     /** What every connection's server lists and serves as resources. */
     readonly resources?: {
@@ -255,7 +254,6 @@ export const setup = Effect.fnUntraced(function* (
     readonly mcpSurface?: "tools" | "discovery"
     readonly beforeExecute?: () => Promise<void>
     readonly fail?: boolean
-    /** The catalog's storage breaks under every connection listing. */
     readonly storageFails?: boolean
     readonly connections?: ReadonlyArray<StubConnection>
     readonly tools?: ReadonlyArray<{
@@ -354,7 +352,6 @@ export const setup = Effect.fnUntraced(function* (
     ...whenPresent("mcpUrl", options.mcpUrl === undefined ? undefined : () => options.mcpUrl)
   })
 
-  /** A request as a caller would send it, decoded the way a caller reads it. */
   const call = Effect.fnUntraced(function* (
     method: string,
     pathname: string,

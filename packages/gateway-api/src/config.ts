@@ -16,11 +16,6 @@ export interface GatewayEnvironment {
   readonly registryUrl: Option.Option<string>
 }
 
-/**
- * Google sign-in needs both halves of the client credential. Half of one is a
- * misconfiguration worth naming rather than a reason to quietly stay signed
- * out, so it is rejected here where the values are read.
- */
 const GoogleIdentity = Schema.Struct({
   clientId: Schema.optional(Schema.String),
   clientSecret: Schema.optional(Schema.String)

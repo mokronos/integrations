@@ -5,8 +5,6 @@ import { InputResponses } from "@integragents/contracts"
 import type { InputRequests, Json } from "@integragents/contracts"
 import type { McpCaller } from "./mcp-tools.ts"
 
-/** An upstream server's input requests travel to the client under a prefix, beside the gateway's own. */
-
 const UpstreamFormElicitation = Schema.Struct({
   method: Schema.Literal("elicitation/create"),
   params: Schema.Struct({

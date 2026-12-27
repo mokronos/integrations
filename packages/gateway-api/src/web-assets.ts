@@ -10,12 +10,7 @@ import { gzipReads } from "./http/compression.ts"
 
 const webAssetsDirectory = (): string => path.resolve(import.meta.dirname ?? process.cwd(), "../../../apps/web/dist")
 
-/**
- * Serving the built control plane needs a real filesystem, which the gateway's
- * own platform layer deliberately does not carry. The static app is built with
- * the Bun platform baked in, so it leaves the caller nothing to provide beyond
- * the request itself.
- */
+/** The gateway's own platform layer has a no-op filesystem; the static app brings Bun's. */
 const platform = Layer.mergeAll(
   BunFileSystem.layer,
   BunPath.layer,

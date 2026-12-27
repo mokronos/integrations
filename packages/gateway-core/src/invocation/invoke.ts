@@ -700,12 +700,7 @@ export const invokeAsProfile = Effect.fn("Invocation.invokeAsProfile")(function*
     readonly arguments: Json
     readonly subject?: SubjectId
     readonly interaction?: Interaction
-    /**
-     * Names the call across its retries: a repeat gets the first call's
-     * outcome, or waits on its approval, instead of running again, and is
-     * refused when it names another tool or other arguments. Ignored when
-     * `interaction` answers a round of input.
-     */
+    /** Ignored when `interaction` answers a round of input. */
     readonly idempotencyKey?: IdempotencyKey
   }
 ): Effect.fn.Return<InvocationOutcome, GatewayStoreError | StorageError, CryptoServices | HttpClient.HttpClient> {

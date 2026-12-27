@@ -46,9 +46,7 @@ directly with `i`.
   database. See [Embedding](#embedding).
 
 `apps/host-cloudflare/` also runs the gateway on Cloudflare Workers. It is
-experimental: blobs are stored as chunked rows in the Durable Object's SQLite
-until R2 is enabled, so the local and self-hosted paths are the ones to rely
-on.
+experimental: the local and self-hosted paths are the ones to rely on.
 
 ## Dashboard
 
