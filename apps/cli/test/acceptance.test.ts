@@ -375,7 +375,7 @@ const loginOperator = Effect.fnUntraced(function* (gateway: {
   expect(`signup exit ${signedUp.exitCode}: ${signedUp.stderr}`).toBe("signup exit 0: ")
 })
 
-describe("integrations CLI acceptance", () => {
+describe("integrations CLI acceptance", { concurrent: true }, () => {
   it.live(
     "i logs in with a code a person approves in the dashboard, then calls as that profile",
     () =>

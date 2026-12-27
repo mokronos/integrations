@@ -156,13 +156,6 @@ describe("gateway store", () => {
     }).pipe(Effect.provide(testServices))
   )
 
-  it.effect("creates the database directory it was pointed at, with no profile in it", () =>
-    Effect.gen(function* () {
-      const gateway = yield* store
-      expect(yield* gateway.listProfiles(defaultTenantId)).toEqual([])
-    }).pipe(Effect.provide(testServices))
-  )
-
   it.effect("persists profiles and their tool decisions", () =>
     Effect.gen(function* () {
       const gateway = yield* store

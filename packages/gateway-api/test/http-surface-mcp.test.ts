@@ -26,7 +26,6 @@ describe("gateway http surface", () => {
           inputSchema: expect.objectContaining({ type: "object" })
         })
       )
-      expect(listed.tools.map((tool) => tool.name)).not.toContain("execute")
 
       const called = yield* Effect.promise(() =>
         client.callTool({

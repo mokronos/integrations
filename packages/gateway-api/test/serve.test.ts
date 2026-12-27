@@ -33,7 +33,7 @@ const gateway = Effect.flatMap(temporaryDirectory("gateway-serve-"), (home) =>
   )
 )
 
-describe("gateway service", () => {
+describe("gateway service", { concurrent: true }, () => {
   it.live("binds to loopback and answers health", () =>
     Effect.gen(function* () {
       const running = yield* gateway

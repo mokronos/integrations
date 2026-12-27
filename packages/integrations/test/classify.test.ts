@@ -32,7 +32,8 @@ const silentServer = (method: string) =>
           }
         })
       ),
-      (running) => Effect.promise(() => running.stop(true))
+      // Bun never settles this promise when a request was aborted unanswered at the wrong moment.
+      (running) => Effect.sync(() => void running.stop(true))
     )
     return { url: `http://127.0.0.1:${server.port}`, arrived }
   })

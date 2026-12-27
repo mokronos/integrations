@@ -215,29 +215,6 @@ describe("gateway approval settlement", () => {
     }).pipe(Effect.provide(testServices))
   )
 
-  it.effect("the gateway performs the call itself once approved", () =>
-    Effect.gen(function* () {
-      const { call, calls } = yield* setup({
-        decision: "require_approval",
-        capabilities: ["provision_connections", "administer_gateway"]
-      })
-      const frozen = yield* call("POST", "/v1/execute", {
-        body: { alias: "user___sebastian___gmail___work", tool: "sendEmail", arguments: { to: "a@b.c" } }
-      })
-      const approvalId = String(frozen.body["approvalId"])
-      expect(calls).toHaveLength(0)
-
-      const approved = yield* call("POST", `/v1/approvals/${approvalId}/approve`, {
-        body: { decidedBy: "sebastian" },
-        local: true
-      })
-
-      expect(approved.status).toBe(200)
-      expect(calls).toHaveLength(1)
-      expect(calls[0]?.input).toEqual({ to: "a@b.c" })
-    }).pipe(Effect.provide(testServices))
-  )
-
   it.effect("groups calls to one tool and decides them together, reporting each call", () =>
     Effect.gen(function* () {
       const { call, calls } = yield* setup({

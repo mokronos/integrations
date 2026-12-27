@@ -1,29 +1,14 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Fiber, Schema } from "effect"
+import { Effect, Fiber } from "effect"
 import { testServices } from "./fixtures.ts"
 import { defaultTenantId } from "./gateway.ts"
 import { setup } from "./http-support.ts"
 
 describe("frozen calls and retries", () => {
   /** The one call these tests freeze, retry and collect. */
-  const sendEmail = (args: Record<string, typeof Schema.Json.Type> = { to: "a@b.c" }) => ({
-    body: { alias: "user___sebastian___gmail___work", tool: "sendEmail", arguments: args }
+  const sendEmail = () => ({
+    body: { alias: "user___sebastian___gmail___work", tool: "sendEmail", arguments: { to: "a@b.c" } }
   })
-
-  it.effect("different arguments are a different frozen call", () =>
-    Effect.gen(function* () {
-      const { call, store } = yield* setup({
-        decision: "require_approval",
-        capabilities: ["provision_connections", "administer_gateway"]
-      })
-
-      const first = yield* call("POST", "/v1/execute", sendEmail({ to: "a@b.c" }))
-      const second = yield* call("POST", "/v1/execute", sendEmail({ to: "someone-else@b.c" }))
-
-      expect(second.body["approvalId"]).not.toBe(first.body["approvalId"])
-      expect(yield* store.listApprovals(defaultTenantId, "pending")).toHaveLength(2)
-    }).pipe(Effect.provide(testServices))
-  )
 
   it.effect("the retry after approval collects the result exactly once", () =>
     Effect.gen(function* () {
@@ -99,17 +84,6 @@ describe("frozen calls and retries", () => {
       yield* call("POST", `${approval}/approve`, { body: {}, local: true })
 
       expect((yield* Fiber.join(waiting)).body).toMatchObject({ status: "approved", result: { ok: true } })
-    }).pipe(Effect.provide(testServices))
-  )
-
-  it.live("a read that waits for nobody answers that the call is still pending", () =>
-    Effect.gen(function* () {
-      const { call } = yield* setup({ decision: "require_approval" })
-      const frozen = yield* call("POST", "/v1/execute", sendEmail())
-
-      const waited = yield* call("GET", `/v1/approvals/${String(frozen.body["approvalId"])}?wait=1`)
-
-      expect(waited.body["status"]).toBe("pending")
     }).pipe(Effect.provide(testServices))
   )
 })

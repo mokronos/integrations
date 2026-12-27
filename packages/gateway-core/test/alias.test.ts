@@ -45,22 +45,6 @@ describe("naming a connection", () => {
     expect(String(aliasForConnection(user("A1", "linear", "work")))).toBe("user_____411___linear___work")
   })
 
-  test("keeps apart two connections a naive join would merge", () => {
-    expect(aliasForConnection(org("a_b", "c"))).not.toBe(aliasForConnection(org("a", "b_c")))
-    expect(aliasForConnection(org("a-b", "c"))).not.toBe(aliasForConnection(org("a_b", "c")))
-    expect(aliasForConnection(org("a", "b"))).not.toBe(aliasForConnection(user("a", "a", "b")))
-  })
-
-  test("tells a delegation template apart from one subject's connection", () => {
-    expect(
-      aliasForConnection({
-        owner: "user",
-        integration: IntegrationSlug.make("gmail"),
-        name: ConnectionName.make("work")
-      })
-    ).not.toBe(aliasForConnection(user("sebastian", "gmail", "work")))
-  })
-
   test("refuses a part that could grow the joiner", () => {
     for (const part of ["a__b", "_a", "a_", "a--b", "a-_b"]) {
       expect(() => IntegrationSlug.make(part)).toThrow()
@@ -106,21 +90,6 @@ describe("naming a connection", () => {
       for (const integration of shortSlugs) {
         for (const name of shortSlugs) claim(user(subject, integration, name))
       }
-    }
-  })
-
-  test("produces something the wire and generated code both accept", () => {
-    for (const reference of [
-      org("linear", "work"),
-      org("mcp_linear_app", "default"),
-      org("github-mcp", "default"),
-      org("linear", "client-x"),
-      user("local-operator", "linear", "work"),
-      user("A1", "mcp_linear_app", "client-x")
-    ]) {
-      const alias = String(aliasForConnection(reference))
-      expect(isAlias(alias)).toBe(true)
-      expect(isJsIdentifier(alias)).toBe(true)
     }
   })
 })

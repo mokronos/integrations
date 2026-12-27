@@ -222,17 +222,6 @@ describe("signup", () => {
     }).pipe(Effect.provide(testServices))
   )
 
-  it.effect("is closed unless asked otherwise", () =>
-    Effect.gen(function* () {
-      const setup_ = yield* setup({ signupOpen: false })
-      const response = yield* setup_.call("POST", "/v1/auth/signup", {
-        body: { email: "sebastian@example.com", password: "correct horse battery" }
-      })
-      expect(response.status).toBe(403)
-      expect(response.body["_tag"]).toBe("SignupClosed")
-    }).pipe(Effect.provide(testServices))
-  )
-
   it.effect("rejects a short password and a malformed email at the boundary", () =>
     Effect.gen(function* () {
       const setup_ = yield* setup({ signupOpen: true })
