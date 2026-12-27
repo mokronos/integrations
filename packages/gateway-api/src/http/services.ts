@@ -1,4 +1,5 @@
 import { Context, Effect, Layer } from "effect"
+import type { Scope } from "effect"
 import type { GoogleIdentityOAuth } from "@integragents/gateway-core"
 import type { GatewayStoreError } from "@integragents/gateway-core"
 import type { WebAssets } from "../web-assets.ts"
@@ -29,6 +30,11 @@ export interface GatewaySettings {
 
 export class GatewayConfig extends Context.Service<GatewayConfig, GatewaySettings>()(
   "@integragents/gateway-api/GatewayConfig"
+) {}
+
+/** Where work a request starts but does not wait for runs, until the gateway is disposed. */
+export class BackgroundScope extends Context.Service<BackgroundScope, Scope.Scope>()(
+  "@integragents/gateway-api/BackgroundScope"
 ) {}
 
 export class ControlPlaneAssets extends Context.Service<

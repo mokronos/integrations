@@ -77,7 +77,7 @@ import { refusedKey } from "./identity.ts"
 import type { ErrorSink } from "./observability.ts"
 import { findProfileApproval } from "./operations.ts"
 import type { GatewayOperationServices } from "./operations.ts"
-import { GatewayConfig } from "./services.ts"
+import { BackgroundScope, GatewayConfig } from "./services.ts"
 import { OAuthFlowSessions } from "@integragents/gateway-core"
 import type { GatewaySettings } from "./services.ts"
 
@@ -376,7 +376,9 @@ const protocolRun =
 
 export interface McpGatewayOptions {
   readonly store: GatewayStore
-  readonly services: Context.Context<GatewayStoreService | IntegrationServices | OAuthFlowSessions | GatewayEvents>
+  readonly services: Context.Context<
+    GatewayStoreService | IntegrationServices | OAuthFlowSessions | GatewayEvents | BackgroundScope
+  >
   readonly settings: GatewaySettings
   readonly httpClient: Layer.Layer<HttpClient.HttpClient>
   readonly telemetry: Layer.Layer<never>

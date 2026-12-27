@@ -29,7 +29,7 @@ import {
   SubjectId,
   ToolName
 } from "./gateway.ts"
-import type { ConnectionRef, GatewayStore, ProfileToolInput } from "./gateway.ts"
+import type { ConnectionRef, GatewayHandlerOptions, GatewayStore, ProfileToolInput } from "./gateway.ts"
 
 export const JsonBody = Schema.Record(Schema.String, Schema.Json)
 export const JsonRows = Schema.Array(JsonBody)
@@ -279,6 +279,7 @@ export const setup = Effect.fnUntraced(function* (
     readonly described?: Partial<Tool>
     readonly catalog?: ReadonlyArray<Tool>
     readonly blobs?: BlobStore["Service"]
+    readonly errorCapture?: GatewayHandlerOptions["errorCapture"]
   } = {}
 ) {
   const sql = yield* openDatabase(yield* temporaryDirectory("gateway-http-"))
@@ -322,13 +323,14 @@ export const setup = Effect.fnUntraced(function* (
     ...whenPresent("catalog", options.catalog),
     ...whenPresent("blobs", options.blobs)
   })
-  const { handle } = createGatewayHandler({
+  const { handle, dispose } = createGatewayHandler({
     events,
     httpClient: FetchHttpClient.layer,
     store,
     integrationServices: stub.integrationServices,
     retentionDays: 30,
     ...whenPresent("reviewer", options.reviewer),
+    ...whenPresent("errorCapture", options.errorCapture),
     oauth: {
       start: options.oauthStart ?? (() => Effect.die(new Error("not used"))),
       provideClient: () => Effect.sync((): undefined => undefined),
@@ -380,6 +382,7 @@ export const setup = Effect.fnUntraced(function* (
     profile,
     key,
     handle,
+    dispose,
     call,
     calls: stub.calls,
     catalogReads: stub.catalogReads,
