@@ -44,9 +44,7 @@ export interface OAuthStore {
   }): Effect.Effect<OAuthGrant, GatewayStoreError>
   listOAuthGrants(tenantId: TenantId): Effect.Effect<ReadonlyArray<OAuthGrantView>, GatewayStoreError>
   revokeOAuthGrant(tenantId: TenantId, id: OAuthGrantId): Effect.Effect<boolean, GatewayStoreError>
-  createOAuthAuthorizationCode(
-    input: Omit<OAuthAuthorizationCode, "createdAt" | "consumedAt">
-  ): Effect.Effect<void, GatewayStoreError>
+  createOAuthAuthorizationCode(input: Omit<OAuthAuthorizationCode, "createdAt">): Effect.Effect<void, GatewayStoreError>
   consumeOAuthAuthorizationCode(
     hash: OAuthSecretHash
   ): Effect.Effect<OAuthAuthorizationCode | undefined, GatewayStoreError>
@@ -96,17 +94,13 @@ const ApplicationRow = Schema.Struct({
   name: Schema.String,
   redirectUris: Schema.fromJsonString(Schema.Array(Schema.String)),
   metadata: JsonText,
-  createdAt: Millis,
-  updatedAt: Millis,
-  revokedAt: NullableMillis
+  createdAt: Millis
 }).pipe(
   Schema.encodeKeys({
     clientIdentifier: "client_identifier",
     redirectUris: "redirect_uris_json",
     metadata: "metadata_json",
-    createdAt: "created_at",
-    updatedAt: "updated_at",
-    revokedAt: "revoked_at"
+    createdAt: "created_at"
   })
 )
 export type OAuthApplication = typeof ApplicationRow.Type
@@ -195,8 +189,7 @@ const AuthorizationCodeRow = Schema.Struct({
   resource: Schema.String,
   scope: Scope,
   createdAt: Millis,
-  expiresAt: Millis,
-  consumedAt: NullableMillis
+  expiresAt: Millis
 }).pipe(
   Schema.encodeKeys({
     grantId: "grant_id",
@@ -204,8 +197,7 @@ const AuthorizationCodeRow = Schema.Struct({
     redirectUri: "redirect_uri",
     codeChallenge: "code_challenge",
     createdAt: "created_at",
-    expiresAt: "expires_at",
-    consumedAt: "consumed_at"
+    expiresAt: "expires_at"
   })
 )
 type OAuthAuthorizationCode = typeof AuthorizationCodeRow.Type
@@ -290,15 +282,14 @@ export const oauthStore = (db: StoreQueries): OAuthStore => ({
         const timestamp = yield* now
         yield* db.run(
           `INSERT INTO gateway_oauth_application
-         (id, kind, client_identifier, name, redirect_uris_json, metadata_json, created_at, updated_at, revoked_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)
+         (id, kind, client_identifier, name, redirect_uris_json, metadata_json, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (client_identifier) DO UPDATE SET
          kind = excluded.kind,
          name = excluded.name,
          redirect_uris_json = excluded.redirect_uris_json,
          metadata_json = excluded.metadata_json,
-         updated_at = excluded.updated_at,
-         revoked_at = NULL`,
+         updated_at = excluded.updated_at`,
           [
             input.id,
             input.kind,
@@ -322,17 +313,13 @@ export const oauthStore = (db: StoreQueries): OAuthStore => ({
   findOAuthApplication: (clientIdentifier) =>
     operation(
       "findOAuthApplication",
-      db.one(
-        ApplicationRow,
-        "SELECT * FROM gateway_oauth_application WHERE client_identifier = ? AND revoked_at IS NULL",
-        [clientIdentifier]
-      )
+      db.one(ApplicationRow, "SELECT * FROM gateway_oauth_application WHERE client_identifier = ?", [clientIdentifier])
     ),
 
   findOAuthApplicationById: (id) =>
     operation(
       "findOAuthApplicationById",
-      db.one(ApplicationRow, "SELECT * FROM gateway_oauth_application WHERE id = ? AND revoked_at IS NULL", [id])
+      db.one(ApplicationRow, "SELECT * FROM gateway_oauth_application WHERE id = ?", [id])
     ),
 
   createOAuthAuthorizationRequest: (input) =>
@@ -469,8 +456,8 @@ export const oauthStore = (db: StoreQueries): OAuthStore => ({
       Effect.gen(function* () {
         yield* db.run(
           `INSERT INTO gateway_oauth_authorization_code
-         (hash, grant_id, application_id, redirect_uri, code_challenge, resource, scope, created_at, expires_at, consumed_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+         (hash, grant_id, application_id, redirect_uri, code_challenge, resource, scope, created_at, expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             input.hash,
             input.grantId,
@@ -493,7 +480,7 @@ export const oauthStore = (db: StoreQueries): OAuthStore => ({
         return yield* db.one(
           AuthorizationCodeRow,
           `DELETE FROM gateway_oauth_authorization_code
-        WHERE hash = ? AND consumed_at IS NULL AND expires_at > ? RETURNING *`,
+        WHERE hash = ? AND expires_at > ? RETURNING *`,
           [hash, yield* now]
         )
       })
@@ -601,9 +588,8 @@ export const oauthStore = (db: StoreQueries): OAuthStore => ({
             TokenRow,
             `SELECT t.* FROM gateway_oauth_token t
            JOIN gateway_oauth_grant g ON g.id = t.grant_id
-           JOIN gateway_oauth_application a ON a.id = t.application_id
           WHERE t.hash = ? AND t.kind = 'refresh' AND t.application_id = ? AND t.resource = ? AND t.expires_at > ?
-            AND t.revoked_at IS NULL AND g.revoked_at IS NULL AND a.revoked_at IS NULL`,
+            AND t.revoked_at IS NULL AND g.revoked_at IS NULL`,
             [input.hash, input.applicationId, input.resource, timestamp]
           )
           if (token === undefined) return undefined
@@ -658,7 +644,7 @@ export const oauthStore = (db: StoreQueries): OAuthStore => ({
          JOIN gateway_oauth_application a ON a.id = t.application_id
          JOIN gateway_profile p ON p.id = g.profile_id
         WHERE t.hash = ? AND t.kind = 'access' AND t.resource = ? AND t.expires_at > ?
-          AND t.revoked_at IS NULL AND g.revoked_at IS NULL AND a.revoked_at IS NULL
+          AND t.revoked_at IS NULL AND g.revoked_at IS NULL
           AND p.revoked_at IS NULL`,
           [input.hash, input.resource, timestamp]
         )
