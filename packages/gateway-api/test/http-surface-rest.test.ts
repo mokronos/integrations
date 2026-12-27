@@ -1,9 +1,10 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { OAuthScopeRequired, whenPresent } from "@integragents/contracts"
+import { delegationTemplateOf, OAuthScopeRequired, whenPresent } from "@integragents/contracts"
 import { EventsRefused } from "@integragents/integrations"
 import { testServices } from "./fixtures.ts"
 import { ConnectionName, defaultTenantId, IntegrationSlug, ProfileId, ToolName } from "./gateway.ts"
+import type { ConnectionRef } from "./gateway.ts"
 import {
   JsonBody,
   JsonRows,
@@ -253,6 +254,86 @@ describe("gateway http surface", () => {
         messages: [{ role: "user", content: [{ type: "text", text: "Send it to b@c.d too" }] }]
       })
     }).pipe(Effect.provide(testServices))
+  )
+
+  it.effect(
+    "reads only the profile's tools of the name a call names, and renders the called connection's own app",
+    () =>
+      Effect.gen(function* () {
+        const { call, calls, store, profileToolReads } = yield* setup({
+          connections: [{ integration: "gmail", name: "work" }],
+          described: { meta: { ui: { resourceUri: "ui://mail/view.html" } } }
+        })
+        const mail = (name: string): ConnectionRef => ({
+          owner: "org",
+          integration: IntegrationSlug.make("gmail"),
+          name: ConnectionName.make(name)
+        })
+        const { profile } = yield* profileWithKey(store, "assistant", [
+          sendEmailOn(mail("archive"), "allow"),
+          sendEmailOn(delegationTemplateOf(connection), "allow"),
+          sendEmailOn(mail("work"), "allow"),
+          { connection: mail("work"), tool: ToolName.make("deleteEmail"), decision: "require_approval" },
+          ...Array.from({ length: 20 }, (_, index) => ({
+            connection: mail("work"),
+            tool: ToolName.make(`other${index}`),
+            decision: "allow" as const
+          }))
+        ])
+        const secret = yield* keyFor(call, profile.id, "sebastian")
+        const execute = (alias: string, tool: string) =>
+          call("POST", "/v1/execute", { secret, body: { alias, tool, arguments: { to: "a@b.c" } } })
+        const readBy = <A, E, R>(request: Effect.Effect<A, E, R>) =>
+          Effect.gen(function* () {
+            profileToolReads.length = 0
+            const answer = yield* request
+            return { answer, read: [...new Set(profileToolReads)] }
+          })
+
+        for (const alias of ["org___gmail___work", "org___gmail___archive"]) {
+          const executed = yield* readBy(execute(alias, "sendEmail"))
+          expect(executed.answer.body).toMatchObject({ app: { resourceUri: `ui://${alias}/mail/view.html` } })
+          expect(executed.read).toEqual(["sendEmail"])
+
+          const { session } = Schema.decodeUnknownSync(JsonBody)(executed.answer.body["app"])
+          const fromView = yield* readBy(
+            call("POST", `/v1/app-sessions/${String(session)}/call`, {
+              local: true,
+              body: { name: "sendEmail", arguments: { to: "b@c.d" } }
+            })
+          )
+          expect(fromView.answer.body).toMatchObject({ structuredContent: { ok: true } })
+          expect(fromView.read).toEqual(["sendEmail"])
+        }
+
+        const delegated = yield* readBy(execute("user___gmail___work", "sendEmail"))
+        expect(delegated.answer.body).toMatchObject({ status: "succeeded" })
+        expect(delegated.answer.body).not.toHaveProperty("app")
+        expect(delegated.read).toEqual(["sendEmail"])
+
+        const lacking = yield* readBy(execute("org___gmail___nowhere", "sendEmail"))
+        expect(lacking.answer.body["reason"]).toBe(
+          "This profile has no connection org___gmail___nowhere. The aliases it can call are: " +
+            "org___gmail___archive, org___gmail___work, user___gmail___work"
+        )
+        expect(lacking.read).toEqual(["sendEmail"])
+
+        const asked = yield* readBy(execute("org___gmail___work", "deleteEmail"))
+        const approved = yield* readBy(
+          call("POST", `/v1/approvals/${String(asked.answer.body["approvalId"])}/approve`, { local: true, body: {} })
+        )
+        expect(approved.answer.body).toMatchObject({ outcome: { status: "succeeded" } })
+        expect([asked.read, approved.read]).toEqual([["deleteEmail"], ["deleteEmail"]])
+
+        expect(calls.map(({ address }) => address)).toEqual([
+          "tools.gmail.org.work.sendEmail",
+          "tools.gmail.org.work.sendEmail",
+          "tools.gmail.org.archive.sendEmail",
+          "tools.gmail.org.archive.sendEmail",
+          "tools.gmail.user:sebastian.work.sendEmail",
+          "tools.gmail.org.work.deleteEmail"
+        ])
+      }).pipe(Effect.provide(testServices))
   )
 
   it.effect("a delegated tool runs on the subject's own connection once it exists", () =>

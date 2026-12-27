@@ -283,7 +283,17 @@ export const setup = Effect.fnUntraced(function* (
 ) {
   const sql = yield* openDatabase(yield* temporaryDirectory("gateway-http-"))
   const events = yield* makeGatewayEvents
-  const store = publishingStore(yield* storeOn(sql), events)
+  const stored = publishingStore(yield* storeOn(sql), events)
+  const profileToolReads: Array<string> = []
+  const store: GatewayStore = {
+    ...stored,
+    listProfileTools: (id, tool) =>
+      Effect.tap(stored.listProfileTools(id, tool), (tools) =>
+        Effect.sync(() => {
+          profileToolReads.push(...tools.map((read) => read.tool))
+        })
+      )
+  }
   const granted: ConnectionRef = options.template === true ? delegationTemplateOf(connection) : connection
 
   const profile = yield* store.createProfile({
@@ -373,6 +383,7 @@ export const setup = Effect.fnUntraced(function* (
     call,
     calls: stub.calls,
     catalogReads: stub.catalogReads,
+    profileToolReads,
     removed: stub.removed,
     forgotten: stub.forgotten,
     renamed: stub.renamed,
