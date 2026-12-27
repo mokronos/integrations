@@ -220,6 +220,46 @@ describe("native connect", () => {
       })
     )
   )
+
+  it.live("fails a request answered with a status no response can carry", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const server = yield* listening(
+          createTcpServer((socket) => {
+            socket.once("data", () => socket.end("HTTP/1.1 999 Denied\r\nContent-Length: 2\r\n\r\nhi"))
+          })
+        )
+        const outcome = yield* Effect.tryPromise(() =>
+          nativeConnect(defaultUrlPolicy, toLoopback)(new URL(`http://service.test:${server.port}/`), {})
+        ).pipe(
+          Effect.match({ onFailure: () => "failed", onSuccess: () => "succeeded" }),
+          Effect.timeoutOrElse({ duration: "2 seconds", orElse: () => Effect.succeed("pending") })
+        )
+        expect(outcome).toBe("failed")
+      })
+    )
+  )
+
+  it.live("passes on an answer in an encoding it does not know, whatever the encoding is called", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const server = yield* listening(
+          createHttpServer((_request, response) => {
+            response.writeHead(200, { "content-encoding": "constructor" })
+            response.end("as sent")
+          })
+        )
+        const text = yield* Effect.tryPromise(async () => {
+          const response = await nativeConnect(defaultUrlPolicy, toLoopback)(
+            new URL(`http://service.test:${server.port}/`),
+            {}
+          )
+          return response.text()
+        }).pipe(Effect.timeoutOrElse({ duration: "2 seconds", orElse: () => Effect.succeed("pending") }))
+        expect(text).toBe("as sent")
+      })
+    )
+  )
 })
 
 /** Answers every name with loopback, where the tests' servers listen. */
