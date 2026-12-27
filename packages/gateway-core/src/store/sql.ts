@@ -2,7 +2,7 @@ import { Clock, Context, Effect, Layer, Schema } from "effect"
 import { SqlClient, SqlError } from "effect/sql"
 import { applyIntegrationMigrations } from "@integragents/integrations"
 import type { Encryption } from "@integragents/integrations"
-import { defaultTenantId } from "../domain.ts"
+import { defaultTenantId, ToolName } from "../domain.ts"
 import { applyGatewayMigrations } from "../migrate.ts"
 
 export const GatewayStoreFailureKind = Schema.Literals(["driver", "malformed-row", "constraint"])
@@ -11,7 +11,9 @@ export type GatewayStoreFailureKind = typeof GatewayStoreFailureKind.Type
 export class GatewayStoreError extends Schema.TaggedError<GatewayStoreError>()("GatewayStoreError", {
   operation: Schema.String,
   kind: GatewayStoreFailureKind,
-  cause: Schema.Defect()
+  cause: Schema.Defect(),
+  /** The tool that had already run when this failed. */
+  toolRan: Schema.optional(ToolName)
 }) {
   override get message(): string {
     return `${this.operation} failed (${this.kind})`

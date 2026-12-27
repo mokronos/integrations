@@ -1,4 +1,4 @@
-import { DateTime, Duration, Effect, Option } from "effect"
+import { Cause, DateTime, Duration, Effect, Option } from "effect"
 import {
   asJson,
   connectionResourceUri,
@@ -31,7 +31,7 @@ import {
 } from "@integragents/gateway-core"
 import type { CallOrigin } from "@integragents/gateway-core"
 import { outcomeResult } from "./mcp-results.ts"
-import { capture } from "./observability.ts"
+import { capture, undeclaredFailure } from "./observability.ts"
 import { invokeDependencies } from "./operations.ts"
 import { profileConnections, readProfileResource } from "./resources.ts"
 import { GatewayConfig } from "./services.ts"
@@ -67,7 +67,11 @@ const pageUrl = (id: AppSessionId) =>
     return origin === undefined ? undefined : `${origin.replace(/\/+$/, "")}/apps/${encodeURIComponent(id)}`
   })
 
-/** A succeeded call to a tool with an MCP App comes back with a link a person opens to see it. */
+/**
+ * A succeeded call to a tool with an MCP App comes back with a link a person
+ * opens to see it. The call already ran, so it answers without one when the
+ * session cannot be kept.
+ */
 export const withAppSession = (
   profile: Profile,
   origin: CallOrigin,
@@ -98,7 +102,7 @@ export const withAppSession = (
     )
     const url = yield* pageUrl(id)
     return { ...outcome, app: { session: id, resourceUri: ui.resourceUri, ...whenPresent("url", url) } }
-  })
+  }).pipe(Effect.catchDefect((defect) => Effect.as(undeclaredFailure(Cause.die(defect)), outcome)))
 
 /** A session of the tenant asking, with the profile it runs as. */
 const sessionIn = (tenantId: Profile["tenantId"], id: AppSessionId) =>

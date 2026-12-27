@@ -17,10 +17,10 @@ import {
   SystemLayer
 } from "./handlers.ts"
 import { BackgroundScope, ControlPlaneAssets, GatewayConfig, SessionPolicy } from "./services.ts"
-import { ErrorCapture, traceIdFor } from "./observability.ts"
+import { ErrorCapture, undeclaredFailure } from "./observability.ts"
 import { errorResponse } from "./error-response.ts"
 import { gzipReads } from "./compression.ts"
-import { GatewayFailure, InvalidInput, PayloadTooLarge } from "@integragents/contracts"
+import { InvalidInput, PayloadTooLarge } from "@integragents/contracts"
 import type { ErrorSink } from "./observability.ts"
 import type { GatewaySettings, SignInPolicy } from "./services.ts"
 import { defaultMaxUploadBytes, NonNegativeIntFromString, whenPresent } from "@integragents/contracts"
@@ -134,7 +134,7 @@ const failureLayer = () =>
               errorResponse(InvalidInput.fromSchemaError(requestPart(schemaError.kind), schemaError.cause))
             )
           }
-          return Effect.map(traceIdFor(cause), (traceId) => errorResponse(new GatewayFailure({ traceId })))
+          return Effect.map(undeclaredFailure(cause), errorResponse)
         }
       )
     )

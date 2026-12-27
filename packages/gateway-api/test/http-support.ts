@@ -275,6 +275,8 @@ export const setup = Effect.fnUntraced(function* (
     readonly catalog?: ReadonlyArray<Tool>
     readonly blobs?: BlobStore["Service"]
     readonly errorCapture?: GatewayHandlerOptions["errorCapture"]
+    /** Store methods that behave differently from the real ones, such as a write that fails. */
+    readonly storeOverrides?: Partial<GatewayStore>
   } = {}
 ) {
   const sql = yield* openDatabase(yield* temporaryDirectory("gateway-http-"))
@@ -288,7 +290,8 @@ export const setup = Effect.fnUntraced(function* (
         Effect.sync(() => {
           profileToolReads.push(...tools.map((read) => read.tool))
         })
-      )
+      ),
+    ...options.storeOverrides
   }
   const granted: ConnectionRef = options.template === true ? delegationTemplateOf(connection) : connection
 

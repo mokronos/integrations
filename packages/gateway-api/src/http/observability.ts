@@ -1,5 +1,5 @@
 import { Cause, Context, Effect, Layer, Option, Result } from "effect"
-import { whenPresent } from "@integragents/contracts"
+import { CallNotRecorded, GatewayFailure, whenPresent } from "@integragents/contracts"
 import { GatewayStoreError, OAuthSessionError, PasswordError } from "@integragents/gateway-core"
 import { StorageError } from "@integragents/integrations"
 
@@ -44,7 +44,7 @@ const resolveCapture: Effect.Effect<ErrorSink> = Effect.map(
 export class CapturedFailure {
   readonly _tag = "CapturedFailure"
   constructor(
-    readonly traceId: string,
+    readonly failure: GatewayFailure | CallNotRecorded,
     readonly operation: string
   ) {}
 }
@@ -61,19 +61,27 @@ export const capture = <A, E, R>(
             : error instanceof StorageError
               ? error.message
               : "unknown"
-        const kind = error instanceof GatewayStoreError ? error.kind : undefined
+        const { kind, toolRan } = error instanceof GatewayStoreError ? error : { kind: undefined, toolRan: undefined }
         return sink.captureException(Cause.fail(error), { operation, ...whenPresent("kind", kind) }).pipe(
           Effect.andThen(currentTraceId),
-          Effect.flatMap((traceId) => Effect.die(new CapturedFailure(traceId, operation)))
+          Effect.flatMap((traceId) => {
+            const failure =
+              toolRan === undefined ? new GatewayFailure({ traceId }) : new CallNotRecorded({ tool: toolRan, traceId })
+            return Effect.die(new CapturedFailure(failure, operation))
+          })
         )
       })
     )
   )
 
-export const traceIdFor = (cause: Cause.Cause<unknown>): Effect.Effect<string> => {
+/** What callers receive for a failure no contract describes, reported once however often it is told. */
+export const undeclaredFailure = (cause: Cause.Cause<unknown>): Effect.Effect<GatewayFailure | CallNotRecorded> => {
   const defect = Cause.findDefect(cause)
   if (Result.isSuccess(defect) && defect.success instanceof CapturedFailure) {
-    return Effect.succeed(defect.success.traceId)
+    return Effect.succeed(defect.success.failure)
   }
-  return Effect.flatMap(resolveCapture, (sink) => sink.captureException(cause, {})).pipe(Effect.andThen(currentTraceId))
+  return Effect.flatMap(resolveCapture, (sink) => sink.captureException(cause, {})).pipe(
+    Effect.andThen(currentTraceId),
+    Effect.map((traceId) => new GatewayFailure({ traceId }))
+  )
 }

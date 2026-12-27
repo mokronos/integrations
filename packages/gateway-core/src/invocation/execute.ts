@@ -8,7 +8,8 @@ import type { ApprovalId, AuditApproval, Authorization, CallOrigin, ConnectionRe
 import { sealRound } from "./input-rounds.ts"
 import type { RoundApproval } from "./input-rounds.ts"
 import { newAuditId } from "../keys.ts"
-import type { AuditStore, GatewayStoreError, RecordAuditInput, SealedStateStore } from "../store/index.ts"
+import { GatewayStoreError } from "../store/index.ts"
+import type { AuditStore, RecordAuditInput, SealedStateStore } from "../store/index.ts"
 
 export const boundToolAddress = (connection: ConnectionRef, tool: ToolName): ToolAddress =>
   ToolAddress.make(`tools.${connection.integration}.${connectionOwner(connection)}.${connection.name}.${tool}`)
@@ -43,6 +44,21 @@ export const auditFor = (
     }))
   )
 
+const toolRan = (outcome: InvocationOutcome): boolean =>
+  outcome.status === "succeeded" ||
+  (outcome.status === "failed" && outcome.error?._tag === "ToolCallFailed" && outcome.error.mayHaveWritten)
+
+/** Marks a write that fails once the tool has run, so that nobody is told to make the call again. */
+export const savingOutcome =
+  (tool: ToolName, outcome: InvocationOutcome) =>
+  <A, R>(write: Effect.Effect<A, GatewayStoreError, R>): Effect.Effect<A, GatewayStoreError, R> =>
+    toolRan(outcome)
+      ? Effect.mapError(
+          write,
+          ({ operation, kind, cause }) => new GatewayStoreError({ operation, kind, cause, toolRan: tool })
+        )
+      : write
+
 /** Recorded for a call whose caller went away while it ran: the upstream may or may not have acted on it. */
 const cancelledByCaller = "cancelled by the caller while it ran; the tool may have acted on it"
 
@@ -76,7 +92,8 @@ export const executeAuthorized = Effect.fn("Invocation.executeAuthorized")(funct
   GatewayStoreError | StorageError,
   CryptoServices
 > {
-  const address = boundToolAddress(authorization.connection, authorization.profileTool.tool)
+  const tool = authorization.profileTool.tool
+  const address = boundToolAddress(authorization.connection, tool)
   const approved = round.approved
   const record = (outcome: "succeeded" | "failed", message: string | null) =>
     Effect.flatMap(
@@ -98,18 +115,20 @@ export const executeAuthorized = Effect.fn("Invocation.executeAuthorized")(funct
   if (invocation._tag === "Failure") {
     const failure = invocation.failure
     if (failure._tag === "StorageError") return yield* failure
-    const error = toGatewayError(failure, authorization.profileTool.tool)
-    yield* record("failed", error.message)
-    return { status: "failed", message: error.message, error }
+    const error = toGatewayError(failure, tool)
+    const failed = { status: "failed" as const, message: error.message, error }
+    yield* record("failed", error.message).pipe(savingOutcome(tool, failed))
+    return failed
   }
   const execution = invocation.success
   if (execution.kind === "complete") {
-    yield* record("succeeded", approved?.message ?? null)
-    return {
-      status: "succeeded",
+    const succeeded = {
+      status: "succeeded" as const,
       result: execution.result,
       ...whenTrue(execution.attachments.length > 0, () => ({ attachments: execution.attachments }))
     }
+    yield* record("succeeded", approved?.message ?? null).pipe(savingOutcome(tool, succeeded))
+    return succeeded
   }
   const { inputRequests, requestState } = execution.round
   if (round.relay !== true || !relayableInput(inputRequests)) {
