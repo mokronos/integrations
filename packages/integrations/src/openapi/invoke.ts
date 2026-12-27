@@ -1,4 +1,5 @@
 import { buildRequest, dotSegmentArguments } from "./request.ts"
+import type { FormPart, RequestBody } from "./request.ts"
 import { Context, Effect, Layer, Option, Schema, Stream } from "effect"
 import { HttpClient, HttpClientRequest } from "effect/http"
 import { describeCause, InvocationError, SpecError, StorageError } from "../errors.ts"
@@ -6,6 +7,7 @@ import { hostOf, refusedDestination, transportCode } from "../unreachable.ts"
 import type { HttpCall } from "../tool.ts"
 import { missingArguments, splitArguments } from "./arguments.ts"
 import { AuthPlacement } from "@integragents/contracts"
+import type { NotFound } from "@integragents/contracts"
 import { parseJsonString, whenPresent, type Json } from "@integragents/contracts"
 import {
   binaryNote,
@@ -179,7 +181,7 @@ const unreachable = (call: OpenApiCall, url: string, cause: unknown, status?: nu
 export class OpenApiInvoker extends Context.Service<
   OpenApiInvoker,
   {
-    readonly call: (call: OpenApiCall) => Effect.Effect<Json, InvocationError | SpecError | StorageError>
+    readonly call: (call: OpenApiCall) => Effect.Effect<Json, InvocationError | SpecError | StorageError | NotFound>
   }
 >()("@integragents/integrations/OpenApiInvoker") {
   static readonly layer: Layer.Layer<OpenApiInvoker, never, HttpClient.HttpClient | BlobStore> = Layer.effect(
@@ -187,6 +189,37 @@ export class OpenApiInvoker extends Context.Service<
     Effect.gen(function* () {
       const client = yield* HttpClient.HttpClient
       const blobs = yield* BlobStore
+
+      const formOf = Effect.fnUntraced(function* (parts: ReadonlyArray<FormPart>) {
+        const form = new FormData()
+        for (const part of parts) {
+          if (part.kind === "text") {
+            form.append(part.name, part.value)
+            continue
+          }
+          const { metadata, content } = yield* blobs.open(part.id)
+          const bytes = yield* Stream.mkUint8Array(content)
+          form.append(part.name, new File([bytes], metadata.filename ?? part.name, { type: metadata.contentType }))
+        }
+        return form
+      })
+
+      const withBody = (request: HttpClientRequest.HttpClientRequest, body: RequestBody) => {
+        switch (body.kind) {
+          case "text":
+            return Effect.succeed(HttpClientRequest.bodyText(request, body.value, request.headers["content-type"]))
+          case "form":
+            return Effect.map(formOf(body.parts), (form) => HttpClientRequest.bodyFormData(request, form))
+          case "blob":
+            return Effect.map(blobs.open(body.id), (opened) =>
+              HttpClientRequest.bodyStream(request, opened.content, {
+                contentType: opened.metadata.contentType,
+                contentLength: opened.metadata.bytes
+              })
+            )
+        }
+      }
+
       return {
         call: Effect.fn("OpenApiInvoker.call")(function* (call: OpenApiCall) {
           const split = splitArguments(call.call, call.input)
@@ -237,32 +270,21 @@ export class OpenApiInvoker extends Context.Service<
             headers: { accept: "application/json, */*", ...prepared.headers }
           })
 
-          const withBody = Option.isNone(built.body)
-            ? Effect.succeed(request)
-            : built.body.value.kind === "text"
-              ? Effect.succeed(
-                  HttpClientRequest.bodyText(request, built.body.value.value, request.headers["content-type"])
-                )
-              : Effect.map(blobs.open(built.body.value.id), (opened) =>
-                  HttpClientRequest.bodyStream(request, opened.content, {
-                    contentType: opened.metadata.contentType,
-                    contentLength: opened.metadata.bytes
-                  })
-                )
-
-          const response = yield* client.execute(yield* withBody).pipe(
-            Effect.catch((cause) => unreachable(call, built.url, cause)),
-            Effect.timeoutOrElse({
-              duration: call.timeoutMillis ?? defaultTimeoutMillis,
-              orElse: () =>
-                Effect.fail(
-                  new InvocationError({
-                    code: "timeout",
-                    detail: `${call.tool} did not answer in time from ${hostOf(built.url)}`
-                  })
-                )
-            })
-          )
+          const response = yield* client
+            .execute(Option.isNone(built.body) ? request : yield* withBody(request, built.body.value))
+            .pipe(
+              Effect.catch((cause) => unreachable(call, built.url, cause)),
+              Effect.timeoutOrElse({
+                duration: call.timeoutMillis ?? defaultTimeoutMillis,
+                orElse: () =>
+                  Effect.fail(
+                    new InvocationError({
+                      code: "timeout",
+                      detail: `${call.tool} did not answer in time from ${hostOf(built.url)}`
+                    })
+                  )
+              })
+            )
 
           const contentType = response.headers["content-type"] ?? ""
 

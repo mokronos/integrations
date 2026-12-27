@@ -17,8 +17,8 @@ import {
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { promisify } from "node:util"
-import { Context, Effect, Layer, Schema, Stream } from "effect"
-import { BlobId } from "@integragents/contracts"
+import { Context, Effect, Layer, Predicate, Schema, Stream } from "effect"
+import { BlobId, NotFound } from "@integragents/contracts"
 import { SqlClient } from "effect/sql"
 import { StorageError } from "../errors.ts"
 import { sqlBlobStore } from "./sql-blobs.ts"
@@ -45,13 +45,14 @@ export class BlobStore extends Context.Service<
       descriptor: { readonly contentType: string; readonly filename: string | undefined },
       content: Stream.Stream<Uint8Array, E, R>
     ) => Effect.Effect<StoredBlob, StorageError | E, R>
-    readonly readAll: (id: BlobId) => Effect.Effect<Uint8Array, StorageError>
-    readonly readPrefix: (id: BlobId, bytes: number) => Effect.Effect<Uint8Array, StorageError>
+    /** Reading a blob that was never stored, or has expired, fails with `NotFound`. */
+    readonly readAll: (id: BlobId) => Effect.Effect<Uint8Array, StorageError | NotFound>
+    readonly readPrefix: (id: BlobId, bytes: number) => Effect.Effect<Uint8Array, StorageError | NotFound>
     readonly open: (
       id: BlobId
     ) => Effect.Effect<
       { readonly metadata: BlobMetadata; readonly content: Stream.Stream<Uint8Array, StorageError> },
-      StorageError
+      StorageError | NotFound
     >
     readonly discard: (id: BlobId) => Effect.Effect<void>
     /** Deletes every blob stored before the cutoff and returns how many went. */
@@ -86,6 +87,11 @@ const decodeMetadataFile = Schema.decodeUnknownSync(Schema.fromJsonString(BlobMe
 const storageFailure = (message: string) => (cause: unknown) =>
   new StorageError({ message: `${message}: ${describeCause(cause)}`, cause })
 
+const readFailure = (id: BlobId) => (cause: unknown) =>
+  Predicate.hasProperty(cause, "code") && cause.code === "ENOENT"
+    ? new NotFound({ resource: "blob", id })
+    : storageFailure(`Could not read blob ${id}`)(cause)
+
 const writeSome = promisify(write)
 
 const writeAll = async (file: number, chunk: Uint8Array): Promise<void> => {
@@ -97,7 +103,7 @@ const fileBlobStore = (directory: string): BlobStore["Service"] => {
   const contentPath = (id: BlobId) => path.join(directory, `${id}.bin`)
   const metadataPath = (id: BlobId) => path.join(directory, `${id}.json`)
 
-  const metadataOf = (id: BlobId): Effect.Effect<BlobMetadata, StorageError> =>
+  const metadataOf = (id: BlobId): Effect.Effect<BlobMetadata, StorageError | NotFound> =>
     Effect.try({
       try: (): BlobMetadata => {
         const stored = decodeMetadataFile(readFileSync(metadataPath(id), "utf8"))
@@ -107,7 +113,7 @@ const fileBlobStore = (directory: string): BlobStore["Service"] => {
           bytes: statSync(contentPath(id)).size
         }
       },
-      catch: storageFailure(`Could not read blob ${id}`)
+      catch: readFailure(id)
     })
 
   const discard = (id: BlobId) =>
@@ -168,7 +174,7 @@ const fileBlobStore = (directory: string): BlobStore["Service"] => {
     readAll: (id) =>
       Effect.try({
         try: () => new Uint8Array(readFileSync(contentPath(id))),
-        catch: storageFailure(`Could not read blob ${id}`)
+        catch: readFailure(id)
       }),
 
     readPrefix: (id, bytes) =>
@@ -182,7 +188,7 @@ const fileBlobStore = (directory: string): BlobStore["Service"] => {
             closeSync(descriptor)
           }
         },
-        catch: storageFailure(`Could not read blob ${id}`)
+        catch: readFailure(id)
       }),
 
     open: (id) =>
