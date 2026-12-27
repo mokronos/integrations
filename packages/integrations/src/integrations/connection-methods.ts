@@ -131,16 +131,15 @@ export const connectionMethods = (access: ConnectionAccess) =>
     })
 
     const recompileOpenApiTools = Effect.fn("Integrations.recompileOpenApiTools")(function* () {
-      const integrations = (yield* store.listIntegrations()).filter((integration) => integration.kind === "openapi")
+      const stale = Map.groupBy(yield* store.connectionsFromOtherBuilds(), (connection) => connection.integration)
       yield* Effect.forEach(
-        integrations,
+        (yield* store.listIntegrations()).filter((integration) => stale.has(integration.slug)),
         (integration) =>
           Effect.gen(function* () {
             const spec = yield* specs.load(integration)
-            const connections = yield* store.listConnections({ integration: integration.slug })
             const capturedAt = yield* Clock.currentTimeMillis
             yield* Effect.forEach(
-              connections,
+              stale.get(integration.slug) ?? [],
               (connection) =>
                 Effect.flatMap(
                   captureOpenApiTools(
@@ -148,11 +147,7 @@ export const connectionMethods = (access: ConnectionAccess) =>
                     spec,
                     capturedAt
                   ),
-                  (captured) =>
-                    store.replaceTools(
-                      { owner: connection.owner, integration: integration.slug, name: connection.name },
-                      captured
-                    )
+                  (captured) => store.replaceTools(connection, captured)
                 ),
               { discard: true }
             )

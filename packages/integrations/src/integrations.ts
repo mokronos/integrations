@@ -81,7 +81,7 @@ export class Integrations extends Context.Service<
       integration: IntegrationSlug,
       template: AuthTemplateSlug
     ) => Effect.Effect<Option.Option<string>, StorageError>
-    /** Rebuilds every OpenAPI connection's stored tools from its specification with the current compiler. */
+    /** Rebuilds the tools of every OpenAPI connection another build wrote, from its stored specification. */
     readonly recompileOpenApiTools: () => Effect.Effect<void, StorageError>
 
     /**

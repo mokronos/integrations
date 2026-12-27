@@ -1,7 +1,8 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Array as Arr, Effect, Stream } from "effect"
 import { ToolAddress } from "@integragents/contracts"
-import type { Integrations } from "@integragents/integrations"
+import { AuthTemplateSlug } from "@integragents/integrations"
+import type { CatalogStore, Integrations } from "@integragents/integrations"
 import {
   Alias,
   ConnectionName,
@@ -62,6 +63,18 @@ const mailAndCalendar = catalog([
   summary("mail", "primary", "sendEmail", "require_approval"),
   summary("calendar", "primary", "createEvent", "require_approval")
 ])
+
+const mailAndCalendarConnections: Pick<CatalogStore["Service"], "listConnections"> = {
+  listConnections: () =>
+    Effect.succeed(
+      ["mail", "calendar"].map((integration) => ({
+        ...connection(integration, "primary"),
+        template: AuthTemplateSlug.make("none"),
+        provider: "local" as const,
+        createdAt: 0
+      }))
+    )
+}
 
 const createProfile = Effect.fnUntraced(function* (
   store: GatewayStore,
@@ -131,7 +144,7 @@ describe("profiles", () => {
         ])
 
         yield* connect(gateway, "calendar", "primary")
-        yield* pruneProfileTools({ store: gateway, integrations: mailAndCalendar, tenantId: defaultTenantId })
+        yield* pruneProfileTools({ store: gateway, catalog: mailAndCalendarConnections, tenantId: defaultTenantId })
 
         expect(yield* decisions(gateway, profile.id)).toEqual([
           "calendar.createEvent=require_approval",
@@ -237,7 +250,7 @@ describe("profiles", () => {
         ]
       })
 
-      yield* pruneProfileTools({ store: gateway, integrations: mailAndCalendar, tenantId: defaultTenantId })
+      yield* pruneProfileTools({ store: gateway, catalog: mailAndCalendarConnections, tenantId: defaultTenantId })
 
       expect(
         (yield* gateway.listProfileTools(profile.id))

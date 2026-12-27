@@ -12,7 +12,8 @@ const blobs = Effect.succeed(BlobStore.sqlLayer)
 
 const GatewayEnvironment = Schema.Struct({
   INTEGRATIONS_MASTER_KEY: Schema.String,
-  INTEGRATIONS_PUBLIC_URL: Schema.String
+  INTEGRATIONS_PUBLIC_URL: Schema.String,
+  CF_VERSION_METADATA: Schema.Struct({ id: Schema.String })
 })
 
 /**
@@ -36,7 +37,8 @@ export class Gateway extends Cloudflare.DurableObject<Gateway>()(
           blobs: blobStore,
           encryption: createEncryption(masterKey),
           maintenance: false,
-          secureCookies: true
+          secureCookies: true,
+          build: env.CF_VERSION_METADATA.id
         })
       )
       return {

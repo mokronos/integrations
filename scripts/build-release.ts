@@ -117,6 +117,7 @@ const main = async (): Promise<void> => {
     minify: true,
     format: "esm",
     bytecode: true,
+    define: { releaseBuild: JSON.stringify(crypto.randomUUID()) },
     plugins: [releasePlugin(options.target)]
   })
   if (!result.success) {

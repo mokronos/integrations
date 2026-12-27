@@ -3,7 +3,7 @@ import type { Duration } from "effect"
 import { HttpClient } from "effect/http"
 import { SqlClient } from "effect/sql"
 import { webCryptoLayer, whenPresent } from "@integragents/contracts"
-import { BlobStore, integrationLayer, Integrations } from "@integragents/integrations"
+import { BlobStore, CatalogStore, integrationLayer, Integrations } from "@integragents/integrations"
 import type { Egress, HostTools, IntegrationServices, StorageError } from "@integragents/integrations"
 import { deliverDueApprovalNotifications } from "./approvals/webhooks.ts"
 import { includeConnectionTools, pruneProfileTools } from "./profiles.ts"
@@ -54,6 +54,11 @@ export interface GatewayCoreOptions {
    * `ApprovalReviewer` service, which the HTTP and MCP surfaces consult.
    */
   readonly reviewer?: ApprovalReviewer["Service"]
+  /**
+   * Names this build of the host, different for every build whose code differs. OpenAPI tools it compiled are kept
+   * until another build starts; without it every start compiles them again.
+   */
+  readonly build?: string
 }
 
 const oauthSessionsLayer = (
@@ -136,18 +141,22 @@ const publishing = (options: Pick<GatewayCoreOptions, "publicUrlOf" | "onApprova
     })
   )
 
-const reconcileOnStart: Layer.Layer<never, GatewayStoreError | StorageError, GatewayStoreService | Integrations> =
-  Layer.effectDiscard(
-    Effect.gen(function* () {
-      const store = yield* GatewayStoreService
-      const integrations = yield* Integrations
-      yield* integrations.recompileOpenApiTools()
-      const tenants = yield* store.listTenants()
-      yield* Effect.forEach(tenants, (tenant) => pruneProfileTools({ store, integrations, tenantId: tenant.id }), {
-        discard: true
-      })
+const reconcileOnStart: Layer.Layer<
+  never,
+  GatewayStoreError | StorageError,
+  GatewayStoreService | Integrations | CatalogStore
+> = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const store = yield* GatewayStoreService
+    const catalog = yield* CatalogStore
+    const integrations = yield* Integrations
+    yield* integrations.recompileOpenApiTools()
+    const tenants = yield* store.listTenants()
+    yield* Effect.forEach(tenants, (tenant) => pruneProfileTools({ store, catalog, tenantId: tenant.id }), {
+      discard: true
     })
-  )
+  })
+)
 
 const maintenanceLayer = (
   options: Pick<GatewayCoreOptions, "publicUrlOf" | "executionLease">
@@ -209,7 +218,8 @@ export const gatewayCoreLayer = (
         integrationLayer({
           encryption: options.encryption,
           blobs: options.blobs,
-          ...whenPresent("hostTools", options.hostTools)
+          ...whenPresent("hostTools", options.hostTools),
+          ...whenPresent("build", options.build)
         }),
         GatewayEvents.layer
       )

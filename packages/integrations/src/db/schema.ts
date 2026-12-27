@@ -39,6 +39,8 @@ export const connection = sqliteTable(
     reconnectReason: text("reconnect_reason"),
     /** When the server's tool list is due to be asked again; null until it has been asked once. */
     toolsRefreshAt: integer("tools_refresh_at"),
+    /** The build of the gateway that wrote the connection's tools; null when that build had no id. */
+    toolsBuild: text("tools_build"),
     createdAt: integer("created_at").notNull()
   },
   (table) => [

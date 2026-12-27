@@ -1,4 +1,5 @@
 import type {
+  CatalogStore,
   HostIntegrationDefinition,
   IntegrationFailure,
   Integrations,
@@ -44,15 +45,17 @@ export const catalogProfileTools = Effect.fn("Profiles.catalogTools")(function* 
   return [...tools.values()]
 })
 
-/** Drops tools on org connections the integration host no longer holds. */
+/** Drops tools on org connections the catalog no longer holds. */
 export const pruneProfileTools = Effect.fn("Profiles.prune")(function* (input: {
   readonly store: ProfileStore
-  readonly integrations: ProfileCatalog
+  readonly catalog: Pick<CatalogStore["Service"], "listConnections">
   readonly tenantId: TenantId
 }): Effect.fn.Return<void, GatewayStoreError | StorageError> {
   const { store, tenantId } = input
-  const catalog = yield* catalogProfileTools(input.integrations)
-  const live = new Set(catalog.map((entry) => connectionRefKey(entry.connection)))
+  const connections = yield* input.catalog.listConnections({ owner: "org" })
+  const live = new Set(
+    connections.map(({ integration, name }) => connectionRefKey({ owner: "org", integration, name }))
+  )
   const held = yield* store.listProfileConnections(tenantId)
   yield* Effect.forEach(
     held.filter((connection) => connection.owner === "org" && !live.has(connectionRefKey(connection))),

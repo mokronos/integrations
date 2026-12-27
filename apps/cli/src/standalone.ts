@@ -33,6 +33,7 @@ export const standaloneMain = async (argv: ReadonlyArray<string>): Promise<void>
 
   if (argv[0] === "serve") {
     process.env["INTEGRATIONS_WEB_DIR"] = await webDirectory()
+    process.env["INTEGRATIONS_BUILD"] = releaseBuild
   }
   const { main } = await import("./main.ts")
   await main(argv)
