@@ -132,6 +132,7 @@ export const libsqlLayer = (databasePath: string): Layer.Layer<SqlClient.SqlClie
 
 const applyPragmas = Effect.fn("GatewayStore.pragmas")(function* () {
   const sql = yield* SqlClient.SqlClient
+  yield* sql.unsafe("PRAGMA busy_timeout = 5000")
   yield* sql.unsafe("PRAGMA journal_mode = WAL")
   yield* sql.unsafe("PRAGMA foreign_keys = ON")
 })
