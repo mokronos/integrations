@@ -61,7 +61,7 @@ export interface OAuthStore {
   /** The request the device polls with; one that is settled or expired is removed as it is read. */
   takeOAuthDeviceRequest(hash: OAuthSecretHash): Effect.Effect<OAuthDeviceRequest | undefined, GatewayStoreError>
   createOAuthTokens(
-    tokens: ReadonlyArray<Omit<OAuthToken, "createdAt" | "usedAt" | "revokedAt" | "replacedByHash">>
+    tokens: ReadonlyArray<Omit<OAuthToken, "createdAt" | "usedAt" | "revokedAt">>
   ): Effect.Effect<void, GatewayStoreError>
   rotateOAuthRefreshToken(input: {
     readonly hash: OAuthSecretHash
@@ -237,8 +237,7 @@ const tokenFields = {
   createdAt: Millis,
   expiresAt: Millis,
   usedAt: NullableMillis,
-  revokedAt: NullableMillis,
-  replacedByHash: Schema.NullOr(OAuthSecretHash)
+  revokedAt: NullableMillis
 }
 
 const tokenKeys = {
@@ -248,8 +247,7 @@ const tokenKeys = {
   createdAt: "created_at",
   expiresAt: "expires_at",
   usedAt: "used_at",
-  revokedAt: "revoked_at",
-  replacedByHash: "replaced_by_hash"
+  revokedAt: "revoked_at"
 } as const
 
 const TokenRow = Schema.Struct(tokenFields).pipe(Schema.encodeKeys(tokenKeys))
@@ -271,8 +269,8 @@ const AccessTokenRow = Schema.Struct({
 )
 
 const insertToken = `INSERT INTO gateway_oauth_token
-  (hash, kind, family_id, grant_id, application_id, resource, scope, created_at, expires_at, used_at, revoked_at, replaced_by_hash)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL)`
+  (hash, kind, family_id, grant_id, application_id, resource, scope, created_at, expires_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 export const oauthStore = (db: StoreQueries): OAuthStore => ({
   upsertOAuthApplication: (input) =>
@@ -593,18 +591,14 @@ export const oauthStore = (db: StoreQueries): OAuthStore => ({
             [input.hash, input.applicationId, input.resource, timestamp]
           )
           if (token === undefined) return undefined
-          if (token.usedAt !== null || token.replacedByHash !== null) {
+          if (token.usedAt !== null) {
             yield* db.run("UPDATE gateway_oauth_token SET revoked_at = ? WHERE family_id = ? AND revoked_at IS NULL", [
               timestamp,
               token.familyId
             ])
             return "reused" as const
           }
-          yield* db.run("UPDATE gateway_oauth_token SET used_at = ?, replaced_by_hash = ? WHERE hash = ?", [
-            timestamp,
-            input.refreshHash,
-            input.hash
-          ])
+          yield* db.run("UPDATE gateway_oauth_token SET used_at = ? WHERE hash = ?", [timestamp, input.hash])
           const replacements = [
             { hash: input.accessHash, kind: "access", expiresAt: input.accessExpiresAt },
             {
