@@ -4,7 +4,7 @@ import { cleanup, render } from "@testing-library/react"
 import { MemoryRouter } from "react-router"
 import { afterEach, vi } from "vitest"
 import { Schema } from "effect"
-import { Profile } from "@integragents/contracts"
+import { IntegrationOverview, Profile } from "@integragents/contracts"
 
 export const profile = Schema.decodeUnknownSync(Profile)({
   id: "prof_1",
@@ -19,6 +19,33 @@ export const profile = Schema.decodeUnknownSync(Profile)({
   subjects: "any",
   createdAt: new Date(0),
   revokedAt: null
+})
+
+export const integration = Schema.decodeUnknownSync(IntegrationOverview)({
+  slug: "github",
+  name: "GitHub",
+  description: "",
+  kind: "mcp",
+  requiresAuthentication: false,
+  authMethods: [],
+  savedOAuthClients: [],
+  connections: [],
+  tools: [
+    {
+      address: "tools.github.org.default.search",
+      name: "search",
+      description: "",
+      integration: "github",
+      owner: "org",
+      connection: "default",
+      defaultDecision: "allow",
+      readOnly: true,
+      destructive: false,
+      idempotent: true,
+      openWorld: false
+    }
+  ],
+  eventTypes: []
 })
 
 afterEach(() => {
