@@ -551,8 +551,7 @@ export const resolveServer = (
 ): Option.Option<string> => {
   if (Option.isSome(options.baseUrl)) return options.baseUrl
   const server = compiled.servers[0]
-  if (server === undefined) return options.specSource
-  const declared = server.url.replace(/\{([^{}]+)\}/g, (whole, name: string) => server.variables[name] ?? whole)
+  const declared = server?.url.replace(/\{([^{}]+)\}/g, (whole, name: string) => server.variables[name] ?? whole) ?? "/"
   if (/^https?:\/\//.test(declared)) return Option.some(declared)
   return Option.map(options.specSource, (source) => new URL(declared, source).toString())
 }

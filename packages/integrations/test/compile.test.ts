@@ -216,6 +216,19 @@ describe("resolving the server", () => {
     })
   )
 
+  it.effect("takes the root of where a document without servers was fetched", () =>
+    Effect.gen(function* () {
+      const source = "https://example.com/docs/openapi.json"
+      const compiled = yield* compileSpec(
+        source,
+        JSON.stringify({ openapi: "3.1.0", info: { title: "Bare", version: "1" }, paths: {} })
+      )
+      expect(
+        Option.getOrNull(resolveServer(compiled, { baseUrl: Option.none(), specSource: Option.some(source) }))
+      ).toBe("https://example.com/")
+    })
+  )
+
   it.effect("prefers an operator's override over the document", () =>
     Effect.gen(function* () {
       const compiled = yield* compileSpec("https://example.com/openapi.json", spec)
