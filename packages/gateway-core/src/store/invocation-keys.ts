@@ -1,10 +1,10 @@
-import { Context, Effect, Layer, Schema } from "effect"
+import { Effect, Schema } from "effect"
 import { InvocationDenied, InvocationFailed, InvocationSucceeded } from "@integragents/contracts"
 import { Alias, ApprovalId, IdempotencyKey, ToolName, canonicalJson } from "../domain.ts"
 import type { ProfileId, SubjectId, TenantId } from "../domain.ts"
 import { millis, Millis } from "./columns.ts"
-import { now, operation, stored, StoreSql } from "./sql.ts"
-import type { GatewayStoreError } from "./sql.ts"
+import { now, operation, stored } from "./sql.ts"
+import type { GatewayStoreError, StoreQueries } from "./sql.ts"
 
 /** What a keyed call is remembered with once it settles: it ran, failed, or was refused. */
 export const RememberedOutcome = Schema.Union([InvocationSucceeded, InvocationFailed, InvocationDenied])
@@ -77,113 +77,106 @@ const InvocationKeyRow = Schema.Struct({
 
 const encodeRememberedOutcome = Schema.encodeSync(Schema.fromJsonString(RememberedOutcome))
 
-export class InvocationKeyStoreService extends Context.Service<InvocationKeyStoreService, InvocationKeyStore>()(
-  "@integragents/gateway-core/InvocationKeyStore"
-) {
-  static readonly layer = Layer.effect(
-    InvocationKeyStoreService,
-    Effect.map(StoreSql, (db): InvocationKeyStore => ({
-      claimInvocationKey: (input) =>
-        operation(
-          "claimInvocationKey",
-          Effect.gen(function* () {
-            const fingerprint = db.encryption.lookup(
-              canonicalJson({
-                alias: input.call.alias,
-                tool: input.call.tool,
-                subject: input.call.subject,
-                arguments: input.call.arguments
-              })
-            )
-            const taken = yield* db.changed(
-              `INSERT INTO gateway_invocation_key
-             (tenant_id, profile_id, idempotency_key, fingerprint, alias, tool, status, approval_id, outcome,
-              created_at, settled_at)
-           VALUES (?, ?, ?, ?, ?, ?, 'running', NULL, NULL, ?, NULL)
-           ON CONFLICT DO NOTHING
-           RETURNING idempotency_key`,
-              [input.tenantId, input.profileId, input.key, fingerprint, input.call.alias, input.call.tool, yield* now]
-            )
-            if (taken === 1) return undefined
-            const row = yield* stored(
-              db.one(
-                InvocationKeyRow,
-                "SELECT * FROM gateway_invocation_key WHERE tenant_id = ? AND profile_id = ? AND idempotency_key = ?",
-                [input.tenantId, input.profileId, input.key]
-              ),
-              `idempotency key ${input.key}`
-            )
-            const record: InvocationKeyRecord = {
-              key: row.idempotency_key,
-              alias: row.alias,
-              tool: row.tool,
-              sameCall: row.fingerprint === fingerprint,
-              status: row.status,
-              approvalId: row.approval_id,
-              outcome: row.outcome === null ? null : yield* db.openJson(RememberedOutcome, row.outcome),
-              createdAt: row.created_at
-            }
-            return record
+export const invocationKeyStore = (db: StoreQueries): InvocationKeyStore => ({
+  claimInvocationKey: (input) =>
+    operation(
+      "claimInvocationKey",
+      Effect.gen(function* () {
+        const fingerprint = db.encryption.lookup(
+          canonicalJson({
+            alias: input.call.alias,
+            tool: input.call.tool,
+            subject: input.call.subject,
+            arguments: input.call.arguments
           })
-        ),
-
-      settleInvocationKey: (input) =>
-        operation(
-          "settleInvocationKey",
-          Effect.gen(function* () {
-            const to = input.to
-            const settled = "outcome" in to
-            const changed = yield* db.changed(
-              `UPDATE gateway_invocation_key
-              SET status = ?, approval_id = COALESCE(?, approval_id), outcome = ?, settled_at = ?
-            WHERE tenant_id = ? AND profile_id = ? AND idempotency_key = ? AND status = ?
-            RETURNING idempotency_key`,
-              [
-                settled ? "settled" : "pending",
-                settled ? null : to.approvalId,
-                settled ? db.seal(encodeRememberedOutcome(to.outcome)) : null,
-                settled ? yield* now : null,
-                input.tenantId,
-                input.profileId,
-                input.key,
-                input.from
-              ]
-            )
-            return changed === 1
-          })
-        ),
-
-      releaseInvocationKey: (input) =>
-        operation(
-          "releaseInvocationKey",
-          db.run(
-            `DELETE FROM gateway_invocation_key
-          WHERE tenant_id = ? AND profile_id = ? AND idempotency_key = ? AND status = 'running'`,
-            [input.tenantId, input.profileId, input.key]
-          )
-        ),
-
-      settleInterruptedInvocationKeys: (claimedBefore, outcome) =>
-        operation(
-          "settleInterruptedInvocationKeys",
-          Effect.gen(function* () {
-            return yield* db.changed(
-              `UPDATE gateway_invocation_key SET status = 'settled', outcome = ?, settled_at = ?
-            WHERE status = 'running' AND created_at <= ?
-            RETURNING idempotency_key`,
-              [db.seal(encodeRememberedOutcome(outcome)), yield* now, millis(claimedBefore)]
-            )
-          })
-        ),
-
-      expireInvocationKeys: (settledBefore) =>
-        operation(
-          "expireInvocationKeys",
-          db.changed(
-            "DELETE FROM gateway_invocation_key WHERE status = 'settled' AND settled_at <= ? RETURNING idempotency_key",
-            [millis(settledBefore)]
-          )
         )
-    }))
-  )
-}
+        const taken = yield* db.changed(
+          `INSERT INTO gateway_invocation_key
+         (tenant_id, profile_id, idempotency_key, fingerprint, alias, tool, status, approval_id, outcome,
+          created_at, settled_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'running', NULL, NULL, ?, NULL)
+       ON CONFLICT DO NOTHING
+       RETURNING idempotency_key`,
+          [input.tenantId, input.profileId, input.key, fingerprint, input.call.alias, input.call.tool, yield* now]
+        )
+        if (taken === 1) return undefined
+        const row = yield* stored(
+          db.one(
+            InvocationKeyRow,
+            "SELECT * FROM gateway_invocation_key WHERE tenant_id = ? AND profile_id = ? AND idempotency_key = ?",
+            [input.tenantId, input.profileId, input.key]
+          ),
+          `idempotency key ${input.key}`
+        )
+        const record: InvocationKeyRecord = {
+          key: row.idempotency_key,
+          alias: row.alias,
+          tool: row.tool,
+          sameCall: row.fingerprint === fingerprint,
+          status: row.status,
+          approvalId: row.approval_id,
+          outcome: row.outcome === null ? null : yield* db.openJson(RememberedOutcome, row.outcome),
+          createdAt: row.created_at
+        }
+        return record
+      })
+    ),
+
+  settleInvocationKey: (input) =>
+    operation(
+      "settleInvocationKey",
+      Effect.gen(function* () {
+        const to = input.to
+        const settled = "outcome" in to
+        const changed = yield* db.changed(
+          `UPDATE gateway_invocation_key
+          SET status = ?, approval_id = COALESCE(?, approval_id), outcome = ?, settled_at = ?
+        WHERE tenant_id = ? AND profile_id = ? AND idempotency_key = ? AND status = ?
+        RETURNING idempotency_key`,
+          [
+            settled ? "settled" : "pending",
+            settled ? null : to.approvalId,
+            settled ? db.seal(encodeRememberedOutcome(to.outcome)) : null,
+            settled ? yield* now : null,
+            input.tenantId,
+            input.profileId,
+            input.key,
+            input.from
+          ]
+        )
+        return changed === 1
+      })
+    ),
+
+  releaseInvocationKey: (input) =>
+    operation(
+      "releaseInvocationKey",
+      db.run(
+        `DELETE FROM gateway_invocation_key
+      WHERE tenant_id = ? AND profile_id = ? AND idempotency_key = ? AND status = 'running'`,
+        [input.tenantId, input.profileId, input.key]
+      )
+    ),
+
+  settleInterruptedInvocationKeys: (claimedBefore, outcome) =>
+    operation(
+      "settleInterruptedInvocationKeys",
+      Effect.gen(function* () {
+        return yield* db.changed(
+          `UPDATE gateway_invocation_key SET status = 'settled', outcome = ?, settled_at = ?
+        WHERE status = 'running' AND created_at <= ?
+        RETURNING idempotency_key`,
+          [db.seal(encodeRememberedOutcome(outcome)), yield* now, millis(claimedBefore)]
+        )
+      })
+    ),
+
+  expireInvocationKeys: (settledBefore) =>
+    operation(
+      "expireInvocationKeys",
+      db.changed(
+        "DELETE FROM gateway_invocation_key WHERE status = 'settled' AND settled_at <= ? RETURNING idempotency_key",
+        [millis(settledBefore)]
+      )
+    )
+})

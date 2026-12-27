@@ -5,25 +5,25 @@ import { Context, Effect, Layer, Option } from "effect"
 import { Reactivity } from "effect/reactivity"
 import { SqlClient } from "effect/sql"
 import { isSealed } from "@integragents/integrations"
-import { AppSessionStoreService } from "./app-sessions.ts"
+import { appSessionStore } from "./app-sessions.ts"
 import type { AppSessionStore } from "./app-sessions.ts"
-import { ApprovalDeliveryStoreService } from "./approval-deliveries.ts"
+import { approvalDeliveryStore } from "./approval-deliveries.ts"
 import type { ApprovalDeliveryStore } from "./approval-deliveries.ts"
-import { ApprovalStoreService } from "./approvals.ts"
+import { approvalStore } from "./approvals.ts"
 import type { ApprovalStore } from "./approvals.ts"
-import { AuditStoreService } from "./audit.ts"
+import { auditStore } from "./audit.ts"
 import type { AuditStore } from "./audit.ts"
-import { IdentityStoreService } from "./identity.ts"
+import { identityStore } from "./identity.ts"
 import type { IdentityStore } from "./identity.ts"
-import { InvocationKeyStoreService } from "./invocation-keys.ts"
+import { invocationKeyStore } from "./invocation-keys.ts"
 import type { InvocationKeyStore } from "./invocation-keys.ts"
-import { OAuthStoreService } from "./authorization-server.ts"
+import { oauthStore } from "./authorization-server.ts"
 import type { OAuthStore } from "./authorization-server.ts"
-import { ProfileStoreService } from "./profiles.ts"
+import { profileStore } from "./profiles.ts"
 import type { ProfileStore } from "./profiles.ts"
 import { operation, StoreSql } from "./sql.ts"
 import type { GatewayStoreError, GatewayStoreOptions } from "./sql.ts"
-import { ToolSnapshotStoreService } from "./tool-snapshots.ts"
+import { toolSnapshotStore } from "./tool-snapshots.ts"
 import type { ToolSnapshotStore } from "./tool-snapshots.ts"
 
 export { GatewayStoreError, GatewayStoreFailureKind } from "./sql.ts"
@@ -68,18 +68,6 @@ export interface GatewayStore
   close(): Effect.Effect<void, GatewayStoreError>
 }
 
-const areaLayers = Layer.mergeAll(
-  IdentityStoreService.layer,
-  ProfileStoreService.layer,
-  ApprovalStoreService.layer,
-  ApprovalDeliveryStoreService.layer,
-  OAuthStoreService.layer,
-  InvocationKeyStoreService.layer,
-  AuditStoreService.layer,
-  ToolSnapshotStoreService.layer,
-  AppSessionStoreService.layer
-)
-
 /**
  * The whole store as one service. Its parts stay private to this module, so
  * every write goes through the one value that decorators such as event
@@ -94,25 +82,25 @@ export class GatewayStoreService extends Context.Service<GatewayStoreService, Ga
     Layer.effect(
       GatewayStoreService,
       Effect.gen(function* () {
-        const { encryption } = yield* StoreSql
+        const db = yield* StoreSql
         return {
-          sealState: (text) => Effect.sync(() => encryption.seal(text)),
+          sealState: (text) => Effect.sync(() => db.encryption.seal(text)),
           openState: (token) =>
-            Effect.sync(() => (isSealed(token) ? Option.liftThrowable(encryption.open)(token) : Option.none())),
-          ...(yield* IdentityStoreService),
-          ...(yield* ProfileStoreService),
-          ...(yield* ApprovalStoreService),
-          ...(yield* ApprovalDeliveryStoreService),
-          ...(yield* OAuthStoreService),
-          ...(yield* InvocationKeyStoreService),
-          ...(yield* AuditStoreService),
-          ...(yield* ToolSnapshotStoreService),
-          ...(yield* AppSessionStoreService),
+            Effect.sync(() => (isSealed(token) ? Option.liftThrowable(db.encryption.open)(token) : Option.none())),
+          ...identityStore(db),
+          ...profileStore(db),
+          ...approvalStore(db),
+          ...approvalDeliveryStore(db),
+          ...oauthStore(db),
+          ...invocationKeyStore(db),
+          ...auditStore(db),
+          ...toolSnapshotStore(db),
+          ...appSessionStore(db),
           // The SqlClient owns the connection; closing it is the scope's business.
           close: () => operation("close", Effect.void)
         }
       })
-    ).pipe(Layer.provide(areaLayers.pipe(Layer.provideMerge(StoreSql.layer(options)))))
+    ).pipe(Layer.provide(StoreSql.layer(options)))
 }
 
 /** The gateway's own SQLite file, opened with the pragmas it relies on. */
