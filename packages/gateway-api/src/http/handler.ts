@@ -19,6 +19,7 @@ import {
 import { ControlPlaneAssets, GatewayConfig, SessionPolicy } from "./services.ts"
 import { ErrorCapture, traceIdFor } from "./observability.ts"
 import { errorResponse } from "./error-response.ts"
+import { gzipReads } from "./compression.ts"
 import { GatewayFailure, InvalidInput, PayloadTooLarge } from "@integragents/contracts"
 import type { ErrorSink } from "./observability.ts"
 import type { GatewaySettings, SignInPolicy } from "./services.ts"
@@ -71,6 +72,8 @@ export interface GatewayHandlerOptions extends GatewaySettings {
   readonly maxBodyBytes?: number
   readonly maxUploadBytes?: number
   readonly webAssets?: WebAssets
+  /** Gzips the JSON answers to reads. Leave it off behind an edge that compresses by itself. */
+  readonly compressJson?: boolean
   /** The tracer, loggers, and log level every surface of this gateway reports through. */
   readonly telemetry?: Layer.Layer<never>
   readonly errorCapture?: ErrorSink
@@ -90,6 +93,16 @@ const bodyLimitLayer = (limits: { readonly request: number; readonly upload: num
       })
     )
   )
+
+const gzipJson = gzipReads((contentType) => contentType.startsWith("application/json"))
+
+const compressionLayer = HttpRouter.use((router) =>
+  Effect.flatMap(HttpPlatform.HttpPlatform, (platform) =>
+    router.addGlobalMiddleware((httpEffect) =>
+      Effect.provideService(gzipJson(httpEffect), HttpPlatform.HttpPlatform, platform)
+    )
+  )
+)
 
 const requestPart = (kind: HttpApiSchemaError["kind"]): string => {
   switch (kind) {
@@ -175,6 +188,7 @@ export const gatewayAppLayer = (options: GatewayHandlerOptions) => {
         upload: options.maxUploadBytes ?? defaultMaxUploadBytes
       })
     ),
+    Layer.provideMerge(options.compressJson === true ? compressionLayer : Layer.empty),
     Layer.provideMerge(platform),
     Layer.provideMerge(errorCapture)
   )

@@ -283,6 +283,7 @@ export const serveGateway = async (options: ServeOptions): Promise<RunningGatewa
 
     const handle: GatewayHandle = createGatewayHandler({
       ...core.handlerOptions,
+      compressJson: true,
       ...whenPresent("webAssets", web)
     })
 
