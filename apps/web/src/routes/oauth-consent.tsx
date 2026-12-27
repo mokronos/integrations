@@ -7,6 +7,7 @@ import type { OAuthConsentDecision, ProfileId } from "@integragents/contracts"
 import type { OAuthConsent } from "@/lib/gateway"
 import { decideDeviceConsent, decideOAuthConsent, getDeviceConsent, getOAuthConsent } from "@/lib/gateway"
 import { useMutation } from "@/lib/queries"
+import { ErrorNotice } from "@/components/error-notice"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
@@ -20,15 +21,6 @@ function ConsentPage({ children }: { readonly children: ReactNode }) {
     <div className="flex min-h-svh items-center justify-center p-4">
       <Card className="w-full max-w-xl">{children}</Card>
     </div>
-  )
-}
-
-function ConsentError({ title, error }: { readonly title: string; readonly error: Error | null }) {
-  return error === null ? null : (
-    <Alert variant="destructive">
-      <AlertTitle>{title}</AlertTitle>
-      <AlertDescription>{error.message}</AlertDescription>
-    </Alert>
   )
 }
 
@@ -67,7 +59,7 @@ function ConsentForm({
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">
-        <ConsentError title="Authorization failed" error={error} />
+        {error === null ? null : <ErrorNotice title="Authorization failed" error={error} />}
         {notice}
         {view === undefined ? (
           <div className="space-y-5" aria-hidden>
@@ -212,7 +204,9 @@ export function OAuthDeviceRoute() {
           }}
         >
           <CardContent className="space-y-3">
-            <ConsentError title="That code is not waiting for approval" error={consent.error} />
+            {consent.error === null ? null : (
+              <ErrorNotice title="That code is not waiting for approval" error={consent.error} />
+            )}
             <Label htmlFor="user-code">Code</Label>
             <Input
               id="user-code"

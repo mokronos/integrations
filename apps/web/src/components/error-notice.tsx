@@ -23,7 +23,7 @@ export function ErrorNotice({
     <Alert variant="destructive">
       <AlertCircle />
       <AlertTitle>{title}</AlertTitle>
-      <AlertDescription className="space-y-1">
+      <AlertDescription className="min-w-0 space-y-1 break-words">
         {step === undefined ? null : (
           <p>
             <span className="font-medium">Stopped at:</span> {step}

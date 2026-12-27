@@ -112,25 +112,10 @@ export function ReauthorizeDialog({
             <AlertDescription>OAuth authorization completed successfully.</AlertDescription>
           </Alert>
         ) : (
-          <div className="space-y-4">
-            {oauth.fields}
-            {oauth.failure === undefined ? null : (
-              <ErrorNotice title={oauth.failure.title} step={oauth.failure.step} error={oauth.failure.error} />
-            )}
-          </div>
+          oauth.fields
         )}
         <DialogFooter>
-          {oauth.connected ? (
-            <Button onClick={() => changeOpen(false)}>Done</Button>
-          ) : (
-            <Button onClick={oauth.start} disabled={oauth.starting || oauth.waiting}>
-              {oauth.waiting
-                ? "Waiting for authorization…"
-                : oauth.starting
-                  ? "Preparing OAuth…"
-                  : "Authorize with provider"}
-            </Button>
-          )}
+          {oauth.connected ? <Button onClick={() => changeOpen(false)}>Done</Button> : oauth.authorizeButton}
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -251,9 +236,6 @@ export function ConnectFlow({
               }}
             />
           )}
-          {oauth.failure === undefined ? null : (
-            <ErrorNotice title={oauth.failure.title} step={oauth.failure.step} error={oauth.failure.error} />
-          )}
         </div>
       )}
 
@@ -263,13 +245,7 @@ export function ConnectFlow({
             <Button onClick={onDone}>Done</Button>
           )
         ) : method?.kind === "oauth" ? (
-          <Button onClick={oauth.start} disabled={oauth.starting || oauth.waiting || connection.length === 0}>
-            {oauth.waiting
-              ? "Waiting for authorization…"
-              : oauth.starting
-                ? "Preparing OAuth…"
-                : "Authorize with provider"}
-          </Button>
+          oauth.authorizeButton
         ) : (
           <Button
             onClick={() => {
@@ -454,18 +430,24 @@ function useOAuthConnect(integration: IntegrationOverview, connection: string, m
             authorizationUrl={state.authorizationUrl}
           />
         ) : null}
+        {failure === undefined ? null : <ErrorNotice {...failure} />}
       </div>
     )
 
+  const authorize = () => {
+    if (method !== undefined) start.mutate(method)
+  }
+
   return {
     fields,
-    failure,
+    authorizeButton: (
+      <Button onClick={authorize} disabled={start.isPending || waiting || connection.length === 0}>
+        {waiting ? "Waiting for authorization…" : start.isPending ? "Preparing OAuth…" : "Authorize with provider"}
+      </Button>
+    ),
     waiting,
     connected: state?.status === "connected",
-    starting: start.isPending,
-    start: () => {
-      if (method !== undefined) start.mutate(method)
-    },
+    start: authorize,
     reset: () => {
       start.reset()
       setPopupBlocked(false)

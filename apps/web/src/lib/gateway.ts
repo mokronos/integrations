@@ -1,7 +1,16 @@
 import { Duration, Effect, Fiber, Schedule, Schema, Stream } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { HttpApiClient } from "effect/http-api"
-import { GatewayApi } from "@integragents/gateway-api/definition"
+import {
+  type ChangeEmailBody,
+  type ChangePasswordBody,
+  type CreateProfileBody,
+  type DeleteAccountBody,
+  GatewayApi,
+  type LoginBody,
+  type ProfileSettingsBody,
+  type SignupBody
+} from "@integragents/gateway-api/definition"
 import {
   asGatewayError,
   ConnectionName,
@@ -15,8 +24,6 @@ import {
   type ApiKeyId,
   type AppContext,
   type AppSessionId,
-  type ApprovalGroupWindowMinutes,
-  type ApprovalMethod,
   type GatewayEvent,
   type ApprovalDestinationId,
   type ApprovalId,
@@ -27,10 +34,8 @@ import {
   type Connection,
   type IntegrationSearchKind,
   type ToolSummary,
-  type McpSurface,
   type OAuthConsentDecision,
   type OAuthGrantId,
-  type ProfileCapability,
   type ProfileId,
   type ProfileToolInput
 } from "@integragents/contracts"
@@ -158,25 +163,13 @@ export const listProfiles = async () => {
 
 export const fetchOverview = async () => await run(endpoints.administrative.overview())
 
-export const createProfile = async (input: {
-  readonly name: string
-  readonly copyFrom?: ProfileId
-  readonly tools?: ReadonlyArray<ProfileToolInput>
-  readonly capabilities?: ReadonlyArray<ProfileCapability>
-}) => await run(endpoints.administrative.createProfile({ payload: input }))
+export const createProfile = async (input: typeof CreateProfileBody.Type) =>
+  await run(endpoints.administrative.createProfile({ payload: input }))
 
 export const renameProfile = async (id: ProfileId, name: string) =>
   await run(endpoints.administrative.renameProfile({ params: { id }, payload: { name } }))
 
-export type ProfileSettings = {
-  readonly capabilities: ReadonlyArray<ProfileCapability>
-  readonly approvalMethod: ApprovalMethod
-  readonly mcpSurface: McpSurface
-  readonly approvalGroupWindowMinutes: ApprovalGroupWindowMinutes
-  readonly includeNewTools: boolean
-}
-
-export const updateProfileSettings = async (id: ProfileId, settings: ProfileSettings) =>
+export const updateProfileSettings = async (id: ProfileId, settings: typeof ProfileSettingsBody.Type) =>
   await run(endpoints.administrative.updateProfileSettings({ params: { id }, payload: settings }))
 
 export const listProfileTools = async (id: ProfileId) =>
@@ -279,24 +272,19 @@ export const fetchMe = async () => await run(endpoints.auth.whoami())
 
 export const fetchAuthProviders = async () => await run(endpoints.auth.providers())
 
-export const signUp = async (input: {
-  readonly email: string
-  readonly password: string
-  readonly tenantName?: string
-}) => await run(endpoints.auth.signup({ payload: input }))
+export const signUp = async (input: typeof SignupBody.Type) => await run(endpoints.auth.signup({ payload: input }))
 
-export const logIn = async (input: { readonly email: string; readonly password: string }) =>
-  await run(endpoints.auth.login({ payload: input }))
+export const logIn = async (input: typeof LoginBody.Type) => await run(endpoints.auth.login({ payload: input }))
 
 export const logOut = async () => await run(endpoints.auth.logout())
 
-export const changeEmail = async (input: { readonly email: string; readonly password: string }) =>
+export const changeEmail = async (input: typeof ChangeEmailBody.Type) =>
   (await run(endpoints.auth.changeEmail({ payload: input }))).email
 
-export const changePassword = async (input: { readonly currentPassword?: string; readonly newPassword: string }) =>
+export const changePassword = async (input: typeof ChangePasswordBody.Type) =>
   (await run(endpoints.auth.changePassword({ payload: input }))).revokedSessions
 
-export const deleteAccount = async (input: { readonly password?: string }) =>
+export const deleteAccount = async (input: typeof DeleteAccountBody.Type) =>
   await run(endpoints.auth.deleteAccount({ payload: input }))
 
 export type OAuthConsent = Awaited<ReturnType<typeof getOAuthConsent>>

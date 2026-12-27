@@ -4,10 +4,10 @@ import { Connection } from "./connection.ts"
 import { EventType } from "./mcp-events.ts"
 import { SkillEntry } from "./resource.ts"
 import { ToolSummary } from "./tool.ts"
-import { ConnectionName, ConnectionOwner } from "./vocabulary.ts"
+import { ConnectionName, ConnectionOwner, IntegrationSlug } from "./vocabulary.ts"
 
 export const IntegrationOverview = Schema.Struct({
-  slug: Schema.String,
+  slug: IntegrationSlug,
   name: Schema.String,
   description: Schema.String,
   kind: Schema.String,

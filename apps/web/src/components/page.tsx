@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from "react"
 import type { UseQueryResult } from "@tanstack/react-query"
-import { AlertTriangle, Check, RefreshCw } from "lucide-react"
+import { Check, RefreshCw } from "lucide-react"
 
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { ErrorNotice } from "@/components/error-notice"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
@@ -54,13 +54,7 @@ export function ReloadButton({ query }: { readonly query: Pick<UseQueryResult, "
 
 export function QueryError({ error }: { readonly error: Error | null | undefined }) {
   if (error === null || error === undefined) return null
-  return (
-    <Alert variant="destructive">
-      <AlertTriangle />
-      <AlertTitle>The gateway refused that</AlertTitle>
-      <AlertDescription className="min-w-0 break-words">{error.message}</AlertDescription>
-    </Alert>
-  )
+  return <ErrorNotice title="Could not load this page" error={error} />
 }
 
 export function LoadingRows({ rows = 4 }: { readonly rows?: number }) {

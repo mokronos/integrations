@@ -5,7 +5,6 @@ import type { ConnectionSkill, EventType, IntegrationOverview, ToolSummary } fro
 
 import { ErrorNotice } from "@/components/error-notice"
 import { SchemaView } from "@/components/schema-view"
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -232,17 +231,9 @@ export function IntegrationCapabilities({ integration }: { readonly integration:
           </TabsContent>
           <TabsContent value="skills" className="space-y-2">
             {skillsData?.error === undefined ? null : (
-              <Alert variant="destructive">
-                <AlertTitle>Could not read every server's skills</AlertTitle>
-                <AlertDescription>{skillsData.error}</AlertDescription>
-              </Alert>
+              <ErrorNotice title="Could not read every server's skills" error={new Error(skillsData.error)} />
             )}
-            {skillsError === null ? null : (
-              <Alert variant="destructive">
-                <AlertTitle>Could not read skills</AlertTitle>
-                <AlertDescription>{skillsError.message}</AlertDescription>
-              </Alert>
-            )}
+            {skillsError === null ? null : <ErrorNotice title="Could not read skills" error={skillsError} />}
             {skills.isPending && skills.fetchStatus !== "idle" ? (
               <p className="text-muted-foreground text-sm">Asking the server for its skills…</p>
             ) : (

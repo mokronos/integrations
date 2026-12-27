@@ -1,9 +1,9 @@
 import { Schema } from "effect"
-import { Alias, ConnectionRef, ToolDecision, ToolIcon, ToolMeta, ToolUi } from "@integragents/contracts"
+import { Alias, ConnectionRef, ToolDecision, ToolIcon, ToolMeta, ToolName, ToolUi } from "@integragents/contracts"
 
 export const EffectiveTool = Schema.Struct({
   alias: Alias,
-  tool: Schema.String,
+  tool: ToolName,
   connection: ConnectionRef,
   decision: ToolDecision,
   delegated: Schema.Boolean,

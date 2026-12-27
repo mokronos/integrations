@@ -1,7 +1,7 @@
 import { useParams, useSearchParams } from "react-router"
 import { Check } from "lucide-react"
 import type { ConnectionRef, IntegrationOverview, Profile } from "@integragents/contracts"
-import { ConnectionName, IntegrationSlug, sameConnectionRef, ToolName } from "@integragents/contracts"
+import { ConnectionName, sameConnectionRef } from "@integragents/contracts"
 
 import { ErrorNotice } from "@/components/error-notice"
 import { ConnectFlow } from "@/components/integrations/connect-dialog"
@@ -91,7 +91,7 @@ function AllowStep({
   const enabled = useProfileTools(profile.id)
   const connection: ConnectionRef = {
     owner: "org",
-    integration: IntegrationSlug.make(integration.slug),
+    integration: integration.slug,
     name: ConnectionName.make(account)
   }
   const offered = integration.tools.filter((tool) => tool.owner === "org" && tool.connection === account)
@@ -103,10 +103,10 @@ function AllowStep({
       gateway.replaceProfileTools(profile.id, [
         ...(enabled.data ?? []).map((entry) => ({
           connection: entry.connection,
-          tool: ToolName.make(entry.tool),
+          tool: entry.tool,
           decision: entry.decision
         })),
-        ...offered.map((tool) => ({ connection, tool: ToolName.make(tool.name), decision: tool.defaultDecision }))
+        ...offered.map((tool) => ({ connection, tool: tool.name, decision: tool.defaultDecision }))
       ]),
     onSuccess: () => invalidate(keys.profiles)
   })

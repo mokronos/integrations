@@ -155,7 +155,7 @@ export const profileToolCommand = Command.make(
           .filter(
             (entry) => entry.tool !== tool || !targets.some((target) => sameConnectionRef(target, entry.connection))
           )
-          .map((entry) => ({ connection: entry.connection, tool: ToolName.make(entry.tool), decision: entry.decision }))
+          .map((entry) => ({ connection: entry.connection, tool: entry.tool, decision: entry.decision }))
         const decision = setting === "allow" ? "allow" : "require_approval"
         return yield* api.administrative.replaceProfileTools({
           params,

@@ -51,32 +51,6 @@ export const connectionAddress = (parts: {
   readonly connection: ConnectionName
 }): ConnectionAddress => ConnectionAddress.make(`tools.${parts.integration}.${parts.owner}.${parts.connection}`)
 
-const compoundSuffixes = new Set([
-  "co.uk",
-  "org.uk",
-  "ac.uk",
-  "gov.uk",
-  "me.uk",
-  "com.au",
-  "net.au",
-  "org.au",
-  "co.nz",
-  "co.za",
-  "co.il",
-  "co.in",
-  "co.kr",
-  "co.jp",
-  "or.jp",
-  "ne.jp",
-  "com.br",
-  "com.cn",
-  "com.mx",
-  "com.tr",
-  "com.sg",
-  "com.hk",
-  "com.tw"
-])
-
 const frontDoorLabels = new Set(["mcp", "api", "www", "tools"])
 
 export const serviceLabel = (hostname: string): string => {
@@ -84,8 +58,7 @@ export const serviceLabel = (hostname: string): string => {
   if (/^[\d.]+$/.test(host) || host.includes(":")) return host
   const labels = host.split(".")
   if (labels.length < 2) return host
-  const suffixLength = compoundSuffixes.has(labels.slice(-2).join(".")) ? 2 : 1
-  const named = labels.slice(0, -suffixLength)
+  const named = labels.slice(0, -1)
   const specific = named.filter((label) => !frontDoorLabels.has(label))
   return specific[0] ?? named[0] ?? host
 }

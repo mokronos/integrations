@@ -25,18 +25,7 @@ import {
   DialogTitle,
   DialogTrigger
 } from "@/components/ui/dialog"
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger
-} from "@/components/ui/alert-dialog"
+import { ErrorNotice } from "@/components/error-notice"
 import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -211,12 +200,7 @@ function NotificationDestinations() {
       </CardHeader>
       <CardContent className="space-y-2">
         {destinations.isPending ? <Skeleton className="h-14 w-full" /> : null}
-        {destinations.error ? (
-          <Alert variant="destructive">
-            <AlertTitle>Could not load destinations</AlertTitle>
-            <AlertDescription>{destinations.error.message}</AlertDescription>
-          </Alert>
-        ) : null}
+        {destinations.error ? <ErrorNotice title="Could not load destinations" error={destinations.error} /> : null}
         {!destinations.isPending && (destinations.data ?? []).length === 0 ? (
           <p className="text-muted-foreground text-sm">No webhooks yet.</p>
         ) : null}
@@ -364,14 +348,12 @@ function ChangePasswordCard({ hasPassword }: { readonly hasPassword: boolean }) 
 
 function DeleteAccountCard({ hasPassword }: { readonly hasPassword: boolean }) {
   const [password, setPassword] = useState("")
-  const [open, setOpen] = useState(false)
   const navigate = useNavigate()
   const remove = useMutation({
     mutationFn: () => deleteAccount({ password }),
     onSuccess: () => navigate(0),
     onError: (error: Error) => toastError("Could not delete the account", error)
   })
-  const busy = remove.isPending || remove.isSuccess
 
   return (
     <Card className="border-destructive/50">
@@ -383,17 +365,19 @@ function DeleteAccountCard({ hasPassword }: { readonly hasPassword: boolean }) {
         </CardDescription>
       </CardHeader>
       <CardContent>
-        <AlertDialog open={open} onOpenChange={setOpen}>
-          <AlertDialogTrigger render={<Button variant="destructive" disabled={!hasPassword} />}>
-            Delete account…
-          </AlertDialogTrigger>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>Delete your account?</AlertDialogTitle>
-              <AlertDialogDescription>
-                Your workspace and everything scoped to it is removed. If others share it, only your membership goes.
-              </AlertDialogDescription>
-            </AlertDialogHeader>
+        {hasPassword ? (
+          <ConfirmButton
+            label="Delete account…"
+            title="Delete your account?"
+            description="Your workspace and everything scoped to it is removed. If others share it, only your membership goes. This cannot be undone."
+            confirmLabel="Delete forever"
+            pendingLabel="Deleting…"
+            pending={remove.isPending || remove.isSuccess}
+            blocked={password.length === 0}
+            onConfirm={async () => {
+              await remove.mutateAsync()
+            }}
+          >
             <div className="grid gap-2">
               <Label htmlFor="delete-confirm-password">Current password</Label>
               <Input
@@ -405,30 +389,11 @@ function DeleteAccountCard({ hasPassword }: { readonly hasPassword: boolean }) {
                 onChange={(event) => setPassword(event.target.value)}
               />
             </div>
-            <Alert variant="destructive">
-              <AlertTitle>Final</AlertTitle>
-              <AlertDescription>There is no undo.</AlertDescription>
-            </Alert>
-            <AlertDialogFooter>
-              <AlertDialogCancel disabled={busy}>Keep account</AlertDialogCancel>
-              <AlertDialogAction
-                disabled={busy || !hasPassword || password.length === 0}
-                onClick={(event) => {
-                  event.preventDefault()
-                  remove.mutate()
-                }}
-              >
-                {busy ? "Deleting…" : "Delete forever"}
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
-      </CardContent>
-      {!hasPassword ? (
-        <CardFooter>
+          </ConfirmButton>
+        ) : (
           <p className="text-muted-foreground text-xs">Add a password above before deleting this account.</p>
-        </CardFooter>
-      ) : null}
+        )}
+      </CardContent>
     </Card>
   )
 }
