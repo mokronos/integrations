@@ -37,8 +37,6 @@ export const toConnection = (
     connection: record.name
   }),
   provider: record.provider,
-  identityLabel: record.identityLabel ?? null,
-  description: record.description ?? null,
   oauthClient: record.oauthClient ?? null,
   oauthClientOwner: record.oauthClientOwner ?? null,
   oauthScope: record.oauthScope ?? null,
