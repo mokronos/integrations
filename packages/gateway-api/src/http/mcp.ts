@@ -10,6 +10,7 @@ import {
   ResourceNotFoundError
 } from "@modelcontextprotocol/server"
 import type {
+  AuthInfo,
   CallToolResult,
   InputRequiredResult,
   McpHttpHandler,
@@ -19,6 +20,7 @@ import type {
   ToolAnnotations
 } from "@modelcontextprotocol/server"
 import {
+  aliasForConnection,
   ApprovalId,
   asJson,
   describeError,
@@ -68,7 +70,6 @@ import { instructionsFor } from "./mcp-instructions.ts"
 import { serveResources } from "./mcp-resources.ts"
 import { serveSkills } from "./mcp-skills.ts"
 import { serveTasks, taskOf, tasksExtension } from "./mcp-tasks.ts"
-import { connectionsOf } from "./resources.ts"
 import type { ResourceRun } from "./mcp-resources.ts"
 import type { AgentTool, ApprovalPrompt, McpCaller, ToolOutput } from "./mcp-tools.ts"
 import { capture, ErrorCapture, traceIdFor } from "./observability.ts"
@@ -449,50 +450,103 @@ const hintsOf = (tool: EffectiveTool): ToolAnnotations => ({
   ...whenPresent("openWorldHint", tool.openWorld)
 })
 
-/** The profile's tools, with schemas when they are served as tools of their own, and what the catalog says of each integration. */
-const surfaceOf = (profile: Profile, subject: SubjectId | undefined) =>
-  Effect.gen(function* () {
-    const store = yield* GatewayStoreService
-    const integrations = yield* Integrations
-    const [listed, described] = yield* Effect.all(
-      [
-        capture(listEffectiveTools(store, profile.id, { schemas: profile.mcpSurface === "tools", integrations })),
-        capture(integrations.listIntegrations())
-      ],
-      { concurrency: 2 }
-    )
-    const effective = listed.filter(reachableBy(subject))
-    return { effective, instructions: instructionsFor(profile, effective, described) }
-  })
+/** What one request needs its server to know. */
+interface Asked {
+  readonly tools: "all" | "none" | { readonly called: string }
+  readonly instructions: boolean
+  /** The request comes from a host that renders MCP Apps. */
+  readonly apps: boolean
+}
 
-const DeclaredApps = Schema.Struct({
-  params: Schema.Struct({
-    _meta: Schema.Struct({
-      [CLIENT_CAPABILITIES_META_KEY]: Schema.Struct({
-        extensions: Schema.Struct({
-          [mcpAppsExtension]: Schema.Struct({ mimeTypes: Schema.Array(Schema.String) })
+const Message = Schema.Struct({
+  method: Schema.String,
+  params: Schema.optional(
+    Schema.Struct({
+      name: Schema.optional(Schema.String),
+      _meta: Schema.optional(
+        Schema.Struct({
+          [CLIENT_CAPABILITIES_META_KEY]: Schema.optional(
+            Schema.Struct({
+              extensions: Schema.optional(
+                Schema.Struct({
+                  [mcpAppsExtension]: Schema.optional(Schema.Struct({ mimeTypes: Schema.Array(Schema.String) }))
+                })
+              )
+            })
+          )
         })
-      })
+      )
     })
-  })
+  )
 })
-const decodeDeclaredApps = Schema.decodeUnknownOption(Schema.fromJsonString(DeclaredApps))
+const decodeMessage = Schema.decodeUnknownOption(Schema.fromJsonString(Message))
 
 /**
- * Whether the request comes from a host that renders MCP Apps. It is read
- * from the body before the SDK builds the request's server, since which tools
- * the server lists depends on it.
+ * Read from the body before the SDK builds the request's server, which only
+ * knows what it is given. A batch, or a body that is no message, gets everything.
  */
-const rendersApps = async (request: Request): Promise<boolean> => {
-  if (request.method !== "POST") return false
+const askedBy = async (request: Request): Promise<Asked> => {
   const body = await request
     .clone()
     .text()
     .catch(() => "")
-  return Option.exists(decodeDeclaredApps(body), (declared) =>
-    declared.params._meta[CLIENT_CAPABILITIES_META_KEY].extensions[mcpAppsExtension].mimeTypes.includes(mcpAppMimeType)
-  )
+  return Option.match(decodeMessage(body), {
+    onNone: (): Asked => ({ tools: "all", instructions: true, apps: false }),
+    onSome: ({ method, params }): Asked => ({
+      tools:
+        method === "tools/list"
+          ? "all"
+          : method === "tools/call" && params?.name !== undefined
+            ? { called: params.name }
+            : "none",
+      instructions: method === "initialize" || method === "server/discover",
+      apps:
+        params?._meta?.[CLIENT_CAPABILITIES_META_KEY]?.extensions?.[mcpAppsExtension]?.mimeTypes.includes(
+          mcpAppMimeType
+        ) ?? false
+    })
+  })
 }
+
+/** The profile's tool of that name. Aliases and tool names can both hold the `__` that joins them, so several may fit. */
+const calledTool = (profile: Profile, name: string) =>
+  Effect.gen(function* () {
+    const store = yield* GatewayStoreService
+    const integrations = yield* Integrations
+    const connections = yield* capture(store.listHeldConnections(profile.id))
+    const found = yield* Effect.forEach(connections, (connection) => {
+      const alias = aliasForConnection(connection)
+      const prefix = `${alias}__`
+      if (!name.startsWith(prefix) || name === prefix) return Effect.succeed([])
+      return capture(
+        listEffectiveTools(store, profile.id, {
+          schemas: true,
+          integrations,
+          alias,
+          tool: ToolName.make(name.slice(prefix.length))
+        })
+      )
+    })
+    return found.flat()
+  })
+
+const askedTools = (profile: Profile, tools: Asked["tools"]) =>
+  Effect.gen(function* () {
+    if (tools === "none" || profile.mcpSurface === "discovery") return []
+    if (tools !== "all") return yield* calledTool(profile, tools.called)
+    const store = yield* GatewayStoreService
+    const integrations = yield* Integrations
+    return yield* capture(listEffectiveTools(store, profile.id, { schemas: true, integrations }))
+  })
+
+const profileInstructions = (profile: Profile, subject: SubjectId | undefined) =>
+  Effect.gen(function* () {
+    const store = yield* GatewayStoreService
+    const integrations = yield* Integrations
+    const connections = yield* capture(store.listHeldConnections(profile.id))
+    const reachable = connections.filter((connection) => reachableBy(subject)({ connection }))
+    return instructionsFor(profile, reachable, yield* capture(integrations.listIntegrations()))
+  })
 
 /**
  * A tool's metadata as this client should see it: a host that renders Apps
@@ -520,27 +574,30 @@ const serverFor = async (
   runtime: McpRuntime,
   request: Request | undefined,
   principal: McpPrincipal,
-  apps: boolean
+  asked: Asked
 ): Promise<McpServer> => {
   const profile = principal.profile
-  const { effective, instructions } = await runtime.runPromise(
-    surfaceOf(profile, subjectOf(principal)).pipe(
-      Effect.withSpan("Mcp.listTools", { attributes: { "profile.id": profile.id }, ...spanOptionsFor(request) })
-    )
+  const subject = subjectOf(principal)
+  const [tools, instructions] = await runtime.runPromise(
+    Effect.all([
+      askedTools(profile, asked.tools),
+      asked.instructions ? profileInstructions(profile, subject) : Effect.undefined
+    ]).pipe(Effect.withSpan("Mcp.listTools", { attributes: { "profile.id": profile.id }, ...spanOptionsFor(request) }))
   )
   const server = new McpServer(
     { name: "integrations-gateway", version: gatewayVersion },
-    { instructions, capabilities: { tools: { listChanged: true }, extensions: { [tasksExtension]: {} } } }
+    {
+      ...whenPresent("instructions", instructions),
+      capabilities: { tools: { listChanged: true }, extensions: { [tasksExtension]: {} } }
+    }
   )
-  const connections = connectionsOf(effective)
-  serveResources(server, protocolRun(runtime), connections)
-  serveSkills(server, protocolRun(runtime), connections)
+  serveResources(server, protocolRun(runtime), profile)
+  serveSkills(server, protocolRun(runtime), profile)
   serveTasks(server, protocolRun(runtime), (context) => callerFor(principal, context))
 
   for (const tool of agentToolsFor(profile)) registerAgentTool(server, runtime, principal, tool)
-  if (profile.mcpSurface === "discovery") return server
 
-  for (const tool of effective.filter((candidate) => listedFor(candidate, apps))) {
+  for (const tool of tools.filter(reachableBy(subject)).filter((candidate) => listedFor(candidate, asked.apps))) {
     const name = ToolName.make(tool.tool)
     const inputSchema =
       tool.inputSchema !== undefined && isJsonObject(tool.inputSchema)
@@ -561,7 +618,7 @@ const serverFor = async (
             ...whenPresent("sizes", sizes === undefined ? undefined : [...sizes])
           }))
         ),
-        ...whenPresent("_meta", metaFor(tool, apps))
+        ...whenPresent("_meta", metaFor(tool, asked.apps))
       },
       async (arguments_, context) => {
         const caller = callerFor(principal, context)
@@ -638,17 +695,14 @@ export const createMcpGatewayHandler = (options: McpGatewayOptions): McpGatewayH
       : apiKey
   }
   const factory = async ({ authInfo, requestInfo }: McpRequestContext) => {
-    if (authInfo === undefined) throw new Error("Authenticated MCP request has no identity")
+    const asked = authInfo === undefined ? undefined : askedWith.get(authInfo)
+    if (authInfo === undefined || asked === undefined) throw new Error("Authenticated MCP request has no identity")
     const authentication = await resolve(authInfo.token, requestInfo)
     if (authentication === undefined || "status" in authentication) throw new Error("MCP credential is no longer valid")
-    return serverFor(
-      runtime,
-      requestInfo,
-      authentication.principal,
-      requestInfo === undefined ? false : (appsHosts.get(requestInfo) ?? false)
-    )
+    return serverFor(runtime, requestInfo, authentication.principal, asked)
   }
-  const appsHosts = new WeakMap<Request, boolean>()
+  /** Keyed by the identity, which the SDK hands on as it is; the request it may clone. */
+  const askedWith = new WeakMap<AuthInfo, Asked>()
   /**
    * One handler per tenant, so the clients listening for changes hear only
    * about their own tenant's profiles, and about the catalog all tenants share.
@@ -680,14 +734,13 @@ export const createMcpGatewayHandler = (options: McpGatewayOptions): McpGatewayH
       if ("status" in authentication) {
         return errorResponse(refusedKey(authentication.status), "Bearer")
       }
-      appsHosts.set(request, await rendersApps(request))
-      return handlerFor(authentication.principal.profile.tenantId).fetch(request, {
-        authInfo: {
-          token: secret,
-          clientId: authentication.principal.profile.id,
-          scopes: authentication.scope.split(" ").filter((scope) => scope.length > 0)
-        }
-      })
+      const authInfo: AuthInfo = {
+        token: secret,
+        clientId: authentication.principal.profile.id,
+        scopes: authentication.scope.split(" ").filter((scope) => scope.length > 0)
+      }
+      askedWith.set(authInfo, await askedBy(request))
+      return handlerFor(authentication.principal.profile.tenantId).fetch(request, { authInfo })
     },
     dispose: async () => {
       await Effect.runPromise(Fiber.interruptAll(listeners))

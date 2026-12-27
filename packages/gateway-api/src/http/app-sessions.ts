@@ -33,7 +33,7 @@ import type { CallOrigin } from "@integragents/gateway-core"
 import { outcomeResult } from "./mcp-results.ts"
 import { capture } from "./observability.ts"
 import { invokeDependencies } from "./operations.ts"
-import { connectionsOf, readProfileResource } from "./resources.ts"
+import { profileConnections, readProfileResource } from "./resources.ts"
 import { GatewayConfig } from "./services.ts"
 
 /**
@@ -173,10 +173,7 @@ export const callFromApp = (
 export const readFromApp = (tenantId: Profile["tenantId"], id: AppSessionId, uri: string) =>
   Effect.gen(function* () {
     const { session, profile } = yield* sessionIn(tenantId, id)
-    const store = yield* GatewayStoreService
-    const integrations = yield* Integrations
-    const effective = yield* capture(listEffectiveTools(store, profile.id, { integrations }))
-    const own = connectionsOf(effective).filter((connection) => connection.alias === session.alias)
+    const own = (yield* profileConnections(profile)).filter((connection) => connection.alias === session.alias)
     const contents: ReadonlyArray<ResourceContents> = yield* readProfileResource(own, uri)
     return contents
   })

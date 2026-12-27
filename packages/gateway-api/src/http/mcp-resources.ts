@@ -2,10 +2,9 @@ import { ResourceTemplate } from "@modelcontextprotocol/server"
 import type { McpServer, ReadResourceResult, Resource, ServerContext } from "@modelcontextprotocol/server"
 import { Effect } from "effect"
 import { blobResourcePrefix, connectionResourcePrefix, uiResourceScheme, whenPresent } from "@integragents/contracts"
-import type { GatewayError, ResourceContents, ResourceEntry } from "@integragents/contracts"
+import type { GatewayError, Profile, ResourceContents, ResourceEntry } from "@integragents/contracts"
 import type { GatewayOperationServices } from "./operations.ts"
-import { listProfileResources, readProfileResource } from "./resources.ts"
-import type { ProfileConnection } from "./resources.ts"
+import { listProfileResources, profileConnections, readProfileResource } from "./resources.ts"
 
 export type ResourceRun = <A>(
   effect: Effect.Effect<A, GatewayError, GatewayOperationServices>,
@@ -35,14 +34,13 @@ const wireContents = (contents: ResourceContents): ReadResourceResult["contents"
  * Serves the gateway's blobs and, under each connection's alias, the
  * resources its server lists, including the `ui://` views MCP Apps render.
  */
-export const serveResources = (
-  server: McpServer,
-  run: ResourceRun,
-  connections: ReadonlyArray<ProfileConnection>
-): void => {
+export const serveResources = (server: McpServer, run: ResourceRun, profile: Profile): void => {
   const read = (uri: URL, context: ServerContext): Promise<ReadResourceResult> =>
     run(
-      Effect.map(readProfileResource(connections, uri.href), (contents) => ({ contents: contents.map(wireContents) })),
+      profileConnections(profile).pipe(
+        Effect.flatMap((connections) => readProfileResource(connections, uri.href)),
+        Effect.map((contents) => ({ contents: contents.map(wireContents) }))
+      ),
       context
     )
   server.registerResource(
@@ -50,7 +48,10 @@ export const serveResources = (
     new ResourceTemplate(`${connectionResourcePrefix}{alias}/{uri}`, {
       list: (context) =>
         run(
-          Effect.map(listProfileResources(connections), (resources) => ({ resources: resources.map(wireResource) })),
+          profileConnections(profile).pipe(
+            Effect.flatMap(listProfileResources),
+            Effect.map((resources) => ({ resources: resources.map(wireResource) }))
+          ),
           context
         )
     }),

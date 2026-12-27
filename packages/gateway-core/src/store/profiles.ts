@@ -74,6 +74,8 @@ export interface ProfileStore {
   listProfileTools(id: ProfileId, tool?: ToolName): Effect.Effect<ReadonlyArray<ProfileTool>, GatewayStoreError>
   /** Tools a live profile lacks join it, those it holds keep their decision; how many joined. */
   addProfileTools(id: ProfileId, tools: ReadonlyArray<ProfileToolInput>): Effect.Effect<number, GatewayStoreError>
+  /** The connections the profile has a tool on, each once, in the order its tools name them. */
+  listHeldConnections(id: ProfileId): Effect.Effect<ReadonlyArray<ConnectionRef>, GatewayStoreError>
   replaceProfileTools(
     id: ProfileId,
     tools: ReadonlyArray<ProfileToolInput>
@@ -357,6 +359,22 @@ export class ProfileStoreService extends Context.Service<ProfileStoreService, Pr
                ON CONFLICT DO NOTHING
                RETURNING tool`,
               [JSON.stringify(tools.map((tool) => [...connectionArgs(tool.connection), tool.tool, tool.decision])), id]
+            )
+          ),
+
+        listHeldConnections: (id) =>
+          operation(
+            "listHeldConnections",
+            Effect.map(
+              db.all(
+                ProfileConnectionRow,
+                `SELECT owner, subject, integration, connection_name FROM gateway_profile_tool
+                  WHERE profile_id = ?
+                  GROUP BY owner, subject, integration, connection_name
+                  ORDER BY integration, connection_name, MIN(tool)`,
+                [id]
+              ),
+              (rows) => rows.map(connectionOf)
             )
           ),
 
