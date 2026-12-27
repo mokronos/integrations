@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react"
+import type { UseQueryResult } from "@tanstack/react-query"
 import { AlertTriangle, Check, RefreshCw } from "lucide-react"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -31,11 +32,11 @@ export function Page({
   )
 }
 
-export function ReloadButton({ onClick }: { readonly onClick: () => Promise<void> }) {
+export function ReloadButton({ query }: { readonly query: Pick<UseQueryResult, "refetch"> }) {
   const [state, setState] = useState<"idle" | "busy" | "done">("idle")
   const refresh = () => {
     setState("busy")
-    void onClick().finally(() => {
+    void query.refetch().finally(() => {
       setState("done")
       setTimeout(() => setState("idle"), 1200)
     })

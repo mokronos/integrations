@@ -11,7 +11,7 @@ import { Footer } from "./sections/footer.tsx"
 
 export default function App() {
   return (
-    <div id="top" className="dark min-h-screen bg-black text-neutral-100">
+    <div id="top" className="min-h-screen bg-black text-neutral-100">
       <Nav />
       <main>
         <Hero />

@@ -1,19 +1,10 @@
-export const when = (value: Date | string | null | undefined): string => {
-  if (value === null || value === undefined) return "—"
-  const date = value instanceof Date ? value : new Date(value)
-  if (Number.isNaN(date.getTime())) return "—"
-  return date.toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit"
-  })
-}
+export const when = (value: Date | null): string =>
+  value === null
+    ? "—"
+    : value.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })
 
-export const until = (value: Date | string): string => {
-  const date = value instanceof Date ? value : new Date(value)
-  const seconds = Math.round((date.getTime() - Date.now()) / 1000)
-  if (Number.isNaN(seconds)) return "—"
+export const until = (value: Date): string => {
+  const seconds = Math.round((value.getTime() - Date.now()) / 1000)
   if (seconds <= 0) return "expired"
   if (seconds < 60) return `in ${seconds}s`
   if (seconds < 3600) return `in ${Math.round(seconds / 60)}m`
@@ -21,15 +12,4 @@ export const until = (value: Date | string): string => {
   return `in ${Math.round(seconds / 86_400)}d`
 }
 
-export const pluralise = (count: number, one: string, many = `${one}s`): string =>
-  `${count} ${count === 1 ? one : many}`
-
-export const connectionLabel = (connection: {
-  readonly owner: "org" | "user"
-  readonly integration: string
-  readonly name: string
-  readonly subject?: string | undefined
-}): string =>
-  connection.owner === "org"
-    ? `org/${connection.integration}/${connection.name}`
-    : `user:${connection.subject ?? "*"}/${connection.integration}/${connection.name}`
+export const pluralise = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? "" : "s"}`

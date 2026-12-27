@@ -54,8 +54,7 @@ export function ConfirmButton({
           <AlertDialogCancel disabled={pending}>{blocked ? "Close" : "Keep it"}</AlertDialogCancel>
           <AlertDialogAction
             disabled={pending || blocked}
-            onClick={(event) => {
-              event.preventDefault()
+            onClick={() => {
               void onConfirm().then(
                 () => setOpen(false),
                 () => undefined

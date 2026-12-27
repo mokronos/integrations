@@ -29,13 +29,11 @@ import { Input } from "@/components/ui/input"
 import { Select } from "@/components/ui/select"
 import { Segmented } from "@/components/ui/segmented"
 import { Switch } from "@/components/ui/switch"
-import { pinnedObject } from "@/lib/approval-groups"
+import { pathLabel, pinnedObject } from "@/lib/approval-groups"
 import { when } from "@/lib/format"
 import * as gateway from "@/lib/gateway"
 import { keys, useInvalidate, useMutation } from "@/lib/queries"
 import { toastError } from "@/lib/errors"
-
-const pathLabel = (path: ArgumentPath): string => (path.length === 0 ? "arguments" : path.join("."))
 
 /** A pinned value is edited as what it is: text without quotes, a number, true or false, or JSON for nested values. */
 type Value =

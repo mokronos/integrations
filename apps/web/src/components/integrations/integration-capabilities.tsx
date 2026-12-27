@@ -16,9 +16,6 @@ import { cn } from "@/lib/utils"
 
 type Capability = "tools" | "skills" | "events"
 
-const isConnected = (integration: IntegrationOverview): boolean =>
-  integration.connections.some((connection) => connection.status === "connected")
-
 function Expandable({
   title,
   badges,
@@ -169,7 +166,7 @@ export function IntegrationCapabilities({ integration }: { readonly integration:
   const skillsData = listsSkills ? skills.data : undefined
   const skillsError = listsSkills ? skills.error : null
   const needle = filter.trim().toLowerCase()
-  const connected = isConnected(integration)
+  const connected = integration.connections.some((connection) => connection.status === "connected")
 
   const tools = useMemo(
     () => integration.tools.filter((tool) => matches(needle, tool.name, tool.address, tool.description)),

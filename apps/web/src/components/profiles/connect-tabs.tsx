@@ -15,15 +15,13 @@ import {
 export function ConnectTabs({
   profileName,
   gatewayUrl,
-  mcpUrl,
-  apiKey
+  mcpUrl
 }: {
   readonly profileName: string
   readonly gatewayUrl: string
   readonly mcpUrl: string
-  readonly apiKey: string
 }) {
-  const example = tsClientExample(gatewayUrl, apiKey)
+  const example = tsClientExample(gatewayUrl)
   return (
     <Tabs defaultValue="mcp">
       <TabsList>
@@ -54,11 +52,11 @@ export function ConnectTabs({
           </p>
         </Step>
         <ApiKeyAlternative
-          snippet={{ label: "CLI configuration with an API key", value: cliConfiguration(gatewayUrl, apiKey) }}
+          snippet={{ label: "CLI configuration with an API key", value: cliConfiguration(gatewayUrl) }}
         />
       </TabsContent>
       <TabsContent value="mcp">
-        <AgentConnect profileName={profileName} url={mcpUrl} apiKey={apiKey} />
+        <AgentConnect profileName={profileName} url={mcpUrl} />
       </TabsContent>
       <TabsContent value="ts" className="space-y-3">
         <Step label="1. Install the client">

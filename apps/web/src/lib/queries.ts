@@ -1,6 +1,5 @@
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useCallback, useEffect } from "react"
-import type { UseQueryResult } from "@tanstack/react-query"
 import type { GatewayResource, ProfileId, ToolAddress, ToolSummary } from "@integragents/contracts"
 
 import * as gateway from "@/lib/gateway"
@@ -13,7 +12,6 @@ export const keys = {
   /** Under `integrations`, so whatever refreshes the integrations asks their servers for skills again too. */
   integrationSkills: (slug: string) => ["integrations", slug, "skills"] as const,
   tool: (address: ToolAddress) => ["integrations", "tools", address] as const,
-  connections: ["connections"] as const,
   overview: ["overview"] as const,
   profiles: ["profiles"] as const,
   approvalDestinations: ["approval-destinations"] as const,
@@ -52,8 +50,6 @@ export const useIntegrationSkills = (slug: string, enabled: boolean) =>
 export const useTool = (tool: ToolSummary) =>
   useQuery({ queryKey: keys.tool(tool.address), queryFn: () => gateway.describeTool(tool) })
 
-export const useConnections = () => useQuery({ queryKey: keys.connections, queryFn: gateway.listConnections })
-
 export const useProfiles = () =>
   useQuery({
     queryKey: keys.profiles,
@@ -61,18 +57,11 @@ export const useProfiles = () =>
     select: (response) => response.profiles
   })
 
-export const useGatewayUrl = () =>
+export const useGatewayUrls = () =>
   useQuery({
     queryKey: keys.profiles,
     queryFn: gateway.listProfiles,
-    select: (response) => response.gatewayUrl
-  })
-
-export const useMcpUrl = () =>
-  useQuery({
-    queryKey: keys.profiles,
-    queryFn: gateway.listProfiles,
-    select: (response) => response.mcpUrl
+    select: ({ gatewayUrl, mcpUrl }) => ({ gatewayUrl, mcpUrl })
   })
 
 export const useApprovalDestinations = () =>
@@ -119,7 +108,7 @@ const reloadedBy = {
   audit: [keys.overview, ["audit"], ["onboarding-activity"]],
   profiles: [keys.overview, keys.profiles, keys.oauthGrants],
   "approval-destinations": [keys.approvalDestinations, keys.profiles],
-  integrations: [keys.overview, keys.integrations, keys.connections, ["oauth-session"], keys.profiles]
+  integrations: [keys.overview, keys.integrations, ["oauth-session"], keys.profiles]
 } satisfies Record<GatewayResource, ReadonlyArray<ReadonlyArray<string>>>
 
 /** Reloads what the gateway reports changed; a fresh connection reloads everything it may have missed. */
@@ -148,6 +137,3 @@ export const useInvalidate = () => {
 }
 
 export { useMutation, useQuery }
-
-export const refetchAll = (...queries: ReadonlyArray<Pick<UseQueryResult, "refetch">>): Promise<void> =>
-  Promise.all(queries.map((query) => query.refetch())).then(() => undefined)

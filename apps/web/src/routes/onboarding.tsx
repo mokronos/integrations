@@ -2,7 +2,7 @@ import { useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router"
 import { ArrowLeft, ArrowRight, Check, CheckCircle2, Plug, ShieldCheck } from "lucide-react"
 import { Option, Schema } from "effect"
-import { ConnectionName, IntegrationSlug, ToolName, whenPresent } from "@integragents/contracts"
+import { whenPresent } from "@integragents/contracts"
 
 import { useSession } from "@/components/auth-gate"
 import { ConnectTabs } from "@/components/profiles/connect-tabs"
@@ -17,18 +17,17 @@ import { CopyField } from "@/components/ui/copy-field"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import * as gateway from "@/lib/gateway"
-import { apiKeyPlaceholder } from "@/lib/mcp"
 import {
   keys,
   useIntegrations,
-  useGatewayUrl,
+  useGatewayUrls,
   useInvalidate,
-  useMcpUrl,
   useMutation,
   useOAuthGrants,
   useProfiles,
   useQuery
 } from "@/lib/queries"
+import { withMember } from "@/lib/utils"
 import type { Connection, IntegrationOverview } from "@integragents/contracts"
 
 const Step = Schema.Literals(["connect", "access", "agent", "verify"])
@@ -46,8 +45,7 @@ export function OnboardingRoute() {
   const session = useSession()
   const integrations = useIntegrations()
   const profiles = useProfiles()
-  const gatewayUrl = useGatewayUrl()
-  const mcpUrl = useMcpUrl()
+  const urls = useGatewayUrls()
   const step = Option.getOrElse(Schema.decodeUnknownOption(Step)(params.get("step")), () => "connect")
   const stepIndex = steps.findIndex((entry) => entry.id === step)
   const selected = integrations.data?.find((integration) => integration.slug === params.get("integration"))
@@ -249,13 +247,12 @@ export function OnboardingRoute() {
             {step === "agent" ? (
               <Card>
                 <CardContent className="space-y-5 py-6">
-                  <QueryError error={gatewayUrl.error ?? mcpUrl.error} />
-                  {gatewayUrl.data !== undefined && mcpUrl.data !== undefined ? (
+                  <QueryError error={urls.error} />
+                  {urls.data?.gatewayUrl !== undefined && urls.data.mcpUrl !== undefined ? (
                     <ConnectTabs
                       profileName={profile.name}
-                      gatewayUrl={gatewayUrl.data}
-                      mcpUrl={mcpUrl.data}
-                      apiKey={apiKeyPlaceholder}
+                      gatewayUrl={urls.data.gatewayUrl}
+                      mcpUrl={urls.data.mcpUrl}
                     />
                   ) : (
                     <p className="text-sm">
@@ -369,12 +366,8 @@ function AccessStep({
         name: name.trim(),
         capabilities: connects ? ["provision_connections"] : [],
         tools: selected.map((tool) => ({
-          connection: {
-            owner: "org",
-            integration: IntegrationSlug.make(integration.slug),
-            name: ConnectionName.make(connection.name)
-          },
-          tool: ToolName.make(tool.name),
+          connection: { owner: "org", integration: connection.integration, name: connection.name },
+          tool: tool.name,
           decision: reviewAll ? "require_approval" : tool.defaultDecision
         }))
       }),
@@ -443,12 +436,7 @@ function AccessStep({
                       checked={enabled.has(tool.name)}
                       disabled={create.isPending}
                       onChange={(event) =>
-                        setEnabled((current) => {
-                          const next = new Set(current)
-                          if (event.target.checked) next.add(tool.name)
-                          else next.delete(tool.name)
-                          return next
-                        })
+                        setEnabled((current) => withMember(current, tool.name, event.target.checked))
                       }
                       className="accent-primary mt-1 size-4 shrink-0"
                     />

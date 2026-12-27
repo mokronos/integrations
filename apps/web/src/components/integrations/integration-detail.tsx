@@ -32,7 +32,7 @@ function RemoveIntegration({ integration }: { readonly integration: IntegrationO
   const remove = useMutation({
     mutationFn: () => gateway.removeIntegration(integration.slug),
     onSuccess: (result) => {
-      invalidate(keys.integrations, keys.connections, keys.overview)
+      invalidate(keys.integrations, keys.overview)
       toast.success(`${integration.name} removed`, {
         description:
           result.connections.length === 0
@@ -184,7 +184,7 @@ export function IntegrationDetail({ integration }: { readonly integration: Integ
   const disconnect = useMutation({
     mutationFn: gateway.removeConnection,
     onSuccess: () => {
-      invalidate(keys.integrations, keys.connections, keys.profiles)
+      invalidate(keys.integrations, keys.profiles)
       toast.success("Connection removed")
     }
   })
