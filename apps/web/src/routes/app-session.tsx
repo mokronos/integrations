@@ -5,12 +5,7 @@ import { useQuery } from "@tanstack/react-query"
 import { Option, Schema } from "effect"
 import { isCallToolResult } from "@modelcontextprotocol/client"
 import type { CallToolResult, ReadResourceResult } from "@modelcontextprotocol/client"
-import {
-  AppBridge,
-  buildAllowAttribute,
-  PostMessageTransport,
-  RESOURCE_MIME_TYPE
-} from "@modelcontextprotocol/ext-apps/app-bridge"
+import { AppBridge, buildAllowAttribute, PostMessageTransport } from "@modelcontextprotocol/ext-apps/app-bridge"
 import { AppContext, AppSessionId, gatewayVersion, mcpAppMimeType, whenPresent } from "@integragents/contracts"
 import type { AppSession, ResourceContents } from "@integragents/contracts"
 
@@ -25,16 +20,15 @@ const ViewMeta = Schema.Struct({
       csp: Schema.optional(ViewDomains),
       permissions: Schema.optional(
         Schema.Struct({
-          camera: Schema.optional(Schema.Struct({})),
-          microphone: Schema.optional(Schema.Struct({})),
-          geolocation: Schema.optional(Schema.Struct({})),
-          clipboardWrite: Schema.optional(Schema.Struct({}))
+          camera: Schema.optionalKey(Schema.Struct({})),
+          microphone: Schema.optionalKey(Schema.Struct({})),
+          geolocation: Schema.optionalKey(Schema.Struct({})),
+          clipboardWrite: Schema.optionalKey(Schema.Struct({}))
         })
       )
     })
   )
 })
-type ViewMeta = typeof ViewMeta.Type
 const decodeViewMeta = Schema.decodeUnknownOption(ViewMeta)
 
 const withPolicy = (html: string, policy: string): string => {
@@ -61,17 +55,6 @@ const wireContents = (contents: ResourceContents): ReadResourceResult["contents"
   ...whenPresent("_meta", contents.meta),
   ...("text" in contents ? { text: contents.text } : { blob: contents.blob })
 })
-
-/** The browser features the view asked for, in the shape the bridge builds an `allow` attribute from. */
-const permissionsOf = (meta: ViewMeta | undefined) => {
-  const asked = meta?.ui?.permissions
-  return {
-    ...whenPresent("camera", asked?.camera === undefined ? undefined : {}),
-    ...whenPresent("microphone", asked?.microphone === undefined ? undefined : {}),
-    ...whenPresent("geolocation", asked?.geolocation === undefined ? undefined : {}),
-    ...whenPresent("clipboardWrite", asked?.clipboardWrite === undefined ? undefined : {})
-  }
-}
 
 const darkMode = () => document.documentElement.classList.contains("dark")
 
@@ -150,7 +133,7 @@ function AppFrame({ session, view }: { readonly session: AppSession; readonly vi
         ref={frame}
         title={`${session.alias} ${session.tool}`}
         sandbox="allow-scripts allow-forms"
-        allow={buildAllowAttribute(permissionsOf(meta))}
+        allow={buildAllowAttribute(meta?.ui?.permissions)}
         className="h-[480px] w-full rounded-md border bg-white"
       />
       {status === undefined ? null : <p className="text-muted-foreground text-sm">{status}</p>}
@@ -177,7 +160,7 @@ export function AppSessionRoute() {
       return contents ?? null
     }
   })
-  const rendersApp = view.data?.mimeType === RESOURCE_MIME_TYPE || view.data?.mimeType === mcpAppMimeType
+  const rendersApp = view.data?.mimeType === mcpAppMimeType
 
   return (
     <Page

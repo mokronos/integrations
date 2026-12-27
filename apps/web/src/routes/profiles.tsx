@@ -1,8 +1,7 @@
 import { ArrowLeft } from "lucide-react"
 import { Link, useNavigate, useParams } from "react-router"
 import { toast } from "sonner"
-import { Option, Schema } from "effect"
-import { ProfileId, type Profile } from "@integragents/contracts"
+import type { Profile } from "@integragents/contracts"
 
 import { LoadingRows, Page, QueryError, ReloadButton } from "@/components/page"
 import { NewProfileDialog } from "@/components/profiles/new-profile-dialog"
@@ -19,7 +18,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { pluralise, when } from "@/lib/format"
 import * as gateway from "@/lib/gateway"
-import { keys, refetchAll, useInvalidate, useMutation, useProfiles } from "@/lib/queries"
+import { keys, useInvalidate, useMutation, useProfiles } from "@/lib/queries"
 import { toastError } from "@/lib/errors"
 
 export function ProfilesRoute() {
@@ -34,7 +33,7 @@ export function ProfilesRoute() {
       actions={
         <>
           <NewProfileDialog />
-          <ReloadButton onClick={() => refetchAll(profiles)} />
+          <ReloadButton query={profiles} />
         </>
       }
     >
@@ -101,12 +100,10 @@ export function ProfilesRoute() {
   )
 }
 
-const decodeProfileId = Schema.decodeUnknownOption(ProfileId)
-
 export function ProfileDetailRoute() {
-  const id = Option.getOrUndefined(decodeProfileId(useParams()["profileId"]))
+  const { profileId } = useParams()
   const profiles = useProfiles()
-  const profile = profiles.data?.find((entry) => entry.profile.id === id)?.profile
+  const profile = profiles.data?.find((entry) => entry.profile.id === profileId)?.profile
   return (
     <Page
       title={profile === undefined ? "Profile" : <ProfileTitle profile={profile} />}

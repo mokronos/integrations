@@ -6,6 +6,7 @@ import {
   ApprovalGroupWindowMinutes,
   ApprovalMethod,
   McpSurface,
+  type ApprovalDestination,
   type ApprovalDestinationId,
   ProfileCapability,
   type Profile
@@ -105,14 +106,14 @@ function Setting({
   children
 }: {
   readonly title: string
-  readonly description?: React.ReactNode
+  readonly description: React.ReactNode
   readonly children: React.ReactNode
 }) {
   return (
     <div className="grid gap-2 border-b py-4 last:border-b-0 sm:grid-cols-[minmax(0,16rem)_minmax(0,1fr)] sm:gap-6">
       <div className="space-y-1">
         <p className="text-sm font-medium">{title}</p>
-        {description === undefined ? null : <p className="text-muted-foreground text-xs">{description}</p>}
+        <p className="text-muted-foreground text-xs">{description}</p>
       </div>
       <div className="min-w-0 space-y-2">{children}</div>
     </div>
@@ -167,11 +168,7 @@ function SettingsForm({
   assigned
 }: {
   readonly profile: Profile
-  readonly destinations: ReadonlyArray<{
-    readonly id: ApprovalDestinationId
-    readonly name: string
-    readonly url: string
-  }>
+  readonly destinations: ReadonlyArray<ApprovalDestination>
   readonly assigned: ReadonlyArray<ApprovalDestinationId>
 }) {
   const invalidate = useInvalidate()

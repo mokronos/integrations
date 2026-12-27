@@ -133,20 +133,13 @@ function RegistrySkeleton() {
   ))
 }
 
-export function AddIntegrationDialog({
-  onInstalled,
-  variant = "default"
-}: {
-  readonly onInstalled?: (slug: string) => void
-  readonly variant?: "default" | "outline"
-}) {
+export function AddIntegrationDialog({ onInstalled }: { readonly onInstalled?: (slug: string) => void }) {
   const invalidate = useInvalidate()
   const navigate = useNavigate()
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState("")
   const [searchTerm, setSearchTerm] = useState("")
   const [kind, setKind] = useState<KindFilter>(ALL_KINDS)
-  const [installing, setInstalling] = useState<string | undefined>()
   const directUrl = endpointUrl(query)
   const trimmedQuery = directUrl === undefined ? query.trim().toLowerCase() : ""
 
@@ -185,12 +178,9 @@ export function AddIntegrationDialog({
   }, [browse.data, search.data, searchTerm, kind, trimmedQuery])
 
   const install = useMutation({
-    mutationFn: (url: string) => {
-      setInstalling(url)
-      return gateway.discoverIntegration({ url })
-    },
+    mutationFn: gateway.discoverIntegration,
     onSuccess: (result) => {
-      invalidate(keys.integrations, keys.connections)
+      invalidate(keys.integrations)
       toast.success(`Installed ${result.integration.name}`, {
         description: result.requiresAuthentication
           ? `${result.authMethods.length} authentication ${result.authMethods.length === 1 ? "option" : "options"} found. Choose one to connect.`
@@ -199,9 +189,9 @@ export function AddIntegrationDialog({
       setOpen(false)
       if (onInstalled === undefined) void navigate(`/integrations/${result.integration.slug}`)
       else onInstalled(result.integration.slug)
-    },
-    onSettled: () => setInstalling(undefined)
+    }
   })
+  const installing = install.isPending ? install.variables : undefined
 
   const loading =
     (browse.isPending && trimmedQuery.length === 0) ||
@@ -212,7 +202,7 @@ export function AddIntegrationDialog({
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger render={<Button variant={variant} />}>
+      <DialogTrigger render={<Button />}>
         <Plus className="size-4" /> Add integration
       </DialogTrigger>
       <DialogContent className="flex h-[min(48rem,calc(100dvh-2rem))] min-h-0 flex-col sm:max-w-4xl">

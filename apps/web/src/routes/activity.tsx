@@ -2,7 +2,7 @@ import { useMemo, useState } from "react"
 import { Activity, Filter, X } from "lucide-react"
 import { Link } from "react-router"
 
-import { AuditOutcomeBadge } from "@/components/audit-outcome"
+import { AuditOutcomeBadge, outcomes } from "@/components/audit-outcome"
 import { LoadingRows, Page, QueryError, ReloadButton } from "@/components/page"
 import { firstPage, Pagination } from "@/components/pagination"
 import { ToolIdentity } from "@/components/integrations/connection-identity"
@@ -14,7 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { when } from "@/lib/format"
 import type { AuditQuery } from "@/lib/gateway"
 import { whenPresent } from "@integragents/contracts"
-import { refetchAll, useAudit, useIntegrations, useProfiles } from "@/lib/queries"
+import { useAudit, useIntegrations, useProfiles } from "@/lib/queries"
 import { Option, Schema } from "effect"
 import { AuditOutcome, type AuditApproval, type AuditRecord, type ProfileId } from "@integragents/contracts"
 
@@ -31,15 +31,11 @@ const decidedBy = (record: AuditRecord): string | undefined =>
 const ALL = "all"
 const decodeOutcomeFilter = Schema.decodeUnknownSync(Schema.Union([AuditOutcome, Schema.Literal(ALL)]))
 const decodeInstant = Schema.decodeUnknownOption(Schema.DateFromString)
-const instantFilter = (value: string): string | undefined =>
-  Option.getOrUndefined(Option.map(decodeInstant(value), (date) => date.toISOString()))
+const instantFilter = (value: string): Date | undefined => Option.getOrUndefined(decodeInstant(value))
 const outcomeOptions = [
   { value: ALL, label: "Any outcome" },
-  { value: "succeeded", label: "Succeeded" },
-  { value: "failed", label: "Failed" },
-  { value: "denied", label: "Denied" },
-  { value: "pending", label: "Approval requested" }
-] as const
+  ...Object.entries(outcomes).map(([value, { label }]) => ({ value, label }))
+]
 
 type Filters = {
   readonly profileId: string
@@ -82,7 +78,7 @@ export function ActivityRoute() {
     <Page
       title="Activity"
       description="Every call made through the gateway, including ones that waited for approval."
-      actions={<ReloadButton onClick={() => refetchAll(audit)} />}
+      actions={<ReloadButton query={audit} />}
     >
       <QueryError error={audit.error} />
       <Card>

@@ -51,7 +51,7 @@ export function OAuthSetupDialog() {
   const state = session.data?.state ?? submit.data?.state
 
   useEffect(() => {
-    if (state?.status === "connected") invalidate(keys.integrations, keys.connections)
+    if (state?.status === "connected") invalidate(keys.integrations)
   }, [state?.status, invalidate])
 
   const close = () => {

@@ -1,7 +1,7 @@
 import { Badge } from "@/components/ui/badge"
 import type { AuditOutcome } from "@integragents/contracts"
 
-const outcomes = {
+export const outcomes = {
   succeeded: { label: "Succeeded", variant: "secondary" },
   failed: { label: "Failed", variant: "destructive" },
   denied: { label: "Denied", variant: "destructive" },

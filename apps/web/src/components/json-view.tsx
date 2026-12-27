@@ -58,19 +58,17 @@ const summarise = (value: Json): string => {
 export function JsonView({
   value,
   label,
-  defaultOpen = false,
-  className
+  defaultOpen = false
 }: {
   readonly value: Json
   readonly label: string
   readonly defaultOpen?: boolean
-  readonly className?: string
 }) {
   const [open, setOpen] = useState(defaultOpen)
   const text = JSON.stringify(value, null, 2)
 
   return (
-    <div className={cn("space-y-1", className)}>
+    <div className="space-y-1">
       <Button
         variant="ghost"
         size="sm"

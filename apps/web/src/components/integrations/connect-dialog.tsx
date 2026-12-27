@@ -4,8 +4,6 @@ import { useEffect, useState } from "react"
 
 import { AuthMethodDetails } from "@/components/integrations/auth-method-details"
 import { ErrorNotice } from "@/components/error-notice"
-import { FieldProblem } from "@/components/field-problem"
-import { fieldError } from "@/lib/errors"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
@@ -75,7 +73,7 @@ export function ReauthorizeDialog({
   const oauth = useOAuthConnect(integration, connection.name, method)
 
   useEffect(() => {
-    if (oauth.connected) invalidate(keys.integrations, keys.connections)
+    if (oauth.connected) invalidate(keys.integrations)
   }, [oauth.connected, invalidate])
 
   const changeOpen = (next: boolean) => {
@@ -172,7 +170,7 @@ export function ConnectFlow({
   const connected = connect.data !== undefined || oauth.connected
 
   useEffect(() => {
-    if (connected) invalidate(keys.integrations, keys.connections)
+    if (connected) invalidate(keys.integrations)
   }, [connected, invalidate])
 
   const selectMethod = (next: string) => {
@@ -240,15 +238,10 @@ export function ConnectFlow({
           ) : method.kind === "oauth" ? (
             oauth.fields
           ) : (
-            <CredentialFields
-              method={method}
-              values={values}
-              onChange={setValues}
-              problem={fieldError(connect.error, "values") ?? fieldError(connect.error, "template")}
-            />
+            <CredentialFields method={method} values={values} onChange={setValues} />
           )}
 
-          {connect.error === null || fieldError(connect.error, "values") !== undefined ? null : (
+          {connect.error === null ? null : (
             <ErrorNotice
               title="Connection failed"
               step="Saving the credential and verifying the endpoint"
@@ -305,13 +298,11 @@ const hasCredential = (method: AuthMethod, values: Readonly<Record<string, strin
 function CredentialFields({
   method,
   values,
-  onChange,
-  problem
+  onChange
 }: {
   readonly method: AuthMethod
   readonly values: Readonly<Record<string, string>>
   readonly onChange: (values: Readonly<Record<string, string>>) => void
-  readonly problem: string | undefined
 }) {
   if (method.kind === "none") {
     return (
@@ -336,12 +327,10 @@ function CredentialFields({
               value={values[key] ?? ""}
               onChange={(event) => onChange({ ...values, [key]: event.target.value })}
               placeholder={`Paste ${named ? key : label.toLowerCase()}`}
-              aria-invalid={problem !== undefined}
             />
           </div>
         )
       })}
-      <FieldProblem problem={problem} />
     </div>
   )
 }

@@ -10,16 +10,15 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { argumentAt, groupApprovals, splitArguments } from "@/lib/approval-groups"
+import { argumentAt, groupApprovals, pathLabel, splitArguments } from "@/lib/approval-groups"
 import { pluralise, until, when } from "@/lib/format"
-import { cn } from "@/lib/utils"
+import { cn, withMember } from "@/lib/utils"
 import * as gateway from "@/lib/gateway"
 import { keys, useIntegrations, useInvalidate, useMutation, useProfiles } from "@/lib/queries"
 import {
   ApprovalStatus,
   isJsonString,
   type ApprovalId,
-  type ArgumentPath,
   type ApprovalVerdict,
   type Caller,
   type IntegrationOverview,
@@ -50,7 +49,7 @@ const statusVariant = {
 type Decision = {
   readonly verdict: ApprovalVerdict
   readonly ids: readonly [ApprovalId, ...Array<ApprovalId>]
-  readonly remember?: boolean
+  readonly remember: boolean
 }
 
 function useDecision(onDecided?: () => void) {
@@ -134,19 +133,11 @@ function DecisionButtons({
   )
 }
 
-export function Origin({
-  profileId,
-  caller,
-  className
-}: {
-  readonly profileId: ProfileId
-  readonly caller: Caller
-  readonly className?: string
-}) {
+function Origin({ profileId, caller }: { readonly profileId: ProfileId; readonly caller: Caller }) {
   const profile = useProfiles().data?.find((entry) => entry.profile.id === profileId)?.profile
   const via = [caller.credentialName, caller.agent].filter((part) => part !== null).join(" · ")
   return (
-    <span className={cn("text-muted-foreground ml-auto text-xs", className)}>
+    <span className="text-muted-foreground ml-auto text-xs">
       <Link to={`/profiles/${profileId}`} className="text-foreground hover:underline">
         {profile?.name ?? "Unknown profile"}
       </Link>
@@ -246,8 +237,6 @@ function ApprovalCard({
   )
 }
 
-const pathLabel = (path: ArgumentPath): string => (path.length === 0 ? "arguments" : path.join("."))
-
 const cellText = (value: Json | undefined): string =>
   value === undefined ? "—" : isJsonString(value) ? value : JSON.stringify(value)
 
@@ -299,13 +288,7 @@ function ApprovalGroupCard({
 
   const decide = useDecision(() => setExcluded(new Set()))
 
-  const toggle = (id: ApprovalId) =>
-    setExcluded((current) => {
-      const next = new Set(current)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
+  const toggle = (id: ApprovalId) => setExcluded((current) => withMember(current, id, !current.has(id)))
   const allChosen = decidable.length > 0 && chosen.length === decidable.length
   const [first] = approvals
   if (first === undefined) return null

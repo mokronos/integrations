@@ -3,7 +3,6 @@ import { FetchHttpClient } from "effect/http"
 import { HttpApiClient } from "effect/http-api"
 import { GatewayApi } from "@integragents/gateway-api/definition"
 import {
-  Alias,
   asGatewayError,
   ConnectionName,
   InvalidInput,
@@ -42,12 +41,7 @@ const endpoints = Effect.runSync(
 
 /** Runs a call, failing it with the `GatewayError` it came to, whatever the transport did. */
 const run = <A, E extends GatewayCallFailure>(effect: Effect.Effect<A, E>): Promise<A> =>
-  Effect.runPromise(
-    effect.pipe(
-      Effect.provideService(FetchHttpClient.RequestInit, { credentials: "same-origin" }),
-      Effect.mapError(asGatewayError)
-    )
-  )
+  Effect.runPromise(Effect.mapError(effect, asGatewayError))
 
 /** What a person typed, as the name the gateway takes; one it would refuse fails here, naming the field. */
 const typed = <A>(schema: Schema.Codec<A, string>, field: string, value: string): Promise<A> =>
@@ -70,7 +64,6 @@ export const followEvents = (onEvent: (event: GatewayEvent) => void): (() => voi
         Stream.runForEach(Stream.timeout(events, eventStreamStallAfter), (event) => Effect.sync(() => onEvent(event)))
       ),
       Effect.andThen(Effect.fail(new EventStreamStalled())),
-      Effect.provideService(FetchHttpClient.RequestInit, { credentials: "same-origin" }),
       Effect.retry(Schedule.spaced(Duration.seconds(3)))
     )
   )
@@ -98,8 +91,8 @@ export const searchRegistry = async (input: {
     })
   )
 
-export const discoverIntegration = async (input: { readonly url: string }) =>
-  await run(endpoints.provisioning.discover({ payload: input }))
+export const discoverIntegration = async (url: string) =>
+  await run(endpoints.provisioning.discover({ payload: { url } }))
 
 export const renameIntegration = async (input: { readonly slug: string; readonly name: string }) =>
   await run(
@@ -108,8 +101,6 @@ export const renameIntegration = async (input: { readonly slug: string; readonly
       payload: { name: input.name }
     })
   )
-
-export const listConnections = async () => (await run(endpoints.provisioning.listConnections())).connections
 
 export const createConnection = async (input: {
   readonly integration: string
@@ -250,7 +241,7 @@ export const listDecidedApprovals = async (range: PageRange) =>
 export const decideApprovals = async (
   verdict: ApprovalVerdict,
   ids: readonly [ApprovalId, ...Array<ApprovalId>],
-  remember = false
+  remember: boolean
 ) => await run(endpoints.administrative.decideApprovals({ payload: { verdict, ids, remember } }))
 
 export const updateApprovalRule = async (id: ApprovalRuleId, pattern: ArgumentPattern) =>
@@ -261,10 +252,9 @@ export const deleteApprovalRule = async (id: ApprovalRuleId) =>
 
 export type AuditQuery = PageRange & {
   readonly profileId?: ProfileId
-  readonly alias?: string
   readonly tool?: string
   readonly outcome?: AuditOutcome
-  readonly since?: string
+  readonly since?: Date
 }
 
 export const listAudit = async (input: AuditQuery) =>
@@ -273,22 +263,19 @@ export const listAudit = async (input: AuditQuery) =>
       query: {
         ...pageQuery(input),
         ...whenPresent("profileId", input.profileId),
-        ...whenPresent("alias", input.alias === undefined ? undefined : Alias.make(input.alias)),
         ...whenPresent("tool", input.tool === undefined ? undefined : ToolName.make(input.tool)),
         ...whenPresent("outcome", input.outcome),
-        ...whenPresent("since", input.since === undefined ? undefined : new Date(input.since))
+        ...whenPresent("since", input.since)
       }
     })
   )
 
-export const refreshDrift = async (integration?: string) =>
-  (await run(endpoints.administrative.refreshDrift({ query: whenPresent("integration", integration) }))).reports
+export const refreshDrift = async (integration: string) =>
+  (await run(endpoints.administrative.refreshDrift({ query: { integration } }))).reports
 
 export type Me = Awaited<ReturnType<typeof fetchMe>>
 
 export const fetchMe = async () => await run(endpoints.auth.whoami())
-
-export type AuthProviders = Awaited<ReturnType<typeof fetchAuthProviders>>
 
 export const fetchAuthProviders = async () => await run(endpoints.auth.providers())
 
@@ -317,24 +304,12 @@ export type OAuthConsent = Awaited<ReturnType<typeof getOAuthConsent>>
 export const getOAuthConsent = async (id: string) => await run(endpoints.oauth.consent({ query: { id } }))
 
 export const decideOAuthConsent = async (id: string, decision: OAuthConsentDecision) =>
-  (
-    await run(
-      decision.decision === "deny"
-        ? endpoints.oauth.decideConsent({ query: { id }, payload: decision })
-        : endpoints.oauth.decideConsent({ query: { id }, payload: decision })
-    )
-  ).redirect
+  (await run(endpoints.oauth.decideConsent({ query: { id }, payload: decision }))).redirect
 
 export const getDeviceConsent = async (code: string) => await run(endpoints.oauth.deviceConsent({ query: { code } }))
 
 export const decideDeviceConsent = async (code: string, decision: OAuthConsentDecision) =>
-  (
-    await run(
-      decision.decision === "deny"
-        ? endpoints.oauth.decideDeviceConsent({ query: { code }, payload: decision })
-        : endpoints.oauth.decideDeviceConsent({ query: { code }, payload: decision })
-    )
-  ).approved
+  (await run(endpoints.oauth.decideDeviceConsent({ query: { code }, payload: decision }))).approved
 
 export const listOAuthGrants = async () => (await run(endpoints.oauth.listGrants())).grants
 

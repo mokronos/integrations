@@ -1,7 +1,7 @@
 import { useParams, useSearchParams } from "react-router"
 import { Check } from "lucide-react"
 import type { ConnectionRef, IntegrationOverview, Profile } from "@integragents/contracts"
-import { ConnectionName, connectionRefKey, IntegrationSlug, ToolName } from "@integragents/contracts"
+import { ConnectionName, IntegrationSlug, sameConnectionRef, ToolName } from "@integragents/contracts"
 
 import { ErrorNotice } from "@/components/error-notice"
 import { ConnectFlow } from "@/components/integrations/connect-dialog"
@@ -96,7 +96,7 @@ function AllowStep({
   }
   const offered = integration.tools.filter((tool) => tool.owner === "org" && tool.connection === account)
   const asking = offered.filter((tool) => tool.defaultDecision === "require_approval").length
-  const held = enabled.data?.filter((tool) => connectionRefKey(tool.connection) === connectionRefKey(connection)) ?? []
+  const held = enabled.data?.filter((tool) => sameConnectionRef(tool.connection, connection)) ?? []
 
   const allow = useMutation({
     mutationFn: () =>

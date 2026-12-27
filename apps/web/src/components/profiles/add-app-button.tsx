@@ -18,13 +18,13 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import * as gateway from "@/lib/gateway"
 import { mcpConfiguration } from "@/lib/mcp"
-import { keys, useInvalidate, useMcpUrl, useMutation } from "@/lib/queries"
+import { keys, useGatewayUrls, useInvalidate, useMutation } from "@/lib/queries"
 import { toastError } from "@/lib/errors"
 
 /** Issues one app its own key, named after the app, so its calls are attributed and it can be cut off alone. */
 export function AddAppButton({ profile }: { readonly profile: Profile }) {
   const invalidate = useInvalidate()
-  const mcpUrl = useMcpUrl().data
+  const mcpUrl = useGatewayUrls().data?.mcpUrl
   const [open, setOpen] = useState(false)
   const [name, setName] = useState("")
   const issue = useMutation({

@@ -14,7 +14,7 @@ import { Input } from "@/components/ui/input"
 import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item"
 import { Skeleton } from "@/components/ui/skeleton"
 import { pluralise } from "@/lib/format"
-import { refetchAll, useIntegrations } from "@/lib/queries"
+import { useIntegrations } from "@/lib/queries"
 
 function IntegrationsSkeleton() {
   return (
@@ -69,7 +69,7 @@ export function IntegrationsRoute() {
       actions={
         <>
           <AddIntegrationDialog />
-          <ReloadButton onClick={() => refetchAll(integrations)} />
+          <ReloadButton query={integrations} />
         </>
       }
     >

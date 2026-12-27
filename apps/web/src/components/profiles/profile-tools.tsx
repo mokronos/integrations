@@ -4,6 +4,7 @@ import { toast } from "sonner"
 import {
   connectionRefKey,
   connectionRefOf,
+  sameConnectionRef,
   type ApprovalRule,
   type ConnectionRef,
   type IntegrationOverview,
@@ -27,7 +28,7 @@ import { pluralise } from "@/lib/format"
 import * as gateway from "@/lib/gateway"
 import { keys, useApprovalRules, useIntegrations, useInvalidate, useMutation, useProfileTools } from "@/lib/queries"
 import { groupsOf, type Row } from "@/lib/tool-groups"
-import { cn } from "@/lib/utils"
+import { cn, withMember } from "@/lib/utils"
 import { toastError } from "@/lib/errors"
 
 type Setting = "off" | ToolDecision
@@ -271,14 +272,7 @@ function ToolEditor({
               <button
                 type="button"
                 aria-expanded={open}
-                onClick={() =>
-                  toggle((current) => {
-                    const next = new Set(current)
-                    if (next.has(group.slug)) next.delete(group.slug)
-                    else next.add(group.slug)
-                    return next
-                  })
-                }
+                onClick={() => toggle((current) => withMember(current, group.slug, !current.has(group.slug)))}
                 className="flex min-w-40 flex-1 items-center gap-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50 rounded-md"
               >
                 <ChevronRight
@@ -329,9 +323,7 @@ function ToolEditor({
                           setting={settingOf(row)}
                           onChange={(setting) => set([row], () => setting)}
                           rules={rules.filter(
-                            (rule) =>
-                              rule.tool === row.tool &&
-                              connectionRefKey(rule.connection) === connectionRefKey(row.connection)
+                            (rule) => rule.tool === row.tool && sameConnectionRef(rule.connection, row.connection)
                           )}
                           profile={profile}
                           disabled={disabled}

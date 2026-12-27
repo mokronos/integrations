@@ -3,7 +3,7 @@ import { ChevronRight, Plug } from "lucide-react"
 import { IntegrationIcon } from "@/components/integrations/integration-icon"
 import { CopyField } from "@/components/ui/copy-field"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { agentSetup, mcpConfiguration, mcpOAuthConfiguration } from "@/lib/mcp"
+import { agentSetup, apiKeyPlaceholder, mcpConfiguration, mcpOAuthConfiguration } from "@/lib/mcp"
 import type { CodingAgent, Snippet } from "@/lib/mcp"
 
 const agents: ReadonlyArray<{ readonly id: CodingAgent; readonly label: string; readonly host: string }> = [
@@ -12,15 +12,7 @@ const agents: ReadonlyArray<{ readonly id: CodingAgent; readonly label: string; 
   { id: "opencode", label: "OpenCode", host: "opencode.ai" }
 ]
 
-export function AgentConnect({
-  profileName,
-  url,
-  apiKey
-}: {
-  readonly profileName: string
-  readonly url: string
-  readonly apiKey: string
-}) {
+export function AgentConnect({ profileName, url }: { readonly profileName: string; readonly url: string }) {
   return (
     <Tabs defaultValue="claude">
       <TabsList>
@@ -36,7 +28,7 @@ export function AgentConnect({
         </TabsTrigger>
       </TabsList>
       {agents.map((agent) => {
-        const setup = agentSetup(agent.id, profileName, url, apiKey)
+        const setup = agentSetup(agent.id, profileName, url)
         return (
           <TabsContent key={agent.id} value={agent.id} className="space-y-2">
             {setup.browserLogin.map((snippet) => (
@@ -55,7 +47,7 @@ export function AgentConnect({
           For MCP clients that support OAuth. You will choose this profile during authorization.
         </p>
         <ApiKeyAlternative
-          snippet={{ label: "API key configuration", value: mcpConfiguration(profileName, url, apiKey) }}
+          snippet={{ label: "API key configuration", value: mcpConfiguration(profileName, url, apiKeyPlaceholder) }}
         />
       </TabsContent>
     </Tabs>

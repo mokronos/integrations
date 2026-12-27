@@ -12,26 +12,22 @@ import { ConfirmButton } from "@/components/ui/confirm-button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { when } from "@/lib/format"
 import * as gateway from "@/lib/gateway"
-import { apiKeyPlaceholder } from "@/lib/mcp"
-import { keys, useApiKeys, useGatewayUrl, useInvalidate, useMcpUrl, useMutation, useOAuthGrants } from "@/lib/queries"
+import { keys, useApiKeys, useGatewayUrls, useInvalidate, useMutation, useOAuthGrants } from "@/lib/queries"
 import { toastError } from "@/lib/errors"
 import { ErrorNotice } from "@/components/error-notice"
 
 type AppRow =
-  | { readonly kind: "key"; readonly key: ApiKeyView }
-  | { readonly kind: "oauth"; readonly grant: OAuthGrantView }
-
-const rowRevoked = (row: AppRow): boolean =>
-  row.kind === "key" ? row.key.revokedAt !== null : row.grant.revokedAt !== null
+  | { readonly kind: "key"; readonly app: ApiKeyView }
+  | { readonly kind: "oauth"; readonly app: OAuthGrantView }
 
 function RevokeApp({ row, profile }: { readonly row: AppRow; readonly profile: Profile }) {
   const invalidate = useInvalidate()
-  const name = row.kind === "key" ? row.key.name : row.grant.applicationName
+  const name = row.kind === "key" ? row.app.name : row.app.applicationName
   const revoke = useMutation({
     mutationFn: () =>
       row.kind === "key"
-        ? gateway.revokeKey(row.key.id).then(() => undefined)
-        : gateway.revokeOAuthGrant(row.grant.id).then(() => undefined),
+        ? gateway.revokeKey(row.app.id).then(() => undefined)
+        : gateway.revokeOAuthGrant(row.app.id).then(() => undefined),
     onSuccess: () => {
       invalidate(keys.apiKeys(profile.id), keys.oauthGrants, keys.profiles)
       toast.success(`${name} can no longer call this profile`)
@@ -58,16 +54,15 @@ function RevokeApp({ row, profile }: { readonly row: AppRow; readonly profile: P
 export function ProfileApps({ profile }: { readonly profile: Profile }) {
   const apiKeys = useApiKeys(profile.id)
   const grants = useOAuthGrants()
-  const gatewayUrl = useGatewayUrl()
-  const mcpUrl = useMcpUrl()
+  const urls = useGatewayUrls()
   const [showRevoked, setShowRevoked] = useState(false)
   const rows: ReadonlyArray<AppRow> = [
     ...(grants.data ?? [])
       .filter((grant) => grant.profileId === profile.id)
-      .map((grant) => ({ kind: "oauth" as const, grant })),
-    ...(apiKeys.data ?? []).map((key) => ({ kind: "key" as const, key }))
+      .map((app) => ({ kind: "oauth" as const, app })),
+    ...(apiKeys.data ?? []).map((app) => ({ kind: "key" as const, app }))
   ]
-  const live = rows.filter((row) => !rowRevoked(row))
+  const live = rows.filter((row) => row.app.revokedAt === null)
   const revoked = rows.length - live.length
   const shown = showRevoked ? rows : live
 
@@ -120,26 +115,19 @@ export function ProfileApps({ profile }: { readonly profile: Profile }) {
                   </TableRow>
                 ) : (
                   shown.map((row) => (
-                    <TableRow
-                      key={row.kind === "key" ? row.key.id : row.grant.id}
-                      className={rowRevoked(row) ? "opacity-55" : undefined}
-                    >
+                    <TableRow key={row.app.id} className={row.app.revokedAt !== null ? "opacity-55" : undefined}>
                       <TableCell className="font-medium">
-                        {row.kind === "key" ? row.key.name : row.grant.applicationName}
+                        {row.kind === "key" ? row.app.name : row.app.applicationName}
                       </TableCell>
                       <TableCell className="text-muted-foreground text-sm">
-                        {row.kind === "key" ? "API key" : `Browser login by ${row.grant.subjectEmail}`}
+                        {row.kind === "key" ? "API key" : `Browser login by ${row.app.subjectEmail}`}
                       </TableCell>
+                      <TableCell className="text-muted-foreground text-sm">{when(row.app.createdAt)}</TableCell>
                       <TableCell className="text-muted-foreground text-sm">
-                        {when(row.kind === "key" ? row.key.createdAt : row.grant.createdAt)}
-                      </TableCell>
-                      <TableCell className="text-muted-foreground text-sm">
-                        {(row.kind === "key" ? row.key.lastUsedAt : row.grant.lastUsedAt) === null
-                          ? "Never"
-                          : when(row.kind === "key" ? row.key.lastUsedAt : row.grant.lastUsedAt)}
+                        {row.app.lastUsedAt === null ? "Never" : when(row.app.lastUsedAt)}
                       </TableCell>
                       <TableCell className="text-right">
-                        {rowRevoked(row) ? (
+                        {row.app.revokedAt !== null ? (
                           <Badge variant="outline">revoked</Badge>
                         ) : (
                           <RevokeApp row={row} profile={profile} />
@@ -169,30 +157,22 @@ export function ProfileApps({ profile }: { readonly profile: Profile }) {
           </CardDescription>
         </CardHeader>
         <CardContent>
-          {gatewayUrl.error !== null || mcpUrl.error !== null ? (
+          {urls.error !== null ? (
             <ErrorNotice
               title="Could not load the gateway's addresses"
-              error={gatewayUrl.error ?? mcpUrl.error ?? new Error("Loading failed")}
-              onRetry={() => {
-                void gatewayUrl.refetch()
-                void mcpUrl.refetch()
-              }}
+              error={urls.error}
+              onRetry={() => void urls.refetch()}
             />
-          ) : gatewayUrl.isPending || mcpUrl.isPending ? (
+          ) : urls.isPending ? (
             <LoadingRows rows={2} />
-          ) : gatewayUrl.data === undefined || mcpUrl.data === undefined ? (
+          ) : urls.data.gatewayUrl === undefined || urls.data.mcpUrl === undefined ? (
             <p className="text-muted-foreground text-sm">
               This gateway has no public URL to name. Start it on loopback, or set
               <code className="mx-1 font-mono text-xs">INTEGRATIONS_PUBLIC_URL</code>
               to the address agents reach it at.
             </p>
           ) : (
-            <ConnectTabs
-              profileName={profile.name}
-              gatewayUrl={gatewayUrl.data}
-              mcpUrl={mcpUrl.data}
-              apiKey={apiKeyPlaceholder}
-            />
+            <ConnectTabs profileName={profile.name} gatewayUrl={urls.data.gatewayUrl} mcpUrl={urls.data.mcpUrl} />
           )}
         </CardContent>
       </Card>

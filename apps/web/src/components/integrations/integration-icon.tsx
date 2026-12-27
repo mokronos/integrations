@@ -5,30 +5,16 @@ import { useState } from "react"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
 
-export function IntegrationIcon({
-  host,
-  size = 16,
-  className
-}: {
-  readonly host: string | undefined
-  readonly size?: number
-  readonly className?: string
-}) {
+export function IntegrationIcon({ host, size = 16 }: { readonly host: string | undefined; readonly size?: number }) {
   const [failedHost, setFailedHost] = useState<string | undefined>()
   const [loadedHost, setLoadedHost] = useState<string | undefined>()
 
   if (host === undefined || failedHost === host) {
-    return (
-      <Plug
-        aria-hidden
-        className={cn("text-muted-foreground shrink-0", className)}
-        style={{ width: size, height: size }}
-      />
-    )
+    return <Plug aria-hidden className="text-muted-foreground shrink-0" style={{ width: size, height: size }} />
   }
 
   return (
-    <span className={cn("relative inline-block shrink-0", className)} style={{ width: size, height: size }}>
+    <span className="relative inline-block shrink-0" style={{ width: size, height: size }}>
       {loadedHost === host ? null : <Skeleton className="absolute inset-0 size-full" />}
       <img
         src={integrationLogoUrl(host)}

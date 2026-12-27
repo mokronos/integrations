@@ -62,7 +62,7 @@ const openCodeConfiguration = (name: string, server: OpenCodeRemoteServer): stri
     2
   )
 
-export const agentSetup = (agent: CodingAgent, clientName: string, url: string, apiKey: string): AgentSetup => {
+export const agentSetup = (agent: CodingAgent, clientName: string, url: string): AgentSetup => {
   const keyed = mcpServerName(clientName)
   switch (agent) {
     case "claude":
@@ -73,7 +73,7 @@ export const agentSetup = (agent: CodingAgent, clientName: string, url: string, 
         browserLoginHint: "Then run /mcp in Claude Code and choose Authenticate.",
         apiKey: {
           label: "Claude Code API key command",
-          value: `claude mcp add --transport http ${keyed} ${url} --header "Authorization: Bearer ${apiKey}"`
+          value: `claude mcp add --transport http ${keyed} ${url} --header "Authorization: Bearer ${apiKeyPlaceholder}"`
         }
       }
     case "codex":
@@ -87,7 +87,7 @@ export const agentSetup = (agent: CodingAgent, clientName: string, url: string, 
         browserLoginHint: "The login command opens your browser.",
         apiKey: {
           label: "Codex API key commands",
-          value: `export ${apiKeyEnvVar}=${JSON.stringify(apiKey)}\ncodex mcp add ${keyed} --url ${url} --bearer-token-env-var ${apiKeyEnvVar}`
+          value: `export ${apiKeyEnvVar}=${JSON.stringify(apiKeyPlaceholder)}\ncodex mcp add ${keyed} --url ${url} --bearer-token-env-var ${apiKeyEnvVar}`
         }
       }
     case "opencode":
@@ -99,7 +99,11 @@ export const agentSetup = (agent: CodingAgent, clientName: string, url: string, 
         browserLoginHint: "Add the server to opencode.json, then log in from your terminal.",
         apiKey: {
           label: "opencode.json with API key",
-          value: openCodeConfiguration(keyed, { url, oauth: false, headers: { Authorization: `Bearer ${apiKey}` } })
+          value: openCodeConfiguration(keyed, {
+            url,
+            oauth: false,
+            headers: { Authorization: `Bearer ${apiKeyPlaceholder}` }
+          })
         }
       }
   }

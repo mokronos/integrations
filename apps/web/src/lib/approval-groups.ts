@@ -46,6 +46,8 @@ export const splitArguments = (calls: ReadonlyArray<Json>): ArgumentSplit => {
   return { shared: pinnedObject(pinned), varying: free }
 }
 
+export const pathLabel = (path: ArgumentPath): string => (path.length === 0 ? "arguments" : path.join("."))
+
 export const argumentAt = (value: Json, path: ArgumentPath): Json | undefined =>
   path.reduce<Json | undefined>(
     (current, key) => (current !== undefined && isJsonObject(current) ? current[key] : undefined),

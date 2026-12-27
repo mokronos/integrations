@@ -19,8 +19,6 @@ import {
 import { cn } from "@/lib/utils"
 import { pluralise } from "@/lib/format"
 
-const maxDepth = 8
-
 const typeColor = {
   string: "text-syntax-string",
   number: "text-syntax-number",
@@ -34,19 +32,15 @@ function SchemaRow({
   name,
   schema,
   root,
-  required,
-  depth,
-  showRequired = true
+  required
 }: {
   readonly name: string
   readonly schema: JsonSchemaNode
   readonly root: JsonSchemaNode
-  readonly required: boolean
-  readonly depth: number
-  readonly showRequired?: boolean
+  readonly required?: boolean
 }) {
   const [open, setOpen] = useState(false)
-  const expandable = depth < maxDepth && isExpandable(schema, root)
+  const expandable = isExpandable(schema, root)
   const description = schema.description ?? resolve(schema, root).description
 
   const body = (
@@ -64,11 +58,11 @@ function SchemaRow({
           <span className={cn("font-mono text-xs font-normal", typeColor[typeKind(schema)])}>
             {typeLabel(schema, root)}
           </span>
-          {showRequired ? (
+          {required === undefined ? null : (
             <span className={cn("text-xs font-normal", required ? "text-primary" : "text-muted-foreground")}>
               {required ? "required" : "optional"}
             </span>
-          ) : null}
+          )}
           {schema.default === undefined ? null : (
             <span className="text-syntax-literal font-mono text-xs font-normal">= {valueLabel(schema.default)}</span>
           )}
@@ -98,22 +92,14 @@ function SchemaRow({
 
       {open && expandable ? (
         <div className="border-border/60 ml-4 border-l pl-1">
-          <SchemaChildren schema={schema} root={root} depth={depth + 1} />
+          <SchemaChildren schema={schema} root={root} />
         </div>
       ) : null}
     </li>
   )
 }
 
-function SchemaChildren({
-  schema,
-  root,
-  depth
-}: {
-  readonly schema: JsonSchemaNode
-  readonly root: JsonSchemaNode
-  readonly depth: number
-}) {
+function SchemaChildren({ schema, root }: { readonly schema: JsonSchemaNode; readonly root: JsonSchemaNode }) {
   const children = childrenOf(schema, root)
 
   switch (children.kind) {
@@ -127,7 +113,6 @@ function SchemaChildren({
               schema={property.schema}
               root={root}
               required={property.required}
-              depth={depth}
             />
           ))}
         </ul>
@@ -136,14 +121,14 @@ function SchemaChildren({
     case "items":
       return (
         <ul className="min-w-0">
-          <SchemaRow name="items" schema={children.schema} root={root} required depth={depth} showRequired={false} />
+          <SchemaRow name="items" schema={children.schema} root={root} />
         </ul>
       )
 
     case "values":
       return (
         <ul className="min-w-0">
-          <SchemaRow name="[key]" schema={children.schema} root={root} required depth={depth} showRequired={false} />
+          <SchemaRow name="[key]" schema={children.schema} root={root} />
         </ul>
       )
 
@@ -160,9 +145,6 @@ function SchemaChildren({
                 name={variant.title ?? `option ${index + 1}`}
                 schema={variant}
                 root={root}
-                required={false}
-                depth={depth}
-                showRequired={false}
               />
             ))}
           </ul>
@@ -219,7 +201,7 @@ export function SchemaView({ schema, label }: { readonly schema: Schema.Json | u
         <p className="text-muted-foreground px-3 py-2.5 text-sm">{root.description ?? "No fields."}</p>
       ) : (
         <div className="p-1">
-          <SchemaChildren schema={root} root={root} depth={0} />
+          <SchemaChildren schema={root} root={root} />
         </div>
       )}
       {raw(true)}

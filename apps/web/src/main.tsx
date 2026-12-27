@@ -6,7 +6,6 @@ import { BrowserRouter } from "react-router"
 
 import App from "@/App"
 import { keys } from "@/lib/queries"
-import { TooltipProvider } from "@/components/ui/tooltip"
 
 import "@/index.css"
 
@@ -34,9 +33,7 @@ createRoot(container).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
-        <TooltipProvider>
-          <App />
-        </TooltipProvider>
+        <App />
       </BrowserRouter>
     </QueryClientProvider>
   </StrictMode>

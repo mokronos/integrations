@@ -51,7 +51,7 @@ export function AwaitingAuthorization({
   authorizationUrl
 }: {
   readonly description: string
-  readonly authorizationUrl: string | undefined
+  readonly authorizationUrl: string
 }) {
   return (
     <Alert>
@@ -59,16 +59,14 @@ export function AwaitingAuthorization({
       <AlertTitle>Waiting for provider authorization</AlertTitle>
       <AlertDescription className="space-y-2">
         <p>{description}</p>
-        {authorizationUrl === undefined ? null : (
-          <a
-            className="inline-flex items-center gap-1 font-medium"
-            href={authorizationUrl}
-            target="_blank"
-            rel="noreferrer"
-          >
-            Open authorization page <ExternalLink className="size-3" />
-          </a>
-        )}
+        <a
+          className="inline-flex items-center gap-1 font-medium"
+          href={authorizationUrl}
+          target="_blank"
+          rel="noreferrer"
+        >
+          Open authorization page <ExternalLink className="size-3" />
+        </a>
       </AlertDescription>
     </Alert>
   )
