@@ -1,4 +1,4 @@
-import { Cause, Context, Effect, Layer, Option, Result, Schema } from "effect"
+import { Cause, Context, Effect, Exit, Layer, Option, Result, Schema, Scope } from "effect"
 import { FileSystem, Path } from "effect"
 import { Etag, HttpClient, HttpEffect, HttpMiddleware, HttpPlatform, HttpRouter, HttpServerRequest } from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
@@ -16,7 +16,7 @@ import {
   ProvisioningLayer,
   SystemLayer
 } from "./handlers.ts"
-import { ControlPlaneAssets, GatewayConfig, SessionPolicy } from "./services.ts"
+import { BackgroundScope, ControlPlaneAssets, GatewayConfig, SessionPolicy } from "./services.ts"
 import { ErrorCapture, traceIdFor } from "./observability.ts"
 import { errorResponse } from "./error-response.ts"
 import { gzipReads } from "./compression.ts"
@@ -220,13 +220,15 @@ export interface GatewayHandle {
 
 export const createGatewayHandler = (options: GatewayHandlerOptions): GatewayHandle => {
   const telemetry = options.telemetry ?? Layer.empty
+  const background = Scope.makeUnsafe("parallel")
+  const services = Context.add(gatewayServicesContext(options), BackgroundScope, background)
   const app = HttpApiBuilder.layer(GatewayApi).pipe(
     Layer.provideMerge(gatewayAppLayer(options)),
     HttpRouter.provideRequest(
       Layer.mergeAll(
         options.httpClient,
         webCryptoLayer,
-        Layer.succeedContext(gatewayServicesContext(options)),
+        Layer.succeedContext(services),
         Layer.succeed(GatewayConfig, settingsOf(options)),
         options.errorCapture === undefined ? ErrorCapture.logging : Layer.succeed(ErrorCapture, options.errorCapture)
       )
@@ -255,7 +257,7 @@ export const createGatewayHandler = (options: GatewayHandlerOptions): GatewayHan
   })
   const mcp = createMcpGatewayHandler({
     store: options.store,
-    services: gatewayServicesContext(options),
+    services,
     settings: settingsOf(options),
     httpClient: options.httpClient,
     telemetry,
@@ -273,6 +275,7 @@ export const createGatewayHandler = (options: GatewayHandlerOptions): GatewayHan
         : web.handler(request, contextFor(requestContext) ?? Context.empty())
     },
     dispose: async () => {
+      await Effect.runPromise(Scope.close(background, Exit.void))
       await mcp.dispose()
       await oauth.dispose()
       await web.dispose()

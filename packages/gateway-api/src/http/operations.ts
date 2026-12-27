@@ -47,8 +47,8 @@ import type {
   OAuthSessionError,
   PasswordError
 } from "@integragents/gateway-core"
-import { capture, ErrorCapture } from "./observability.ts"
-import { GatewayConfig } from "./services.ts"
+import { capture, ErrorCapture, traceIdFor } from "./observability.ts"
+import { BackgroundScope, GatewayConfig } from "./services.ts"
 import { OAuthFlowSessions } from "@integragents/gateway-core"
 
 /** Everything a gateway operation may reach for, whichever surface invoked it. */
@@ -58,6 +58,7 @@ export type GatewayOperationServices =
   | IntegrationServices
   | OAuthFlowSessions
   | GatewayConfig
+  | BackgroundScope
   | ErrorCapture
   | CryptoServices
   | HttpClient.HttpClient
@@ -78,12 +79,13 @@ export const asCallerFailure = <A, R>(
 export const invokeDependencies: Effect.Effect<
   InvokeDependencies,
   never,
-  GatewayStoreService | Integrations | OAuthFlowSessions | GatewayConfig | ErrorCapture
+  GatewayStoreService | Integrations | OAuthFlowSessions | GatewayConfig | BackgroundScope | ErrorCapture
 > = Effect.gen(function* () {
   const store = yield* GatewayStoreService
   const integrations = yield* Integrations
   const oauth = yield* OAuthFlowSessions
   const config = yield* GatewayConfig
+  const background = yield* BackgroundScope
   const reviewer = yield* Effect.serviceOption(ApprovalReviewer)
   return {
     store,
@@ -103,7 +105,7 @@ export const invokeDependencies: Effect.Effect<
           store,
           ...whenPresentMap("dashboardUrl", config.dashboardUrl?.(), (url) => url)
         })
-      )
+      ).pipe(Effect.catchCause(traceIdFor), Effect.forkIn(background), Effect.asVoid)
   }
 })
 
