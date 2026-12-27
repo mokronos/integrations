@@ -4,12 +4,7 @@ import { Digest, SecureRandom } from "effect/crypto"
 /** What minting identifiers and hashing secrets needs. */
 export type CryptoServices = SecureRandom.SecureRandom | Digest.Digest
 
-/**
- * Randomness and digests over the platform's WebCrypto, which Bun, Node, and the
- * Cloudflare runtime all expose as `globalThis.crypto`. One layer covers every
- * place the gateway runs, so minting an identifier does not depend on which
- * one it is running in.
- */
+/** Bun, Node and the Cloudflare runtime all expose WebCrypto, so one layer serves them all. */
 export const webCryptoLayer: Layer.Layer<CryptoServices> = Layer.merge(
   SecureRandom.layerWebCrypto,
   Digest.layerWebCrypto

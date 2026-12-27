@@ -1,4 +1,4 @@
-import { ArrowRight, FileText } from "lucide-react"
+import { ArrowRight } from "lucide-react"
 import { REPO, QUICKSTART } from "../content.ts"
 import { CopyButton } from "../components.tsx"
 
@@ -43,13 +43,6 @@ export function GetStarted() {
             >
               View on GitHub
               <ArrowRight className="size-4" />
-            </a>
-            <a
-              href={REPO}
-              className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-6 py-3 font-medium transition hover:bg-white/10"
-            >
-              <FileText className="size-4" />
-              Read the docs
             </a>
           </div>
         </div>

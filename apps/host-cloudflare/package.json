@@ -6,7 +6,6 @@
   "description": "The integrations gateway on Cloudflare: one Worker serving the dashboard, the gateway and its blobs in a SQLite Durable Object. Provisioned with Alchemy.",
   "license": "MIT",
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json",
     "dev": "alchemy dev",
     "deploy": "alchemy deploy",
     "destroy": "alchemy destroy",

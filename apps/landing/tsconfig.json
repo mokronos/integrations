@@ -3,10 +3,7 @@
   "compilerOptions": {
     "composite": false,
     "incremental": false,
-    "declaration": false,
-    "declarationMap": false,
-    "types": ["vite/client", "node", "bun"],
-    "allowArbitraryExtensions": true,
+    "types": ["vite/client", "node"],
     "erasableSyntaxOnly": true
   },
   "include": ["src", "vite.config.ts"],

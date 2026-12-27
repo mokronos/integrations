@@ -19,7 +19,6 @@ type Capability = "tools" | "skills" | "events"
 const isConnected = (integration: IntegrationOverview): boolean =>
   integration.connections.some((connection) => connection.status === "connected")
 
-/** One row that opens to show what it is made of. */
 function Expandable({
   title,
   badges,
@@ -160,11 +159,6 @@ function Listing<A>({
   return items.length === 0 ? <p className="text-muted-foreground text-sm">{empty}</p> : <>{items.map(render)}</>
 }
 
-/**
- * What an integration offers an agent, the way a plugin lists its
- * capabilities: the tools it can call, the skills its server publishes, and
- * the events (MCP Events) it can be told about.
- */
 export function IntegrationCapabilities({ integration }: { readonly integration: IntegrationOverview }) {
   const [filter, setFilter] = useState("")
   const [tab, setTab] = useState<Capability>("tools")

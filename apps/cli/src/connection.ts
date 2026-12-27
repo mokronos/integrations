@@ -11,11 +11,7 @@ export const cliError = (message: string): IntegrationsCliError => new Integrati
 // oxlint-disable-next-line anti-slop/no-unknown-parameters
 export const thrownMessage = (thrown: unknown): string => (thrown instanceof Error ? thrown.message : String(thrown))
 
-/**
- * Hands the URL to the desktop and stops caring. A host with no browser, or
- * none we know how to ask, is not a reason to fail the command — the URL was
- * printed either way.
- */
+/** Failing to open a browser is fine, because the URL was printed either way. */
 export const openBrowser = (url: string): Effect.Effect<void, never, ChildProcessSpawner.ChildProcessSpawner> => {
   const [program, ...arguments_] =
     process.platform === "darwin"

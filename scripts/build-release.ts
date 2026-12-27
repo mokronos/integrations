@@ -1,6 +1,9 @@
 import path from "node:path"
 import type { BunPlugin } from "bun"
-import { Schema } from "effect"
+import { Effect, Schema } from "effect"
+import { Command, Flag } from "effect/cli"
+import * as BunServices from "@effect/platform-bun/BunServices"
+import packageMetadata from "../package.json" with { type: "json" }
 
 const CompileTarget = Schema.Literals([
   "bun-linux-x64-baseline",
@@ -9,37 +12,12 @@ const CompileTarget = Schema.Literals([
   "bun-darwin-arm64"
 ])
 
-const BuildOptions = Schema.Struct({
-  target: CompileTarget,
-  outfile: Schema.String
-})
-type BuildOptions = typeof BuildOptions.Type
-
 const nativePackages = {
   "bun-linux-x64-baseline": "@libsql/linux-x64-gnu",
   "bun-linux-arm64": "@libsql/linux-arm64-gnu",
   "bun-darwin-x64": "@libsql/darwin-x64",
   "bun-darwin-arm64": "@libsql/darwin-arm64"
 } as const satisfies Record<typeof CompileTarget.Type, string>
-
-const usage = `Build a standalone integrations release executable.
-
-Usage:
-  bun run release:build --target <target> --outfile <path>
-`
-
-const parseOptions = (argv: ReadonlyArray<string>): BuildOptions => {
-  const values: Record<string, string> = {}
-  for (let index = 0; index < argv.length; index += 2) {
-    const flag = argv[index]
-    const value = argv[index + 1]
-    if ((flag !== "--target" && flag !== "--outfile") || value === undefined) {
-      throw new Error(usage)
-    }
-    values[flag.slice(2)] = value
-  }
-  return Schema.decodeUnknownSync(BuildOptions)(values)
-}
 
 const repositoryDirectory = path.resolve(import.meta.dirname, "..")
 const webDirectory = path.join(repositoryDirectory, "apps", "web", "dist")
@@ -109,16 +87,15 @@ const releasePlugin = (target: typeof CompileTarget.Type): BunPlugin => {
   }
 }
 
-const main = async (): Promise<void> => {
-  const options = parseOptions(process.argv.slice(2))
+const build = async (target: typeof CompileTarget.Type, outfile: string): Promise<void> => {
   const result = await Bun.build({
     entrypoints: [path.join(repositoryDirectory, "apps", "cli", "src", "standalone.ts")],
-    compile: { target: options.target, outfile: path.resolve(options.outfile) },
+    compile: { target, outfile: path.resolve(outfile) },
     minify: true,
     format: "esm",
     bytecode: true,
     define: { releaseBuild: JSON.stringify(crypto.randomUUID()) },
-    plugins: [releasePlugin(options.target)]
+    plugins: [releasePlugin(target)]
   })
   if (!result.success) {
     for (const log of result.logs) console.error(JSON.stringify(log))
@@ -126,9 +103,13 @@ const main = async (): Promise<void> => {
   }
 }
 
-try {
-  await main()
-} catch (error) {
-  console.error(error)
-  process.exitCode = 1
-}
+const command = Command.make(
+  "release:build",
+  { target: Flag.Literals("target", CompileTarget.literals), outfile: Flag.String("outfile") },
+  (flags) => Effect.promise(() => build(flags.target, flags.outfile))
+).pipe(Command.withDescription("Build a standalone integrations release executable."))
+
+Command.runWith(command, { version: packageMetadata.version })(process.argv.slice(2)).pipe(
+  Effect.provide(BunServices.layer),
+  Effect.runPromise
+)

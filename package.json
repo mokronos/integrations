@@ -16,7 +16,6 @@
     "@cloudflare/workers-types": "5.20260822.1",
     "@effect/platform-bun": "4.2.1",
     "@effect/platform-node": "4.2.1",
-    "@effect/platform-node-shared": "4.2.1",
     "@effect/sql-libsql": "4.2.1",
     "@effect/sql-sqlite-do": "4.2.1",
     "@effect/tsgo": "0.80.0",
@@ -38,7 +37,6 @@
     "drizzle-kit": "^0.31.10",
     "drizzle-orm": "^0.45.2",
     "effect": "4.2.1",
-    "effect-solutions": "^0.5.3",
     "ipaddr.js": "^2.5.0",
     "lucide-react": "^1.23.0",
     "oauth4webapi": "^3.8.8",
@@ -59,14 +57,10 @@
     "vitest": "^5.1.2"
   },
   "overrides": {
-    "@effect/platform-node-shared": "catalog:",
     "effect": "catalog:"
   },
   "scripts": {
-    "build:observability": "bun run --cwd packages/observability build",
-    "build:client": "bun run --cwd apps/ts build",
-    "build:gateway": "bun run build:contracts && bun run build:observability && bun run build:integrations && bun run build:gateway-core && bun run build:gateway-api && bun run build:client && bun run --cwd apps/cli build",
-    "build": "bun run build:gateway",
+    "build": "bun run --filter './packages/*' --filter ./apps/ts --filter ./apps/cli build",
     "dev:control-plane": "bun run --cwd apps/web dev",
     "build:control-plane": "bun run --cwd apps/web build",
     "serve:control-plane": "bun run build:control-plane && INTEGRATIONS_WEB_DIR=\"$PWD/apps/web/dist\" bun run apps/cli/src/main.ts serve",
@@ -76,7 +70,7 @@
     "ii": "bun run apps/cli/src/main.ts",
     "install:local": "bun run apps/cli/install-local.ts",
     "release:build": "bun run scripts/build-release.ts",
-    "refresh": "bun run build:gateway && bun run scripts/refresh.ts",
+    "refresh": "bun run build && bun run scripts/refresh.ts",
     "db:generate": "bun run --cwd packages/gateway-core db:generate && bun run --cwd packages/integrations db:generate && bun run --cwd apps/platform-demo db:generate",
     "db:reset": "bun run scripts/db-reset.ts",
     "with:local": "op run --env-file=.env.local.op --",
@@ -90,10 +84,6 @@
     "typecheck": "tsc --build --noEmit && tsc -p apps/web && tsc -p apps/landing && tsc -p apps/host-cloudflare",
     "test": "bun --bun run vitest run",
     "verify": "bun run check && bun run test && bun run build:control-plane",
-    "build:contracts": "bun run --cwd packages/contracts build",
-    "build:integrations": "bun run --cwd packages/integrations build",
-    "build:gateway-core": "bun run --cwd packages/gateway-core build",
-    "build:gateway-api": "bun run --cwd packages/gateway-api build",
     "test:watch": "bun --bun run vitest"
   },
   "dependencies": {
@@ -107,7 +97,6 @@
     "@integragents/client": "workspace:^",
     "@oxlint/plugins": "catalog:",
     "@types/bun": "catalog:",
-    "effect-solutions": "catalog:",
     "oxc-parser": "catalog:",
     "oxfmt": "catalog:",
     "oxlint": "catalog:",

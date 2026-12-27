@@ -25,9 +25,6 @@ export default defineConfig({
           })
         }
       }
-    },
-    fs: {
-      allow: [path.resolve(import.meta.dirname, "../../..")]
     }
   }
 })

@@ -155,9 +155,7 @@ export const Profile = Schema.Struct({
   approvalGroupWindowMinutes: ApprovalGroupWindowMinutes,
   /** Tools of newly connected services are enabled with their default decision. */
   includeNewTools: Schema.Boolean,
-  /** Minutes a call waits for a decision; null waits until someone decides. */
   approvalExpiryMinutes: Schema.NullOr(ApprovalExpiryMinutes),
-  /** The people its credentials may act for; a call for anyone else is refused. */
   subjects: ProfileSubjects,
   createdAt: Schema.Date,
   revokedAt: Schema.NullOr(Schema.Date)
@@ -377,7 +375,6 @@ export const InvocationPending = Schema.Struct({
 export type InvocationPending = typeof InvocationPending.Type
 export const InvocationDenied = Schema.Struct({ status: Schema.Literal("denied"), reason: Schema.String })
 export type InvocationDenied = typeof InvocationDenied.Type
-/** `error` is the failure in full; outcomes remembered before it existed carry only `message`. */
 export const InvocationFailed = Schema.Struct({
   status: Schema.Literal("failed"),
   message: Schema.String,
@@ -496,5 +493,3 @@ export const DriftEntry = Schema.Struct({
   tool: ToolName
 })
 export type DriftEntry = typeof DriftEntry.Type
-
-export { Alias, ApprovalStatus, ConnectionName, IntegrationSlug, ConnectionOwner, ToolName }

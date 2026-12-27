@@ -50,7 +50,7 @@
   },
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.build.json",
-    "db:generate": "drizzle-kit generate && bun run ../../scripts/embed-migrations.ts --package . --out src/store-migrations.gen.ts --name gatewayMigrations --type-import @integragents/integrations",
+    "db:generate": "drizzle-kit generate && bun run ../../scripts/embed-migrations.ts --out src/store-migrations.gen.ts --name gatewayMigrations --type-import @integragents/integrations",
     "prepack": "bun run build"
   },
   "dependencies": {

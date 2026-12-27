@@ -32,7 +32,6 @@ function ConsentError({ title, error }: { readonly title: string; readonly error
   )
 }
 
-/** The application asking, the profile it would act as, and the person's answer. */
 function ConsentForm({
   title,
   view,

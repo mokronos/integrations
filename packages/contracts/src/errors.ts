@@ -553,7 +553,7 @@ export const UpstreamFailure = Schema.Literals([
 ])
 export type UpstreamFailure = typeof UpstreamFailure.Type
 
-const transient = (reason: UpstreamFailure | ToolCallFailure): boolean =>
+const transient = (reason: ToolCallFailure): boolean =>
   reason === "rate_limited" || reason === "unavailable" || reason === "network" || reason === "timeout"
 
 const upstreamHint = (reason: UpstreamFailure): string | undefined => {
@@ -748,18 +748,7 @@ export class OAuthScopeRequired extends Schema.TaggedError<OAuthScopeRequired>()
   }
 }
 
-export const ToolCallFailure = Schema.Literals([
-  "unauthorized",
-  "forbidden",
-  "rate_limited",
-  "refused",
-  "rejected",
-  "unavailable",
-  "network",
-  "timeout",
-  "protocol",
-  "tool_error"
-])
+export const ToolCallFailure = Schema.Literals([...UpstreamFailure.literals, "tool_error"])
 export type ToolCallFailure = typeof ToolCallFailure.Type
 
 /** A tool call the upstream did not complete. */
@@ -851,7 +840,6 @@ export class GatewayUnavailable extends Schema.TaggedError<GatewayUnavailable>()
   }
 }
 
-/** The gateway speaks another protocol version than this client; raised by clients. */
 export class GatewayIncompatible extends Schema.TaggedError<GatewayIncompatible>()(
   "GatewayIncompatible",
   { expected: Schema.Number, received: Schema.optional(Schema.Number), ...presented },

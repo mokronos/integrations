@@ -186,8 +186,6 @@ export const loginOperatorInBrowser = Effect.fn("Session.loginInBrowser")(functi
   }
   if (options.noOpen !== true) yield* openBrowser(start.authorizationUrl)
 
-  // Wait no longer than the gateway says the request is good for, and no
-  // longer than the caller asked to wait.
   const patience = Duration.min(
     DateTime.distance(yield* DateTime.now, DateTime.makeUnsafe(start.expiresAt)),
     Duration.seconds(options.timeoutSeconds ?? 300)

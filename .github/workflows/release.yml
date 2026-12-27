@@ -116,7 +116,7 @@ jobs:
       # Each package's `prepack` builds only itself, so the dependency order is
       # established up front: gateway-core compiles against the host's and the
       # contracts' emitted types.
-      - run: bun run build:gateway
+      - run: bun run build
       # A packed manifest leaves this repository, where `workspace:` means
       # nothing, and `bun pm pack` would resolve it against a lockfile that
       # still records the version each package had when it was first installed.

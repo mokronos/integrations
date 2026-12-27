@@ -3,7 +3,6 @@
 **/.env
 **/.env.*
 **/.alchemy
-**/.wrangler
 **/tsconfig.tsbuildinfo
 .git
 .reference

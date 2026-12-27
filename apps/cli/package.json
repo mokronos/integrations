@@ -38,17 +38,14 @@
   ],
   "scripts": {
     "test:remote": "bun run test/remote.acceptance.ts",
-    "typecheck": "tsc -p ../../tsconfig.json --noEmit",
     "build:agent": "bun build src/agent.ts --target bun --minify --outfile dist/i.js",
     "build": "bun run build:agent && bun run --cwd ../web build && rm -rf web && cp -R ../web/dist web",
     "prepack": "bun run build"
   },
   "dependencies": {
     "@effect/platform-bun": "catalog:",
-    "@effect/platform-node-shared": "catalog:",
     "@integragents/contracts": "workspace:^",
     "@integragents/gateway-api": "workspace:^",
-    "@integragents/gateway-core": "workspace:^",
     "@integragents/client": "workspace:^",
     "@integragents/integrations": "workspace:^",
     "@integragents/observability": "workspace:^",

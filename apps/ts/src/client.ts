@@ -104,11 +104,7 @@ export const gatewayTransport = (
     )
   }))
 
-/**
- * Every endpoint agents call, derived from the API definition the gateway
- * serves. Request shapes, response decoding, and the error each route can
- * return all come from that one description rather than being restated here.
- */
+/** Every endpoint agents call, derived from the API definition the gateway serves. */
 export type GatewayEndpoints = Effect.Success<ReturnType<typeof makeEndpoints>>
 
 const makeEndpoints = (transport: GatewayTransport) => HttpApiClient.makeWith(AgentApi, transport)

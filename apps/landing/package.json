@@ -6,9 +6,7 @@
   "description": "Marketing landing page for the integrations gateway, published to GitHub Pages.",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
-    "preview": "vite preview",
-    "typecheck": "tsc"
+    "build": "tsc && vite build"
   },
   "dependencies": {
     "@fontsource-variable/geist": "catalog:",
@@ -19,7 +17,6 @@
     "tailwindcss": "catalog:"
   },
   "devDependencies": {
-    "@types/bun": "catalog:",
     "@types/node": "catalog:",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",

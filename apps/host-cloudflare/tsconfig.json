@@ -4,9 +4,7 @@
   // Cloudflare runtime types stay out of bun's globals.
   "compilerOptions": {
     "composite": false,
-    "incremental": false,
-    "declaration": false,
-    "declarationMap": false
+    "incremental": false
   },
   "include": ["src", "test", "alchemy.run.ts"],
   "exclude": ["dist", "node_modules", ".alchemy"]

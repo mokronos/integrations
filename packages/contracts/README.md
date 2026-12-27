@@ -4,19 +4,19 @@ The shared vocabulary and wire contracts every component of this system agrees
 on. Depends on `effect` and nothing else, so a browser or a published client can
 decode a gateway response without acquiring the host's dependency graph.
 
-| Module                   | Holds                                                                                          |
-| ------------------------ | ---------------------------------------------------------------------------------------------- |
-| `vocabulary.ts`          | The branded identifiers: `IntegrationSlug`, `ConnectionName`, `ToolName`, `OwnerTier`, `Alias` |
-| `address.ts`             | `ToolAddress`, `ConnectionAddress`, and the functions that build and parse them                |
-| `integration.ts`         | `Integration`, `AuthMethod`, `AuthPlacement`, `McpProbe`, `OpenApiPreview`                     |
-| `connection.ts`          | `Connection`                                                                                   |
-| `tool.ts`                | `Tool`, `ToolSummary`                                                                          |
-| `oauth.ts`               | `OAuthServerProbe`, `OAuthStart`                                                               |
-| `overview.ts`            | The dashboard aggregates                                                                       |
-| `discovery.ts`           | What classifying an endpoint returns, and what `integrations validate` accepts                 |
-| `registry.ts`            | integrations.sh search shapes                                                                  |
-| `version.ts`             | The negotiated protocol version and the gateway release version                                |
-| `json.ts`, `optional.ts` | The helpers every boundary uses                                                                |
+| Module                   | Holds                                                                                                |
+| ------------------------ | ---------------------------------------------------------------------------------------------------- |
+| `vocabulary.ts`          | The branded identifiers: `IntegrationSlug`, `ConnectionName`, `ToolName`, `ConnectionOwner`, `Alias` |
+| `address.ts`             | `ToolAddress`, `ConnectionAddress`, and the functions that build and parse them                      |
+| `integration.ts`         | `Integration`, `AuthMethod`, `AuthPlacement`, `McpProbe`, `OpenApiPreview`                           |
+| `connection.ts`          | `Connection`                                                                                         |
+| `tool.ts`                | `Tool`, `ToolSummary`                                                                                |
+| `oauth.ts`               | `OAuthSessionView`                                                                                   |
+| `overview.ts`            | The dashboard aggregates                                                                             |
+| `discovery.ts`           | What classifying an endpoint returns, and what `integrations validate` accepts                       |
+| `registry.ts`            | integrations.sh search shapes                                                                        |
+| `version.ts`             | The negotiated protocol version and the gateway release version                                      |
+| `json.ts`, `optional.ts` | The helpers every boundary uses                                                                      |
 
 ## Why the vocabulary lives here
 

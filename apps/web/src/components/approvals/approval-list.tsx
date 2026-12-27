@@ -134,7 +134,6 @@ function DecisionButtons({
   )
 }
 
-/** Which profile asked, and through which app. */
 export function Origin({
   profileId,
   caller,
@@ -446,7 +445,6 @@ function ApprovalGroupCard({
   )
 }
 
-/** Grouped approval cards, decidable in place. */
 export function ApprovalList({
   approvals,
   selected = null
