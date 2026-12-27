@@ -252,6 +252,7 @@ export const prepareFlow = Effect.fn("OAuth.prepareFlow")(function* (
       connection: input.connection,
       template: input.authMethod.template,
       redirectUri,
+      scopes: setup.scopes,
       ...whenPresent("owner", input.owner)
     })
   )

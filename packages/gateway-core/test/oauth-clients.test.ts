@@ -1,7 +1,16 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
+import { IntegrationSlug } from "@integragents/contracts"
 import type { AuthMethod } from "@integragents/contracts"
-import { BlobStore, defaultUrlPolicy, Egress, integrationLayer, temporarySqlLayer } from "@integragents/integrations"
+import {
+  authorizeOAuthFlow,
+  BlobStore,
+  defaultUrlPolicy,
+  Egress,
+  integrationLayer,
+  Integrations,
+  temporarySqlLayer
+} from "@integragents/integrations"
 import { nativeConnect } from "@integragents/integrations/native-egress"
 import { fakeAuthorizationServer } from "@integragents/integrations/test-oauth-server"
 import type {
@@ -39,6 +48,61 @@ const prepare = (fake: FakeAuthorizationServer, redirectUri: string, publicUrl?:
       prepared.status === "pending" ? new URL(prepared.authorizationUrl).searchParams.get("client_id") : null
     )
   )
+
+describe("asking for one more scope", () => {
+  for (const [client, supplied] of [
+    ["a client the gateway registered", {}],
+    ["a client a person supplied", { clientId: "manual", clientSecret: "manual-secret" }]
+  ] as const) {
+    it.effect(`keeps the scopes held through ${client} when the provider did not repeat them`, () =>
+      withServer({ scopes: ["read", "write"] }, (fake) =>
+        Effect.gen(function* () {
+          const redirectUri = "https://gateway.example/v1/oauth/callback"
+          const integrations = yield* Integrations
+          yield* integrations.addMcp({
+            endpoint: fake.endpoint,
+            name: "Provider",
+            slug: IntegrationSlug.make("provider"),
+            probe: {
+              connected: false,
+              requiresAuthentication: true,
+              requiresOAuth: true,
+              supportsDynamicRegistration: true,
+              scopes: [],
+              name: "Provider",
+              slug: "provider",
+              era: null,
+              serverName: null,
+              instructions: null
+            }
+          })
+          const authorize = (scopes: ReadonlyArray<string>, withClient: typeof supplied) => {
+            const method = oauthMethod(fake)
+            return prepareFlow(
+              {
+                integration: "provider",
+                connection: "default",
+                authMethod: { ...method, oauth: { ...method.oauth, scopes: [...scopes] } },
+                ...withClient
+              },
+              redirectUri
+            )
+          }
+          const first = yield* authorize(["read"], supplied)
+          if (first.status !== "pending") throw new Error("expected an authorization to finish")
+          yield* authorizeOAuthFlow(new URLSearchParams({ code: "code-1", state: first.state, iss: fake.origin }))
+
+          const [held] = yield* integrations.listConnections()
+          expect(held?.oauthScope).toBe("read")
+
+          const second = yield* authorize(["read", "write"], {})
+          if (second.status !== "pending") throw new Error("expected an authorization to finish")
+          expect(new URL(second.authorizationUrl).searchParams.get("scope")).toBe("read write")
+        })
+      ).pipe(Effect.provide(services))
+    )
+  }
+})
 
 describe("choosing the OAuth client", () => {
   it.effect("registers once per redirect and reuses that client for the same redirect", () =>
