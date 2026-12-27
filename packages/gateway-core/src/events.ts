@@ -82,6 +82,7 @@ export const publishingStore = (store: GatewayStore, events: EventBus): GatewayS
       after(store.updateProfileSettings(tenantId, id, settings), tenantId, "profiles"),
     renameProfile: (tenantId, id, name) => after(store.renameProfile(tenantId, id, name), tenantId, "profiles"),
     revokeProfile: (tenantId, id) => after(store.revokeProfile(tenantId, id), tenantId, "profiles", "approvals"),
+    addProfileTools: (id, tools) => after(store.addProfileTools(id, tools), undefined, "profiles"),
     replaceProfileTools: (id, tools) => after(store.replaceProfileTools(id, tools), undefined, "profiles"),
     removeProfileConnection: (tenantId, connection) =>
       after(store.removeProfileConnection(tenantId, connection), tenantId, "profiles"),
