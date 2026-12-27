@@ -5,7 +5,8 @@ import * as BunFileSystem from "@effect/platform-bun/BunFileSystem"
 import * as BunHttpPlatform from "@effect/platform-bun/BunHttpPlatform"
 import * as BunPath from "@effect/platform-bun/BunPath"
 import { Config, Effect, FileSystem, Layer, Option, Result } from "effect"
-import { HttpServerError, HttpServerRequest, HttpServerResponse, HttpStaticServer } from "effect/http"
+import { HttpPlatform, HttpServerError, HttpServerRequest, HttpServerResponse, HttpStaticServer } from "effect/http"
+import { gzipReads } from "./http/compression.ts"
 
 const webAssetsDirectory = (): string => path.resolve(import.meta.dirname ?? process.cwd(), "../../../apps/web/dist")
 
@@ -57,12 +58,17 @@ export const createWebAssets = (options: WebAssetsOptions = {}): Effect.Effect<W
       }
     }
 
+    const files = yield* HttpStaticServer.make({
+      root: directory,
+      index: "index.html",
+      spa: true
+    })
     return {
       directory,
-      respond: yield* HttpStaticServer.make({
-        root: directory,
-        index: "index.html",
-        spa: true
-      })
+      respond: files.pipe(
+        Effect.map(HttpServerResponse.setHeader("vary", "Accept-Encoding")),
+        gzipReads(),
+        Effect.provideService(HttpPlatform.HttpPlatform, yield* HttpPlatform.HttpPlatform)
+      )
     }
   }).pipe(Effect.provide(platform), Effect.orDie)
