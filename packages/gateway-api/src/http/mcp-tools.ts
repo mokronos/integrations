@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect"
+import { Clock, Effect, Schema } from "effect"
 import type { ToolAnnotations } from "@modelcontextprotocol/server"
 import {
   ApprovalId,
@@ -52,7 +52,7 @@ import {
 } from "./agent-services.ts"
 import { mayConnect } from "./mcp-instructions.ts"
 import { capture } from "./observability.ts"
-import { awaitProfileApproval, invokeDependencies } from "./operations.ts"
+import { awaitProfileApproval, findProfileApproval, invokeDependencies } from "./operations.ts"
 import type { GatewayOperationServices } from "./operations.ts"
 import { GatewayConfig } from "./services.ts"
 
@@ -261,6 +261,29 @@ export const decideInClient = (
     )
   })
 
+/** Holds a repeat of a call that already waits for a human until they decide; false for a call held just now. */
+const awaitEarlierCall = (caller: McpCaller, id: ApprovalId, calledAt: number) =>
+  Effect.gen(function* () {
+    const approval = yield* findProfileApproval(caller.profile, id)
+    if (approval === undefined || approval.createdAt.getTime() >= calledAt) return false
+    yield* awaitProfileApproval(caller.profile, id, longestApprovalWaitSeconds)
+    return true
+  })
+
+const outputOf = (
+  caller: McpCaller,
+  alias: string,
+  outcome: InvocationOutcome
+): Effect.Effect<ToolOutput, GatewayError> =>
+  Effect.gen(function* () {
+    if (outcome.status === "input-required") {
+      return { kind: "input-required", inputRequests: outcome.inputRequests, requestState: outcome.requestState }
+    }
+    if (outcome.status === "invalid") return yield* outcome.error
+    if (outcome.status === "failed" && outcome.error !== undefined) return yield* outcome.error
+    return askToAuthorize(caller, outcome) ?? { kind: "outcome", alias, outcome }
+  })
+
 /**
  * The one path every invocation takes, whether the agent called the tool by its
  * own name or reached it through `call_tool`.
@@ -287,8 +310,15 @@ export const invokeTool = (
         ...whenPresent("subject", caller.subject)
       })
     )
+    const calledAt = yield* Clock.currentTimeMillis
     const first = yield* invoke
     if (first.status === "pending" && caller.tasks) return { kind: "task", approvalId: first.approvalId }
+    if (
+      first.status === "pending" &&
+      !caller.answered.has(approvalInputKey) &&
+      (yield* awaitEarlierCall(caller, first.approvalId, calledAt))
+    )
+      return yield* outputOf(caller, input.alias, yield* invoke)
     const prompt = caller.approvalPrompt
     const inClient =
       first.status === "pending" && caller.profile.approvalMethod === "elicitation" && prompt.kind !== "unsupported"
@@ -314,12 +344,7 @@ export const invokeTool = (
         : undefined
     const decided = answered === undefined ? undefined : yield* decideInClient(caller, answered)
     const outcome = decided?.status === "input-required" ? decided : answered === undefined ? first : yield* invoke
-    if (outcome.status === "input-required") {
-      return { kind: "input-required", inputRequests: outcome.inputRequests, requestState: outcome.requestState }
-    }
-    if (outcome.status === "invalid") return yield* outcome.error
-    if (outcome.status === "failed" && outcome.error !== undefined) return yield* outcome.error
-    return askToAuthorize(caller, outcome) ?? { kind: "outcome", alias: input.alias, outcome }
+    return yield* outputOf(caller, input.alias, outcome)
   })
 
 const Limit = (longest: number) => Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: longest })))
