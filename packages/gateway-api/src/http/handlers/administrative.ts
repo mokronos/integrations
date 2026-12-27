@@ -31,6 +31,7 @@ import {
   approveApproval,
   catalogProfileTools,
   decideApprovals,
+  defaultTenantId,
   denyApproval,
   listEffectiveTools
 } from "@integragents/gateway-core"
@@ -451,6 +452,11 @@ export const AdministrativeLayer = HttpApiBuilder.group(GatewayApi, "administrat
         Effect.gen(function* () {
           const tenantId = yield* requireTenant
           const profile = yield* requireProfile(tenantId, request.params["id"])
+          if (tenantId === defaultTenantId && config.signInProfiles?.includes(profile.name) === true)
+            return yield* new InvalidInput({
+              field: "profile",
+              problem: `the gateway signs this machine in with ${profile.name}, so it cannot be revoked`
+            })
           yield* capture(store.revokeProfile(tenantId, profile.id))
           const cancelled = yield* capture(store.cancelApprovalsForProfile(profile.id))
           return { revoked: true as const, cancelledApprovals: cancelled.length }

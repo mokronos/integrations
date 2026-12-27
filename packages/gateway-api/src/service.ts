@@ -285,6 +285,7 @@ export const serveGateway = async (options: ServeOptions): Promise<RunningGatewa
       ...core.handlerOptions,
       compressJson: true,
       ...whenPresent("webAssets", web)
+      signInProfiles: [localProfileName, localAgentProfileName],
     })
 
     let server: ReturnType<typeof Bun.serve> | undefined

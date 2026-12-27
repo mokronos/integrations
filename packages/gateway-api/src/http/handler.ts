@@ -172,7 +172,8 @@ const settingsOf = (options: GatewayHandlerOptions): GatewaySettings => ({
   ...whenPresent("dashboardUrl", options.dashboardUrl),
   ...whenPresent("oauthCallbackUrl", options.oauthCallbackUrl),
   ...whenPresent("mcpUrl", options.mcpUrl),
-  ...whenPresent("registryUrl", options.registryUrl)
+  ...whenPresent("registryUrl", options.registryUrl),
+  ...whenPresent("signInProfiles", options.signInProfiles)
 })
 
 export const gatewayAppLayer = (options: GatewayHandlerOptions) => {
