@@ -1,9 +1,9 @@
-import { readFileSync } from "node:fs"
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { testServices } from "./fixtures.ts"
-import { runCli, stubGateway } from "./stub-gateway.ts"
+import { temporaryDirectory, testServices } from "./fixtures.ts"
+import { runCli, stubGateway, unreachableGateway } from "./stub-gateway.ts"
 
 const blobId = "a".repeat(32)
 
@@ -40,4 +40,62 @@ describe("a file a call returned", { concurrent: true }, () => {
       }).pipe(Effect.provide(testServices))
     )
   }
+
+  it.live("goes inside an existing directory given as --out", () =>
+    Effect.gen(function* () {
+      const home = yield* temporaryDirectory("integrations-cli-")
+      mkdirSync(path.join(home, "reports"))
+      const saved = yield* runCli(
+        "i",
+        ["execute", "a", "t", "--out", "reports"],
+        yield* gatewayReturning("report.txt"),
+        {
+          home
+        }
+      )
+
+      expect(saved.exitCode, saved.stderr).toBe(0)
+      expect(savedPath(saved.stdout)).toBe(path.join(home, "reports", `${blobId}-report.txt`))
+      expect(readFileSync(savedPath(saved.stdout), "utf8")).toBe("payload")
+    }).pipe(Effect.provide(testServices))
+  )
+
+  const undeliverable = {
+    "cannot be written": { out: "taken/report.txt", download: () => new Response("payload") },
+    "cannot be downloaded": { out: "report.txt", download: () => new Response("down", { status: 503 }) }
+  }
+  for (const [problem, { out, download }] of Object.entries(undeliverable)) {
+    it.live(`that ${problem} still shows the call's outcome, and is not a reason to repeat it`, () =>
+      Effect.gen(function* () {
+        const home = yield* temporaryDirectory("integrations-cli-")
+        writeFileSync(path.join(home, "taken"), "")
+        const url = yield* gatewayReturning("report.txt", download)
+        const failed = yield* runCli("i", ["execute", "a", "t", "--out", out], url, { home })
+
+        const outcome = JSON.parse(failed.stdout)
+        expect(outcome).toMatchObject({ status: "succeeded", result: { "@integrations/blob": blobId } })
+        expect(outcome.result).not.toHaveProperty("path")
+        expect(JSON.parse(failed.stderr).error.message).toContain(`integrations://blobs/${blobId}`)
+        expect(failed.exitCode).toBe(2)
+      }).pipe(Effect.provide(testServices))
+    )
+  }
+})
+
+describe("a file sent with a call", () => {
+  it.live("that cannot be uploaded reports the gateway's own error", () =>
+    Effect.gen(function* () {
+      const home = yield* temporaryDirectory("integrations-cli-")
+      writeFileSync(path.join(home, "f.txt"), "x")
+      const failed = yield* runCli(
+        "i",
+        ["execute", "a", "t", '{"file":{"@integrations/file":"f.txt"}}'],
+        unreachableGateway,
+        { home }
+      )
+
+      expect(JSON.parse(failed.stderr)).toMatchObject({ error: { _tag: "GatewayUnavailable" } })
+      expect(failed.exitCode).toBe(4)
+    }).pipe(Effect.provide(testServices))
+  )
 })

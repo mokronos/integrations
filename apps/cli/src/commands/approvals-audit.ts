@@ -12,7 +12,7 @@ import {
 } from "@integragents/contracts"
 import { Effect, Option, Predicate, Schema } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
-import { saveFiles } from "../blobs.ts"
+import { requireSaved, saveFiles } from "../blobs.ts"
 import { cliError } from "../connection.ts"
 import type { Page, Window } from "../output.ts"
 import { jsonOutput, page, pageFields, withNext, writeStdoutLine } from "../output.ts"
@@ -187,10 +187,11 @@ export const approvalCommand = Command.make(
     gatewayTask((client) =>
       Effect.gen(function* () {
         const approval = yield* readApproval(client, id, wait ? timeout : 0)
-        return { ...approval, ...(yield* saveFiles(client, approval, Option.getOrUndefined(out))) }
+        const { unsaved, ...files } = yield* saveFiles(client, approval, Option.getOrUndefined(out))
+        return { approval: { ...approval, ...files }, unsaved }
       })
     ).pipe(
-      Effect.flatMap((approval) => {
+      Effect.flatMap(({ approval, unsaved }) => {
         if (approval.question !== null) return reportQuestions(approval, approval.question, verbose)
         return writeStdoutLine(
           jsonOutput(
@@ -200,7 +201,7 @@ export const approvalCommand = Command.make(
             ),
             verbose
           )
-        )
+        ).pipe(Effect.andThen(requireSaved(unsaved)))
       })
     )
 ).pipe(Command.withDescription("Read one frozen invocation, as the caller that proposed it"))
