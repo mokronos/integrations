@@ -317,18 +317,16 @@ const resultOf = (
   runtime.runPromise(
     effect.pipe(
       Effect.tap((output) => Effect.annotateCurrentSpan("mcp.tool.outcome", output.kind)),
+      Effect.flatMap((output) => replyOf(output, call.caller)),
       Effect.tapError((failure) =>
         Effect.logInfo("MCP tool call refused", failure).pipe(Effect.annotateLogs({ "error.tag": failure._tag }))
       ),
-      Effect.matchCauseEffect({
-        onSuccess: (output) =>
-          replyOf(output, call.caller).pipe(Effect.catch((failure) => Effect.succeed(errorResultOf(failure)))),
-        onFailure: (cause) =>
-          Option.match(Cause.findErrorOption(cause), {
-            onSome: (failure) => Effect.succeed(errorResultOf(failure)),
-            onNone: () => Effect.map(undeclaredFailure(cause), errorResultOf)
-          })
-      }),
+      Effect.catchCause((cause) =>
+        Option.match(Cause.findErrorOption(cause), {
+          onSome: (failure) => Effect.succeed(errorResultOf(failure)),
+          onNone: () => Effect.map(undeclaredFailure(cause), errorResultOf)
+        })
+      ),
       Effect.withSpan("Mcp.callTool", {
         kind: "server",
         attributes: { "mcp.tool": call.tool, "profile.id": call.caller.profile.id },
