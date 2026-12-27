@@ -2,13 +2,7 @@ import { Context, Duration, Effect, Layer, Option, Result } from "effect"
 import { RateLimiter } from "effect/persistence"
 import { Cookies, HttpEffect, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { Authority } from "./middleware.ts"
-import {
-  authenticateKey,
-  authorizeProfileCapability,
-  GatewayStoreService,
-  OAuthSecretHash,
-  sha256Hex
-} from "@integragents/gateway-core"
+import { authenticateKey, GatewayStoreService, OAuthSecretHash, sha256Hex } from "@integragents/gateway-core"
 import { SessionTokenHash } from "@integragents/gateway-core"
 import { hashSessionToken } from "@integragents/gateway-core"
 import {
@@ -147,8 +141,7 @@ const resolvePrincipal = Effect.fn("Authority.resolvePrincipal")(function* (
     return {
       kind: "key",
       profile: authentication.profile,
-      key: authentication.key,
-      secret: secret.value
+      key: authentication.key
     } satisfies Principal
   }
 
@@ -179,7 +172,6 @@ const resolvePrincipal = Effect.fn("Authority.resolvePrincipal")(function* (
 })
 
 const admit = Effect.fn("Authority.admit")(function* (
-  options: ResolvedAuthority,
   caller: Principal,
   access: Access,
   method: string,
@@ -205,16 +197,9 @@ const admit = Effect.fn("Authority.admit")(function* (
   if (access === "human") return yield* new Forbidden({ code: "not-permitted" })
 
   const capability = requiredCapability(access)
-  if (capability === undefined) return
-  if (caller.kind === "grant") {
-    if (!caller.profile.capabilities.includes(capability)) {
-      return yield* new Forbidden({ code: "not-permitted", capability })
-    }
-    return
+  if (capability !== undefined && !caller.profile.capabilities.includes(capability)) {
+    return yield* new Forbidden({ code: "not-permitted", capability })
   }
-  const authorization = yield* capture(authorizeProfileCapability(options.store, caller.secret, capability))
-  if (authorization.status === "not-permitted") return yield* new Forbidden({ code: "not-permitted", capability })
-  if (authorization.status !== "authorized") return yield* refusedKey(authorization.status)
 })
 
 const callerAttributes = (caller: Principal) => {
@@ -323,7 +308,7 @@ export const authorityLayer = (
 
           if (!unmetered) {
             const access = Context.getOrElse(endpoint.annotations, RequiredAccess, () => RequiredAccess.defaultValue())
-            yield* admit(resolved, caller, access, request.method, headers)
+            yield* admit(caller, access, request.method, headers)
           }
 
           return yield* Effect.provideService(httpEffect, Identity, caller)

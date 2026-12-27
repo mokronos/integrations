@@ -3,7 +3,7 @@ import { Effect, Schema } from "effect"
 import { delegationTemplateOf, OAuthScopeRequired, whenPresent } from "@integragents/contracts"
 import { EventsRefused, InvocationError } from "@integragents/integrations"
 import { testServices } from "./fixtures.ts"
-import { ConnectionName, defaultTenantId, IntegrationSlug, ProfileId, ToolName } from "./gateway.ts"
+import { ConnectionName, defaultTenantId, generateApiKey, IntegrationSlug, ProfileId, ToolName } from "./gateway.ts"
 import type { ConnectionRef } from "./gateway.ts"
 import { JsonBody, JsonRows, connection, keyFor, setup, profileWithKey, sendEmailOn } from "./http-support.ts"
 
@@ -58,15 +58,25 @@ describe("gateway http surface", () => {
     }).pipe(Effect.provide(testServices))
   )
 
-  it.effect("rejects an unknown key with 401 and a key of a revoked profile with 403", () =>
+  it.effect("rejects an unknown or revoked key with 401 and a key of a revoked profile with 403, on every route", () =>
     Effect.gen(function* () {
-      const { call, profile, store } = yield* setup()
-      expect((yield* call("GET", "/v1/tools", { secret: "igk_nope" })).status).toBe(401)
+      const { call, profile, store } = yield* setup({ capabilities: ["administer_gateway"] })
+      const refusals = Effect.fnUntraced(function* (secret?: string) {
+        const answers = yield* Effect.forEach(["/v1/tools", "/v1/profiles"], (route) =>
+          call("GET", route, whenPresent("secret", secret))
+        )
+        return answers.map(({ status, body }) => [status, body["code"]])
+      })
+      expect((yield* call("GET", "/v1/profiles")).status).toBe(200)
+      expect(yield* refusals("igk_nope")).toEqual(Array(2).fill([401, "unknown-key"]))
+
+      const rotated = yield* generateApiKey
+      yield* store.addApiKey({ id: rotated.id, profileId: profile.id, name: "rotated out", hash: rotated.hash })
+      yield* store.revokeApiKey(defaultTenantId, rotated.id)
+      expect(yield* refusals(rotated.secret)).toEqual(Array(2).fill([401, "key-revoked"]))
 
       yield* store.revokeProfile(defaultTenantId, profile.id)
-      const refused = yield* call("GET", "/v1/tools")
-      expect(refused.status).toBe(403)
-      expect(refused.body["code"]).toBe("profile-revoked")
+      expect(yield* refusals()).toEqual(Array(2).fill([403, "profile-revoked"]))
     }).pipe(Effect.provide(testServices))
   )
 

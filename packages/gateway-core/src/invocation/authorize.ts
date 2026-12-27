@@ -1,33 +1,14 @@
-import {
-  aliasForConnection,
-  ApiKey,
-  AuthorizationKeyRevoked,
-  AuthorizationProfileRevoked,
-  AuthorizationUnknownKey,
-  connectionSubject,
-  isDelegationTemplate,
-  Profile,
-  profileHasCapability
-} from "../domain.ts"
-import type { Authorization, Authorized, ConnectionRef, ProfileCapability, SubjectId, ToolName } from "../domain.ts"
+import { aliasForConnection, ApiKey, connectionSubject, isDelegationTemplate, Profile } from "../domain.ts"
+import type { Authorization, Authorized, ConnectionRef, SubjectId, ToolName } from "../domain.ts"
 import { hashApiKey } from "../keys.ts"
 import { Effect, Schema } from "effect"
 import { profileActsFor, type CryptoServices } from "@integragents/contracts"
 import type { ProfileStore } from "../store/index.ts"
 import type { GatewayStoreError } from "../store/index.ts"
 
-export const AuthenticatedProfile = Schema.Struct({
-  status: Schema.Literal("authenticated"),
-  profile: Profile,
-  key: ApiKey
-})
-export type AuthenticatedProfile = typeof AuthenticatedProfile.Type
-
 export const KeyAuthentication = Schema.Union([
-  AuthenticatedProfile,
-  AuthorizationUnknownKey,
-  AuthorizationKeyRevoked,
-  AuthorizationProfileRevoked
+  Schema.Struct({ status: Schema.Literal("authenticated"), profile: Profile, key: ApiKey }),
+  Schema.Struct({ status: Schema.Literals(["unknown-key", "key-revoked", "profile-revoked"]) })
 ])
 export type KeyAuthentication = typeof KeyAuthentication.Type
 
@@ -36,20 +17,12 @@ export const authenticateKey = Effect.fn("Authorization.authenticateKey")(functi
   secret: string
 ): Effect.fn.Return<KeyAuthentication, GatewayStoreError, CryptoServices> {
   const resolved = yield* store.findApiKeyByHash(yield* hashApiKey(secret))
-  if (resolved === undefined) {
-    return { status: "unknown-key", message: "This API key is not known to the server" }
-  }
-  if (resolved.key.revokedAt !== null) {
-    return { status: "key-revoked", message: "This API key was revoked" }
-  }
-
-  const profile = resolved.profile
-  if (profile.revokedAt !== null) {
-    return { status: "profile-revoked", message: "The profile this credential belongs to was revoked" }
-  }
+  if (resolved === undefined) return { status: "unknown-key" }
+  if (resolved.key.revokedAt !== null) return { status: "key-revoked" }
+  if (resolved.profile.revokedAt !== null) return { status: "profile-revoked" }
 
   yield* store.touchApiKey(resolved.key.id)
-  return { status: "authenticated", profile, key: resolved.key } satisfies AuthenticatedProfile
+  return { status: "authenticated", profile: resolved.profile, key: resolved.key }
 })
 
 /** Names only what the profile holds: a connection of another profile reads the same as one that does not exist. */
@@ -126,46 +99,4 @@ export const authorizeProfileInvocation = Effect.fn("Authorization.authorizeProf
     subject: connectionSubject(connection) ?? input.subject ?? null,
     decision: profileTool.decision
   } satisfies Authorized
-})
-
-export const CapabilityAuthorized = Schema.Struct({
-  status: Schema.Literal("authorized"),
-  profile: Profile,
-  key: ApiKey
-})
-export type CapabilityAuthorized = typeof CapabilityAuthorized.Type
-
-export const CapabilityNotPermitted = Schema.Struct({
-  status: Schema.Literal("not-permitted"),
-  message: Schema.Literal("This credential does not hold the required permission")
-})
-export type CapabilityNotPermitted = typeof CapabilityNotPermitted.Type
-
-export const CapabilityAuthorization = Schema.Union([
-  CapabilityAuthorized,
-  AuthorizationUnknownKey,
-  AuthorizationKeyRevoked,
-  AuthorizationProfileRevoked,
-  CapabilityNotPermitted
-])
-export type CapabilityAuthorization = typeof CapabilityAuthorization.Type
-
-export const authorizeProfileCapability = Effect.fn("Authorization.authorizeProfileCapability")(function* (
-  store: ProfileStore,
-  secret: string,
-  capability: ProfileCapability
-): Effect.fn.Return<CapabilityAuthorization, GatewayStoreError, CryptoServices> {
-  const authentication = yield* authenticateKey(store, secret)
-  if (authentication.status !== "authenticated") return authentication
-  if (!profileHasCapability(authentication.profile, capability)) {
-    return {
-      status: "not-permitted",
-      message: "This credential does not hold the required permission"
-    }
-  }
-  return {
-    status: "authorized",
-    profile: authentication.profile,
-    key: authentication.key
-  } satisfies CapabilityAuthorized
 })
