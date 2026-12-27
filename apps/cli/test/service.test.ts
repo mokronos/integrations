@@ -6,7 +6,7 @@ import {
   serviceLabel,
   systemdQuote,
   systemdUnit
-} from "../src/service.ts"
+} from "../src/service-descriptors.ts"
 
 const descriptor = { program: ["/opt/integrations"], home: "/tmp/integrations", port: 4788 } as const
 
@@ -22,13 +22,10 @@ describe("gateway service definitions", () => {
   })
 
   test("writes a systemd unit that serves the gateway from the recorded home", () => {
-    const unit = systemdUnit({
-      program: serviceArguments({ ...descriptor, home: "/tmp/integrations home" }),
-      environment: { INTEGRATIONS_HOME: "/tmp/integrations home" },
-      workingDirectory: "/tmp/integrations home",
-      stdoutPath: "/tmp/integrations home/logs/integrations.log",
-      stderrPath: "/tmp/integrations home/logs/integrations.error.log"
-    })
+    const unit = systemdUnit(
+      { ...descriptor, home: "/tmp/integrations home" },
+      { INTEGRATIONS_HOME: "/tmp/integrations home" }
+    )
 
     expect(unit).toContain("ExecStart=/opt/integrations serve --port 4788")
     expect(unit).toContain('Environment="INTEGRATIONS_HOME=/tmp/integrations home"')
@@ -51,15 +48,9 @@ describe("gateway service definitions", () => {
     expect(launchdPlist({ ...descriptor, program }, { INTEGRATIONS_HOME: "/tmp/integrations" })).toContain(
       "<string>/repo/apps/cli/src/main.ts</string>"
     )
-    expect(
-      systemdUnit({
-        program: serviceArguments({ ...descriptor, program }),
-        environment: { INTEGRATIONS_HOME: "/tmp/integrations" },
-        workingDirectory: "/tmp/integrations",
-        stdoutPath: "/tmp/integrations/logs/integrations.log",
-        stderrPath: "/tmp/integrations/logs/integrations.error.log"
-      })
-    ).toContain("ExecStart=/home/me/.bun/bin/bun /repo/apps/cli/src/main.ts serve --port 4788")
+    expect(systemdUnit({ ...descriptor, program }, { INTEGRATIONS_HOME: "/tmp/integrations" })).toContain(
+      "ExecStart=/home/me/.bun/bin/bun /repo/apps/cli/src/main.ts serve --port 4788"
+    )
   })
 
   test("carries the installer's telemetry settings into the service and nothing else", () => {

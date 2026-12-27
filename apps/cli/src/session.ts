@@ -4,6 +4,7 @@ import { Config, DateTime, Duration, Effect, Option, Schedule, Schema } from "ef
 import { HttpBody, HttpClient, HttpClientRequest } from "effect/http"
 import type { HttpClientResponse, HttpMethod } from "effect/http"
 import {
+  asGatewayError,
   integrationsHome,
   gatewayTransport,
   readGatewayMetadata,
@@ -11,15 +12,9 @@ import {
   resolveOperatorConnection
 } from "@integragents/client"
 import type { GatewayTransport } from "@integragents/client"
-import { cliError, IntegrationsCliError, openBrowser } from "./connection.ts"
+import { attempt, cliError, type IntegrationsCliError, openBrowser } from "./connection.ts"
 import type { ChildProcessSpawner } from "effect/process"
-import {
-  GatewayError,
-  GatewayUnavailable,
-  optionalText,
-  UnexpectedResponse,
-  whenPresentMap
-} from "@integragents/contracts"
+import { GatewayError, optionalText, UnexpectedResponse, whenPresentMap } from "@integragents/contracts"
 
 const OperatorSession = Schema.Struct({
   url: Schema.String,
@@ -29,7 +24,7 @@ const OperatorSession = Schema.Struct({
 export type OperatorSession = typeof OperatorSession.Type
 
 const OperatorSessionJson = Schema.fromJsonString(OperatorSession)
-const decodeOperatorSession = Schema.decodeUnknownSync(OperatorSessionJson)
+const decodeOperatorSession = Schema.decodeUnknownEffect(OperatorSessionJson)
 const encodeOperatorSession = Schema.encodeSync(OperatorSessionJson)
 
 export const operatorSessionPath = (): string => path.join(integrationsHome(), "operator-session.json")
@@ -37,14 +32,6 @@ export const operatorSessionPath = (): string => path.join(integrationsHome(), "
 const configuredUrl = optionalText("INTEGRATIONS_URL").pipe(
   Config.map(Option.map((value) => value.replace(/\/+$/, "")))
 )
-
-const attempt = <A>(work: () => Promise<A>): Effect.Effect<A, IntegrationsCliError> =>
-  Effect.tryPromise({
-    try: work,
-    // oxlint-disable-next-line anti-slop/no-unknown-parameters
-    catch: (cause: unknown) =>
-      cause instanceof IntegrationsCliError ? cause : cliError(cause instanceof Error ? cause.message : String(cause))
-  })
 
 export const resolveGatewayUrl = Effect.fn("Session.resolveGatewayUrl")(function* (): Effect.fn.Return<
   string,
@@ -64,12 +51,9 @@ export const readOperatorSession = Effect.fn("Session.read")(function* (): Effec
   const file = Bun.file(operatorSessionPath())
   if (!(yield* attempt(() => file.exists()))) return undefined
   const source = yield* attempt(() => file.text())
-  return yield* Effect.try({
-    try: () => decodeOperatorSession(source),
-    // oxlint-disable-next-line anti-slop/no-unknown-parameters
-    catch: (cause: unknown) =>
-      cliError(`The saved ii session is invalid: ${cause instanceof Error ? cause.message : String(cause)}`)
-  })
+  return yield* decodeOperatorSession(source).pipe(
+    Effect.mapError((cause) => cliError(`The saved ii session is invalid: ${cause.message}`))
+  )
 })
 
 export const writeOperatorSession = Effect.fn("Session.write")((session: OperatorSession) =>
@@ -104,10 +88,8 @@ const gatewayCall = Effect.fn("Session.call")(function* (
   const request = HttpClientRequest.make(method)(url, { headers: options.headers ?? {} })
   const response = yield* HttpClient.execute(
     options.body === undefined ? request : HttpClientRequest.setBody(request, HttpBody.jsonUnsafe(options.body))
-  ).pipe(Effect.mapError((cause) => new GatewayUnavailable({ url: new URL(url).origin, detail: cause.message })))
-  const source = yield* response.text.pipe(
-    Effect.mapError((cause) => new GatewayUnavailable({ url: new URL(url).origin, detail: cause.message }))
-  )
+  ).pipe(Effect.mapError(asGatewayError))
+  const source = yield* response.text.pipe(Effect.mapError(asGatewayError))
   const unexpected = new UnexpectedResponse({ method, url, status: response.status })
   const payload =
     source.trim().length === 0 ? {} : yield* decodeJsonText(source).pipe(Effect.mapError(() => unexpected))
@@ -133,7 +115,6 @@ const CliLoginPoll = Schema.Union([
 
 const decodeLoginStart = Schema.decodeUnknownEffect(CliLoginStart)
 const decodeLoginPoll = Schema.decodeUnknownEffect(CliLoginPoll)
-const decodeSession = Schema.decodeUnknownEffect(OperatorSession)
 
 const decoded = <A>(effect: Effect.Effect<A, Schema.SchemaError>): Effect.Effect<A, IntegrationsCliError> =>
   Effect.mapError(effect, (cause) => cliError(cause.message))
@@ -148,31 +129,24 @@ const sessionToken = (response: HttpClientResponse.HttpClientResponse): Effect.E
 const verifyGateway = (url: string): Effect.Effect<void, GatewayError, HttpClient.HttpClient> =>
   Effect.asVoid(readGatewayMetadata(url))
 
-export const loginOperator = Effect.fn("Session.login")(function* (input: {
-  readonly email: string
-  readonly password: string
-}): Effect.fn.Return<OperatorSession, IntegrationsCliError | GatewayError, HttpClient.HttpClient> {
+/** Signs in with a password, or claims the gateway with one, and saves the session. */
+export const authenticateOperator = Effect.fn("Session.authenticate")(function* (
+  route: "login" | "signup",
+  input: { readonly email: string; readonly password: string; readonly tenantName?: string }
+): Effect.fn.Return<OperatorSession, IntegrationsCliError | GatewayError, HttpClient.HttpClient> {
   const url = yield* resolveGatewayUrl()
   yield* verifyGateway(url)
-  const { response } = yield* gatewayCall("POST", `${url}/v1/auth/login`, { body: input })
-  const session = yield* decoded(
-    decodeSession({
-      url,
-      token: yield* sessionToken(response),
-      email: input.email
-    })
-  )
+  const { response } = yield* gatewayCall("POST", `${url}/v1/auth/${route}`, { body: input })
+  const session = { url, token: yield* sessionToken(response), email: input.email }
   yield* writeOperatorSession(session)
   return session
 })
 
-export const loginOperatorInBrowser = Effect.fn("Session.loginInBrowser")(function* (
-  options: {
-    readonly noOpen?: boolean
-    readonly timeoutSeconds?: number
-    readonly onAuthorization?: (url: string) => Promise<void>
-  } = {}
-): Effect.fn.Return<
+export const loginOperatorInBrowser = Effect.fn("Session.loginInBrowser")(function* (options: {
+  readonly noOpen: boolean
+  readonly timeoutSeconds: number
+  readonly onAuthorization: (url: string) => Effect.Effect<void>
+}): Effect.fn.Return<
   OperatorSession,
   IntegrationsCliError | GatewayError,
   ChildProcessSpawner.ChildProcessSpawner | HttpClient.HttpClient
@@ -181,20 +155,18 @@ export const loginOperatorInBrowser = Effect.fn("Session.loginInBrowser")(functi
   yield* verifyGateway(url)
   const started = yield* gatewayCall("POST", `${url}/v1/auth/cli/start`)
   const start = yield* decoded(decodeLoginStart(started.payload))
-  if (options.onAuthorization !== undefined) {
-    yield* attempt(() => options.onAuthorization!(start.authorizationUrl))
-  }
-  if (options.noOpen !== true) yield* openBrowser(start.authorizationUrl)
+  yield* options.onAuthorization(start.authorizationUrl)
+  if (!options.noOpen) yield* openBrowser(start.authorizationUrl)
 
   const patience = Duration.min(
     DateTime.distance(yield* DateTime.now, DateTime.makeUnsafe(start.expiresAt)),
-    Duration.seconds(options.timeoutSeconds ?? 300)
+    Duration.seconds(options.timeoutSeconds)
   )
   const settled = yield* Effect.gen(function* () {
     const polled = yield* gatewayCall("GET", `${url}/v1/auth/cli/${encodeURIComponent(start.requestId)}`)
     const poll = yield* decoded(decodeLoginPoll(polled.payload))
     if (poll.status !== "authenticated") return undefined
-    return yield* decoded(decodeSession({ url, token: poll.token, email: poll.email }))
+    return { url, token: poll.token, email: poll.email }
   }).pipe(
     Effect.repeat({
       schedule: Schedule.spaced(Duration.max(Duration.millis(250), Duration.millis(start.intervalMs))),
@@ -207,25 +179,6 @@ export const loginOperatorInBrowser = Effect.fn("Session.loginInBrowser")(functi
   }
   yield* writeOperatorSession(settled)
   return settled
-})
-
-export const signupOperator = Effect.fn("Session.signup")(function* (input: {
-  readonly email: string
-  readonly password: string
-  readonly tenantName?: string
-}): Effect.fn.Return<OperatorSession, IntegrationsCliError | GatewayError, HttpClient.HttpClient> {
-  const url = yield* resolveGatewayUrl()
-  yield* verifyGateway(url)
-  const { response } = yield* gatewayCall("POST", `${url}/v1/auth/signup`, { body: input })
-  const session = yield* decoded(
-    decodeSession({
-      url,
-      token: yield* sessionToken(response),
-      email: input.email
-    })
-  )
-  yield* writeOperatorSession(session)
-  return session
 })
 
 export interface ControlPlaneClient {

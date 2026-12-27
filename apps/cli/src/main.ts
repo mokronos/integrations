@@ -1,26 +1,21 @@
 #!/usr/bin/env bun
 import path from "node:path"
-import { BunHttpClient } from "@effect/platform-bun"
-import { Data, Effect, Layer, Option } from "effect"
+import { Data, Effect, Option } from "effect"
 import { Command, Flag } from "effect/cli"
 import { HttpClient } from "effect/http"
-import { defaultGatewayPort } from "@integragents/client"
+import { defaultGatewayPort, integrationsHome, readGatewayConfig } from "@integragents/client"
 import { whenPresent } from "@integragents/contracts"
-import { cliLayer, commandSpan } from "./telemetry.ts"
 import { controlPlaneSubcommands, operatorClientSubcommands } from "./commands.ts"
 import { authenticationSubcommands } from "./auth-commands.ts"
-import { openBrowser } from "./connection.ts"
+import { openBrowser, thrownMessage } from "./connection.ts"
 import { writeStdoutLine } from "./output.ts"
-import { installService, serviceLabel, serviceProgram, startDetachedGateway, uninstall } from "./service.ts"
+import { serviceLabel } from "./service-descriptors.ts"
+import { installService, serviceProgram, startDetachedGateway, uninstall } from "./service.ts"
 import type { Uninstalled } from "./service.ts"
-import packageMetadata from "../package.json" with { type: "json" }
-import { exitCodeHelp, exitCodes, reportFailure } from "./failure.ts"
+import { exitCodeHelp } from "./failure.ts"
+import { runCli } from "./run.ts"
 
 class ServeError extends Data.TaggedError("ServeError")<{ readonly message: string }> {}
-
-// oxlint-disable-next-line anti-slop/no-unknown-parameters
-const serveError = (error: unknown): ServeError =>
-  new ServeError({ message: error instanceof Error ? error.message : String(error) })
 
 const loopbackWarning = (host: string): void => {
   if (host !== "127.0.0.1") {
@@ -75,7 +70,7 @@ const serveCommand = Command.make(
       if (!detach) {
         return yield* Effect.tryPromise({
           try: () => runForeground(port, host),
-          catch: serveError
+          catch: (cause) => new ServeError({ message: thrownMessage(cause) })
         })
       }
       const started = yield* startDetachedGateway({ program: serviceProgram(), port, host })
@@ -101,7 +96,6 @@ const healthCommand = Command.make(
   },
   ({ url }) =>
     Effect.gen(function* () {
-      const { readGatewayConfig, integrationsHome } = yield* Effect.promise(() => import("@integragents/client"))
       const target = Option.isSome(url)
         ? url.value
         : ((yield* Effect.promise(() => readGatewayConfig(integrationsHome())))?.url ??
@@ -123,7 +117,6 @@ const dashboardCommand = Command.make(
   },
   ({ print }) =>
     Effect.gen(function* () {
-      const { readGatewayConfig, integrationsHome } = yield* Effect.promise(() => import("@integragents/client"))
       const config = yield* Effect.promise(() => readGatewayConfig(integrationsHome()))
       if (config === undefined) {
         return yield* new ServeError({
@@ -209,27 +202,6 @@ export const rootCommand = Command.make("ii").pipe(
   ])
 )
 
-export const main = async (argv: ReadonlyArray<string>): Promise<void> => {
-  await Effect.runPromise(
-    Command.runWith(rootCommand, { version: packageMetadata.version })(argv).pipe(
-      Effect.catchTag("ShowHelp", (error) =>
-        error.errors.length === 0
-          ? Effect.void
-          : Effect.sync(() => {
-              process.exitCode = exitCodes.input
-            })
-      ),
-      commandSpan(rootCommand, argv),
-      Effect.provide(Layer.merge(cliLayer("integrations-cli"), BunHttpClient.layer))
-    )
-  )
-}
+export const main = (argv: ReadonlyArray<string>): Promise<void> => runCli(rootCommand, "integrations-cli", argv)
 
-if (import.meta.main) {
-  try {
-    await main(process.argv.slice(2))
-    process.exitCode = process.exitCode ?? 0
-  } catch (error) {
-    process.exitCode = reportFailure(error)
-  }
-}
+if (import.meta.main) await main(process.argv.slice(2))

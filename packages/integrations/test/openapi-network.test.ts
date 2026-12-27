@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
+import { freePort } from "@integragents/contracts/test-fixtures"
 import { Effect, Layer, Option } from "effect"
 import { Egress } from "../src/egress/egress.ts"
 import { defaultUrlPolicy, httpsOnlyUrlPolicy } from "../src/egress/url-policy.ts"
@@ -32,17 +33,10 @@ const listCharges = (server: string) =>
       .pipe(Effect.flip)
   )
 
-const closedPort = Effect.gen(function* () {
-  const running = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() })
-  const port = running.port
-  yield* Effect.promise(() => running.stop(true))
-  return port
-})
-
 describe("an unreachable OpenAPI upstream", () => {
   it.live("is a network error naming the integration and host, not the request", () =>
     Effect.gen(function* () {
-      const port = yield* closedPort
+      const port = yield* freePort
 
       const failed = yield* listCharges(`http://127.0.0.1:${port}`)
 

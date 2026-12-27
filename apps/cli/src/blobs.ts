@@ -3,23 +3,23 @@ import { HttpApiClient } from "effect/http-api"
 import { readFileSync } from "node:fs"
 import path from "node:path"
 import type { GatewayCallFailure, GatewayTransport } from "@integragents/client"
-import { Effect, FileSystem, Schema, Stream } from "effect"
+import { Effect, FileSystem, Option, Schema, Stream } from "effect"
 import {
   BlobHandle,
   blobHandleKey,
   blobResourceUri,
   handlesIn,
+  isJsonObject,
   localFileKey,
   LocalFileRef,
   whenPresent
 } from "@integragents/contracts"
-import type { Attachment, Json } from "@integragents/contracts"
+import type { Attachment, Json, JsonObject } from "@integragents/contracts"
 import { integrationsHome } from "@integragents/contracts/gateway-config"
 import { cliError, thrownMessage, type IntegrationsCliError } from "./connection.ts"
 
 const decodeHandle = Schema.decodeUnknownOption(BlobHandle)
 const decodeLocalFile = Schema.decodeUnknownOption(LocalFileRef)
-const decodeRecord = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Json))
 
 const contentTypes = new Map([
   [".csv", "text/csv"],
@@ -39,8 +39,7 @@ const uploadFile = Effect.fn("Cli.uploadFile")(function* (client: GatewayTranspo
   const resolved = path.resolve(file)
   const bytes = yield* Effect.try({
     try: () => new Uint8Array(readFileSync(resolved)),
-    // oxlint-disable-next-line anti-slop/no-unknown-parameters
-    catch: (cause: unknown) => cliError(thrownMessage(cause))
+    catch: (cause) => cliError(thrownMessage(cause))
   })
   const extension = path.extname(resolved).toLowerCase()
   return yield* (yield* HttpApiClient.endpoint(AgentApi, { ...client, group: "delegated", endpoint: "uploadBlob" }))({
@@ -52,6 +51,23 @@ const uploadFile = Effect.fn("Cli.uploadFile")(function* (client: GatewayTranspo
   })
 })
 
+/** Rebuilds a value with every object `replace` answers for swapped for its result. */
+const mapObjects = <E, R>(
+  value: Json,
+  replace: (object: JsonObject) => Option.Option<Effect.Effect<Json, E, R>>
+): Effect.Effect<Json, E, R> => {
+  if (Array.isArray(value)) return Effect.forEach(value, (item) => mapObjects(item, replace))
+  if (!isJsonObject(value)) return Effect.succeed(value)
+  return Option.getOrElse(replace(value), () =>
+    Effect.map(
+      Effect.forEach(Object.entries(value), ([key, nested]) =>
+        Effect.map(mapObjects(nested, replace), (replaced) => [key, replaced] as const)
+      ),
+      (entries): Json => Object.fromEntries(entries)
+    )
+  )
+}
+
 /**
  * Local paths an agent wrote into the arguments are uploaded first, so the
  * gateway streams real bytes into the request instead of a JSON string.
@@ -59,29 +75,14 @@ const uploadFile = Effect.fn("Cli.uploadFile")(function* (client: GatewayTranspo
 export const resolveFileArguments = (
   client: GatewayTransport,
   arguments_: Json
-): Effect.Effect<Json, IntegrationsCliError | GatewayCallFailure> => {
-  const visit = (value: Json): Effect.Effect<Json, IntegrationsCliError | GatewayCallFailure> => {
-    if (Array.isArray(value)) return Effect.forEach(value, visit)
-
-    const record = decodeRecord(value)
-    if (record._tag === "None") return Effect.succeed(value)
-
-    const local = decodeLocalFile(record.value)
-    if (local._tag === "Some") {
-      return uploadFile(client, local.value[localFileKey]).pipe(
-        Effect.map((uploaded): Json => ({ [blobHandleKey]: uploaded[blobHandleKey] }))
-      )
-    }
-
-    return Effect.map(
-      Effect.forEach(Object.entries(record.value), ([key, nested]) =>
-        Effect.map(visit(nested), (decoded) => [key, decoded] as const)
-      ),
-      (entries) => Object.fromEntries(entries)
+): Effect.Effect<Json, IntegrationsCliError | GatewayCallFailure> =>
+  mapObjects(arguments_, (object) =>
+    Option.map(decodeLocalFile(object), (local) =>
+      Effect.map(uploadFile(client, local[localFileKey]), (uploaded): Json => ({
+        [blobHandleKey]: uploaded[blobHandleKey]
+      }))
     )
-  }
-  return visit(arguments_)
-}
+  )
 
 const downloadDirectory = () => path.join(integrationsHome(), "downloads")
 
@@ -150,28 +151,13 @@ export const saveFiles = Effect.fn("Cli.saveFiles")(function* (
       )
     )
 
-  const visit = (value: Json): Effect.Effect<Json, never, FileSystem.FileSystem> => {
-    if (Array.isArray(value)) return Effect.forEach(value, visit)
-
-    const record = decodeRecord(value)
-    if (record._tag === "None") return Effect.succeed(value)
-
-    const handle = decodeHandle(record.value)
-    if (handle._tag === "Some") {
-      const { path: _claimed, ...returned } = record.value
-      return Effect.map(save(handle.value), (written): Json => ({ ...returned, ...whenPresent("path", written) }))
-    }
-
-    return Effect.map(
-      Effect.forEach(Object.entries(record.value), ([key, nested]) =>
-        Effect.map(visit(nested), (decoded) => [key, decoded] as const)
-      ),
-      (entries) => Object.fromEntries(entries)
-    )
-  }
-
   return {
-    result: yield* visit(result),
+    result: yield* mapObjects(result, (object) =>
+      Option.map(decodeHandle(object), (handle) => {
+        const { path: _claimed, ...returned } = object
+        return Effect.map(save(handle), (written): Json => ({ ...returned, ...whenPresent("path", written) }))
+      })
+    ),
     attachments: yield* Effect.forEach(attachments, (attachment) => {
       if (!("blob" in attachment)) return Effect.succeed(attachment)
       const { path: _claimed, ...returned } = attachment.blob

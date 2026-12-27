@@ -4,12 +4,11 @@ import { whenPresent } from "@integragents/contracts"
 import { cliError } from "./connection.ts"
 import { jsonOutput, writeStdoutLine } from "./output.ts"
 import {
+  authenticateOperator,
   connectToControlPlane,
-  loginOperator,
   loginOperatorInBrowser,
   logoutOperator,
-  readOperatorSession,
-  signupOperator
+  readOperatorSession
 } from "./session.ts"
 import { controlPlaneTask } from "./tasks.ts"
 
@@ -42,20 +41,17 @@ export const loginCommand = Command.make(
   ({ email, password: provided, noOpen, timeout }) =>
     Effect.gen(function* () {
       const explicitEmail = Option.getOrUndefined(email)
-      const context = yield* Effect.context()
       const session =
         explicitEmail === undefined
           ? yield* loginOperatorInBrowser({
               noOpen,
               timeoutSeconds: timeout,
               onAuthorization: (url) =>
-                Effect.runPromiseWith(context)(
-                  writeStdoutLine(`${noOpen ? "Open" : "If the browser does not open, visit"}: ${url}`)
-                )
+                writeStdoutLine(`${noOpen ? "Open" : "If the browser does not open, visit"}: ${url}`)
             })
           : yield* Effect.gen(function* () {
               const secret = yield* password(provided)
-              return yield* loginOperator({ email: explicitEmail, password: secret })
+              return yield* authenticateOperator("login", { email: explicitEmail, password: secret })
             })
       yield* writeStdoutLine(jsonOutput({ authenticated: true, email: session.email }, false))
     })
@@ -74,7 +70,7 @@ export const signupCommand = Command.make(
   ({ email, password: provided, tenant }) =>
     Effect.gen(function* () {
       const secret = yield* password(provided, "Choose a password")
-      const session = yield* signupOperator({
+      const session = yield* authenticateOperator("signup", {
         email,
         password: secret,
         ...whenPresent("tenantName", Option.getOrUndefined(tenant))

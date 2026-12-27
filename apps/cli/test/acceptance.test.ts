@@ -5,13 +5,9 @@ import { Effect, Layer, Schema } from "effect"
 import { Base64Url } from "effect/encoding"
 import { FetchHttpClient, HttpBody, HttpClient, HttpClientRequest } from "effect/http"
 import { aliasForConnection, ConnectionName, IntegrationSlug } from "@integragents/contracts"
-import { temporaryDirectory, testServices } from "./fixtures.ts"
+import { agentCli, freePort, operatorCli, repoRoot, run, temporaryDirectory, testServices } from "./fixtures.ts"
 
 const services = Layer.merge(testServices, FetchHttpClient.layer)
-
-const repoRoot = path.resolve(import.meta.dirname, "../../..")
-const agentCli = path.join(repoRoot, "apps", "cli", "src", "agent.ts")
-const operatorCli = path.join(repoRoot, "apps", "cli", "src", "main.ts")
 
 const parseOutput = <A>(schema: Schema.Codec<A>, text: string): A => Schema.decodeUnknownSync(schema)(JSON.parse(text))
 
@@ -93,23 +89,6 @@ const CatalogOutput = Schema.Struct({
 })
 
 /** A CLI invocation, as a shell would make it. */
-const run = (cli: string, args: ReadonlyArray<string>, environment: Readonly<Record<string, string | undefined>>) =>
-  Effect.promise(async () => {
-    const subprocess = Bun.spawn({
-      cmd: [process.execPath, "run", cli, ...args],
-      cwd: repoRoot,
-      stdout: "pipe",
-      stderr: "pipe",
-      env: environment
-    })
-    const [exitCode, stdout, stderr] = await Promise.all([
-      subprocess.exited,
-      new Response(subprocess.stdout).text(),
-      new Response(subprocess.stderr).text()
-    ])
-    return { exitCode, stdout, stderr }
-  })
-
 /** The vendor a discovered integration points at, stopped with the test's scope. */
 const startVendor = Effect.acquireRelease(
   Effect.sync(() => {
@@ -259,9 +238,7 @@ const startGateway = Effect.fnUntraced(function* (
   const operatorConfig = yield* Effect.promise(() => Bun.file(path.join(home, "operator-gateway.json")).text())
   const { apiKey: adminApiKey } = parseOutput(ApiKeyConfig, operatorConfig)
   return {
-    home,
     url: gateway.url,
-    apiKey,
     environment: {
       ...process.env,
       INTEGRATIONS_HOME: home,
@@ -384,14 +361,6 @@ const startRecordingProxy = (gatewayUrl: string) =>
     }),
     ({ server }) => Effect.promise(() => server.stop(true))
   )
-
-/** A port nothing listens on, so a gateway can know its own URL before it starts, as a deployed one does. */
-const freePort = Effect.sync(() => {
-  const probe = Bun.serve({ port: 0, fetch: () => new Response() })
-  const port = probe.port ?? 0
-  probe.stop(true)
-  return port
-})
 
 /** A gateway reachable off loopback, as a deployed one would be. */
 const startRemoteGateway = Effect.fnUntraced(function* () {

@@ -12,13 +12,7 @@ import { cliError, thrownMessage } from "../connection.ts"
 import type { IntegrationsCliError } from "../connection.ts"
 import { jsonOutput, writeStdoutLine } from "../output.ts"
 import { gatewayTask } from "../tasks.ts"
-
-const verboseFlag = () =>
-  Flag.Boolean("verbose").pipe(
-    Flag.withDefault(false),
-    Flag.withAlias("v"),
-    Flag.withDescription("Show complete objects, pretty-printed")
-  )
+import { verboseFlag } from "./listing.ts"
 
 /** A file name for bytes read from `uri`, kept inside the download directory. */
 const fileNameOf = (uri: string): string => {
@@ -54,8 +48,7 @@ const written = (
             path: destination
           }
         },
-        // oxlint-disable-next-line anti-slop/no-unknown-parameters
-        catch: (cause: unknown) => cliError(thrownMessage(cause))
+        catch: (cause) => cliError(thrownMessage(cause))
       })
   })
 }

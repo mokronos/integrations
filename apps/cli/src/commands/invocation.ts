@@ -13,7 +13,7 @@ import { Effect, FileSystem, Option, Schema } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { IdempotencyKey, InvocationOutcome, ToolName, whenPresent, whenTrue } from "@integragents/contracts"
 import type { IntegrationsCliError } from "../connection.ts"
-import { cliError, thrownMessage } from "../connection.ts"
+import { attempt, cliError, thrownMessage } from "../connection.ts"
 import { jsonOutput, withNext, writeStdoutLine } from "../output.ts"
 import { requireSaved, resolveFileArguments, saveFiles } from "../blobs.ts"
 import {
@@ -26,21 +26,16 @@ import {
   readQuestion,
   refusedResponses
 } from "../questions.ts"
+import type { OpenQuestion } from "../questions.ts"
 import { nextPage, Paging } from "../pages.ts"
 import { gatewayTask } from "../tasks.ts"
 import type { GatewayTask } from "../tasks.ts"
+import { verboseFlag } from "./listing.ts"
 
 export const outFlag = () =>
   Flag.String("out").pipe(
     Flag.optional,
     Flag.withDescription("Write the file a call returned to this path; several files go in it as a directory")
-  )
-
-const verboseFlag = () =>
-  Flag.Boolean("verbose").pipe(
-    Flag.withDefault(false),
-    Flag.withAlias("v"),
-    Flag.withDescription("Show complete objects, pretty-printed")
   )
 
 const decodeJsonText = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json))
@@ -55,23 +50,12 @@ const readJsonArgument = Effect.fn("Cli.readJsonArgument")(function* (
   if (inline_ !== undefined && file !== undefined) {
     return yield* cliError("Provide JSON input or --file, not both")
   }
-  const source =
-    file === undefined
-      ? (inline_ ?? "{}")
-      : yield* Effect.tryPromise({
-          try: () => Bun.file(file).text(),
-          // oxlint-disable-next-line anti-slop/no-unknown-parameters
-          catch: (cause: unknown) => cliError(thrownMessage(cause))
-        })
+  const source = file === undefined ? (inline_ ?? "{}") : yield* attempt(() => Bun.file(file).text())
   return yield* Effect.try({
     try: () => decodeJsonText(source),
-    // oxlint-disable-next-line anti-slop/no-unknown-parameters
-    catch: (cause: unknown) =>
-      cliError(`Input is not valid JSON: ${cause instanceof Error ? cause.message : String(cause)}`)
+    catch: (cause) => cliError(`Input is not valid JSON: ${thrownMessage(cause)}`)
   })
 })
-
-const looksLikeAddress = (value: string): boolean => value.startsWith("tools.")
 
 type Settled = { readonly outcome: InvocationOutcome; readonly unsaved: ReadonlyArray<string> }
 
@@ -126,9 +110,7 @@ const reportOutcome = (
   }
 }
 
-type Call = Parameters<typeof keepQuestion>[0]
-
-type Prepared = Pick<Call, "alias" | "tool" | "arguments"> & {
+type Prepared = Pick<OpenQuestion, "alias" | "tool" | "arguments"> & {
   readonly idempotencyKey?: IdempotencyKey
   readonly answer?: { readonly inputResponses: InputResponses; readonly requestState: string }
 }
@@ -183,7 +165,7 @@ const invoke = (
 
 /** Keeps what a call asked for `i answer`, and prints it for the user. */
 export const reportQuestions = Effect.fn("Cli.reportQuestions")(function* (
-  { alias, tool, arguments: arguments_ }: Pick<Call, "alias" | "tool" | "arguments">,
+  { alias, tool, arguments: arguments_ }: Pick<OpenQuestion, "alias" | "tool" | "arguments">,
   outcome: InputQuestion,
   verbose: boolean
 ) {
@@ -309,23 +291,16 @@ export const validateCommand = (runGateway: GatewayTask) =>
           if ((configText === undefined) === (filePath === undefined)) {
             return yield* cliError("Provide exactly one of a JSON config or --file")
           }
-          const source =
-            filePath === undefined
-              ? looksLikeAddress(configText ?? "")
-                ? JSON.stringify({ source: { kind: "tool", address: configText } })
-                : (configText ?? "{}")
-              : yield* Effect.tryPromise({
-                  try: () => Bun.file(filePath).text(),
-                  // oxlint-disable-next-line anti-slop/no-unknown-parameters
-                  catch: (cause: unknown) => cliError(thrownMessage(cause))
-                })
+          const node = configText?.startsWith("tools.")
+            ? { source: { kind: "tool", address: configText } }
+            : yield* readJsonArgument(configText, filePath)
           return yield* (yield* HttpApiClient.endpoint(AgentApi, {
             ...client,
             group: "provisioning",
             endpoint: "validate"
           }))({
             payload: {
-              node: decodeJsonText(source),
+              node,
               live: !structural
             }
           })

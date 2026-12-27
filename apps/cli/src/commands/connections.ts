@@ -5,7 +5,6 @@ import { Argument, Command, Flag } from "effect/cli"
 import { cliError, openBrowser } from "../connection.ts"
 import {
   Connection,
-  ConnectionName,
   InvalidInput,
   NotFound,
   SubjectId,
@@ -14,68 +13,11 @@ import {
   whenPresentMap,
   whenTrue
 } from "@integragents/contracts"
-import type { JsonEncodable, Page, Window } from "../output.ts"
-import { jsonOutput, page, pageFields, withNext, writeStdoutLine } from "../output.ts"
+import { jsonOutput, page, withNext, writeStdoutLine } from "../output.ts"
 import type { GatewayTask } from "../tasks.ts"
-
-const verboseFlag = () =>
-  Flag.Boolean("verbose").pipe(
-    Flag.withDefault(false),
-    Flag.withAlias("v"),
-    Flag.withDescription("Show complete objects, pretty-printed")
-  )
-
-const limitFlag = () =>
-  Flag.Int("limit").pipe(Flag.optional, Flag.withDescription("Return at most this many rows (default: all of them)"))
-
-const offsetFlag = () =>
-  Flag.Int("offset").pipe(
-    Flag.optional,
-    Flag.withDescription("Skip this many rows. Listings are ordered, so a window is stable")
-  )
-
-const connectionFlag = () =>
-  Flag.String("connection").pipe(
-    Flag.withSchema(ConnectionName),
-    Flag.withDefault(ConnectionName.make("default")),
-    Flag.withDescription("Connection name (default: default)")
-  )
-
-const window = (limit: Option.Option<number>, offset: Option.Option<number>): Window => ({
-  limit: Option.getOrUndefined(limit),
-  offset: Option.getOrUndefined(offset)
-})
+import { connectionFlag, limitFlag, listing, offsetFlag, sortedBy, verboseFlag, window } from "./listing.ts"
 
 const encodeConnection = Schema.encodeSync(Connection)
-
-const sortedBy = <A>(items: ReadonlyArray<A>, key: (item: A) => string): ReadonlyArray<A> =>
-  [...items].sort((left, right) => key(left).localeCompare(key(right)))
-
-const listing = <A>(
-  result: Page<A>,
-  options: {
-    readonly key: string
-    readonly narrowing: string
-    readonly verbose: boolean
-    readonly row: (item: A) => JsonEncodable
-    readonly empty: string
-    readonly next?: string
-    readonly extra?: Record<string, typeof Schema.Json.Type>
-  }
-): Effect.Effect<void> =>
-  writeStdoutLine(
-    jsonOutput(
-      withNext(
-        {
-          ...options.extra,
-          [options.key]: result.items.map(options.row),
-          ...pageFields(result, options.narrowing)
-        },
-        options.next
-      ),
-      options.verbose
-    )
-  )
 
 const environmentValue = (name: string): string => {
   const value = process.env[name]
@@ -169,10 +111,7 @@ export const connectCommand = (runGateway: GatewayTask) =>
                 integration: options.integration,
                 connection: options.connection,
                 ...whenPresent("template", template),
-                ...Option.match(options.clientId, {
-                  onNone: () => ({}),
-                  onSome: (value) => ({ clientId: value })
-                }),
+                ...whenPresent("clientId", Option.getOrUndefined(options.clientId)),
                 ...whenPresentMap("clientSecret", secretName, environmentValue),
                 timeoutSeconds: options.timeout
               }
@@ -284,9 +223,7 @@ export const connectionsCommand = (runGateway: GatewayTask) =>
           const all = sortedBy(result.connections, (connection) => `${connection.integration} ${connection.name}`)
           return listing(page(all, window(limit, offset)), {
             key: "connections",
-            narrowing: "window with --limit/--offset",
             verbose,
-            empty: "No connected integrations.",
             row: encodeConnection
           })
         })

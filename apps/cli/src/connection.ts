@@ -11,6 +11,9 @@ export const cliError = (message: string): IntegrationsCliError => new Integrati
 // oxlint-disable-next-line anti-slop/no-unknown-parameters
 export const thrownMessage = (thrown: unknown): string => (thrown instanceof Error ? thrown.message : String(thrown))
 
+export const attempt = <A>(work: () => Promise<A>): Effect.Effect<A, IntegrationsCliError> =>
+  Effect.tryPromise({ try: work, catch: (cause) => cliError(thrownMessage(cause)) })
+
 /** Failing to open a browser is fine, because the URL was printed either way. */
 export const openBrowser = (url: string): Effect.Effect<void, never, ChildProcessSpawner.ChildProcessSpawner> => {
   const [program, ...arguments_] =

@@ -36,51 +36,40 @@ import {
   skillsCommand
 } from "./commands/resources.ts"
 import { gatewayTask, operatorGatewayTask } from "./tasks.ts"
+import type { GatewayTask } from "./tasks.ts"
+
+const sharedSubcommands = (task: GatewayTask) =>
+  [
+    discoverCommand(task),
+    searchCommand(task),
+    integrationsCommand(task),
+    toolsCommand(task),
+    schemaCommand(task),
+    connectCommand(task),
+    connectionsCommand(task),
+    disconnectCommand(task),
+    executeCommand,
+    answerCommand,
+    validateCommand(task),
+    approvalCommand,
+    resourcesCommand,
+    resourceCommand,
+    skillsCommand,
+    eventsCommand,
+    pollCommand,
+    appCommand
+  ] as const
 
 export const clientSubcommands = [
   whoamiCommand,
   agentLoginCommand,
   agentLogoutCommand,
-  discoverCommand(gatewayTask),
-  searchCommand(gatewayTask),
-  integrationsCommand(gatewayTask),
-  toolsCommand(gatewayTask),
-  schemaCommand(gatewayTask),
-  connectCommand(gatewayTask),
-  connectionsCommand(gatewayTask),
-  disconnectCommand(gatewayTask),
-  executeCommand,
-  answerCommand,
-  validateCommand(gatewayTask),
-  approvalCommand,
-  resourcesCommand,
-  resourceCommand,
-  skillsCommand,
-  eventsCommand,
-  pollCommand,
-  appCommand
+  ...sharedSubcommands(gatewayTask)
 ] as const
 
 export const operatorClientSubcommands = [
-  discoverCommand(operatorGatewayTask),
-  searchCommand(operatorGatewayTask),
-  integrationsCommand(operatorGatewayTask),
   renameCommand(operatorGatewayTask),
-  toolsCommand(operatorGatewayTask),
-  schemaCommand(operatorGatewayTask),
-  connectCommand(operatorGatewayTask),
-  connectionsCommand(operatorGatewayTask),
-  disconnectCommand(operatorGatewayTask),
-  executeCommand,
-  answerCommand,
-  validateCommand(operatorGatewayTask),
-  approvalCommand,
-  resourcesCommand,
-  resourceCommand,
-  skillsCommand,
-  eventsCommand,
-  pollCommand,
-  appCommand
+  ...sharedSubcommands(operatorGatewayTask)
 ] as const
 
 export const controlPlaneSubcommands = [

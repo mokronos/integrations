@@ -5,7 +5,7 @@ import { Clock, Duration, Effect, Option, Schema } from "effect"
 import { InputRequests, NotFound, ToolName, whenPresent } from "@integragents/contracts"
 import type { InputResponses, Json } from "@integragents/contracts"
 import { integrationsHome } from "@integragents/contracts/gateway-config"
-import { cliError, thrownMessage, type IntegrationsCliError } from "./connection.ts"
+import { attempt, cliError, type IntegrationsCliError } from "./connection.ts"
 
 /** How long the gateway takes an answer to a tool's question. */
 const lifetime = Duration.minutes(30)
@@ -29,9 +29,6 @@ const decodeQuestion = Schema.decodeUnknownEffect(OpenQuestionJson)
 
 const directory = () => path.join(integrationsHome(), "questions")
 const fileOf = (id: QuestionId) => path.join(directory(), `${id}.json`)
-
-const attempt = <A>(work: () => Promise<A>): Effect.Effect<A, IntegrationsCliError> =>
-  Effect.tryPromise({ try: work, catch: (cause) => cliError(thrownMessage(cause)) })
 
 const forgetExpired = Effect.gen(function* () {
   const oldest = (yield* Clock.currentTimeMillis) - Duration.toMillis(lifetime)

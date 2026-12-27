@@ -1,5 +1,6 @@
 import { whenTrue } from "@integragents/contracts"
-import { Effect, Schema } from "effect"
+import type { JsonEncodable } from "@integragents/contracts"
+import { Effect } from "effect"
 
 export const largeListing = 50
 
@@ -32,13 +33,6 @@ export const pageFields = <A>(result: Page<A>, narrowing: string) => {
     }))
   }
 }
-
-export type JsonEncodable =
-  | Schema.Json
-  | undefined
-  | Date
-  | ReadonlyArray<JsonEncodable>
-  | { readonly [key: string]: JsonEncodable }
 
 export const jsonOutput = (value: JsonEncodable, verbose: boolean): string =>
   JSON.stringify(value, null, verbose ? 2 : undefined)

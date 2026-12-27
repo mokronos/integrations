@@ -17,22 +17,18 @@ export type InstallOptions = typeof InstallOptions.Type
 const packageDirectory = import.meta.dirname
 export const repositoryDirectory = path.resolve(packageDirectory, "../..")
 
+const operatorEntry = path.join(packageDirectory, "src", "main.ts")
+
 const installables: ReadonlyArray<Installable> = [
   {
     name: "i",
     entry: path.join(packageDirectory, "src", "agent.ts"),
     compiled: path.join(packageDirectory, "dist", "i")
   },
-  { name: "ii", entry: path.join(packageDirectory, "src", "main.ts") }
+  { name: "ii", entry: operatorEntry }
 ]
 
-const entryPoint = (name: Installable["name"]): string => {
-  const installable = installables.find((candidate) => candidate.name === name)
-  if (installable === undefined) throw new Error(`No entry point for ${name}`)
-  return installable.entry
-}
-
-export const operatorProgram = (): ReadonlyArray<string> => [process.execPath, entryPoint("ii")]
+export const operatorProgram = (): ReadonlyArray<string> => [process.execPath, operatorEntry]
 
 export const usage = `Install this working tree's i and ii binaries onto PATH.
 
@@ -75,9 +71,7 @@ export const parseInstallOptions = async (argv: ReadonlyArray<string>): Promise<
     directory = path.resolve(value)
     index += 1
   }
-  return Schema.decodeUnknownSync(InstallOptions)({
-    directory: directory ?? (await defaultDirectory())
-  })
+  return { directory: directory ?? (await defaultDirectory()) }
 }
 
 const managedShim = (contents: string): boolean =>
@@ -90,16 +84,8 @@ const clearTarget = async (target: string): Promise<void> => {
   } catch {
     return
   }
-  if (existing.isSymbolicLink()) {
-    const destination = path.resolve(path.dirname(target), await readlink(target))
-    if (installables.some((installable) => installable.entry === destination)) {
-      await rm(target)
-      return
-    }
-    throw new Error(`Refusing to replace ${target}: symlink is not a local integrations install`)
-  }
   if (!existing.isFile()) {
-    throw new Error(`Refusing to replace ${target}: not a file or symlink`)
+    throw new Error(`Refusing to replace ${target}: not a file`)
   }
   if (!managedShim(await Bun.file(target).text())) {
     throw new Error(`Refusing to replace ${target}: not a local integrations install`)
@@ -154,13 +140,12 @@ const shadowingWarning = async (target: string): Promise<string | undefined> => 
 }
 
 export const installLocal = async (options: InstallOptions): Promise<void> => {
-  const decoded = Schema.decodeUnknownSync(InstallOptions)(options)
-  await mkdir(decoded.directory, { recursive: true })
+  await mkdir(options.directory, { recursive: true })
   for (const installable of installables) {
     if (!(await Bun.file(installable.entry).exists())) {
       throw new Error(`CLI entry point is missing: ${installable.entry}`)
     }
-    const target = path.join(decoded.directory, installable.name)
+    const target = path.join(options.directory, installable.name)
     await clearTarget(target)
     if (installable.compiled !== undefined) await compile(installable, installable.compiled)
     await writeFile(target, shim(installable), { mode: 0o755 })

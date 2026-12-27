@@ -10,7 +10,7 @@ import type { ClientConnection, GatewayTransport } from "@integragents/client"
 import { GatewayUnavailable, whenPresent } from "@integragents/contracts"
 import type { CredentialIdentity } from "@integragents/contracts"
 import { integrationsHome } from "@integragents/contracts/gateway-config"
-import { cliError, IntegrationsCliError, thrownMessage } from "./connection.ts"
+import { attempt, cliError, IntegrationsCliError, thrownMessage } from "./connection.ts"
 
 /**
  * `i login`: the OAuth device authorization grant (RFC 8628) against the
@@ -56,12 +56,6 @@ const encodeLogin = Schema.encodeSync(AgentLoginJson)
 
 export const agentLoginPath = (): string => path.join(integrationsHome(), "login.json")
 const lockPath = (): string => `${agentLoginPath()}.lock`
-
-const attempt = <A>(work: () => Promise<A>): Effect.Effect<A, IntegrationsCliError> =>
-  Effect.tryPromise({
-    try: work,
-    catch: (cause) => cliError(thrownMessage(cause))
-  })
 
 const readLogin = Effect.fn("AgentLogin.read")(function* () {
   const file = Bun.file(agentLoginPath())
@@ -143,44 +137,42 @@ const register = (server: oauth.AuthorizationServer, issuer: URL) =>
     )
   ).pipe(Effect.map((client) => client.client_id))
 
-const startDevice = (server: oauth.AuthorizationServer, issuer: URL, clientId: string) =>
-  Effect.gen(function* () {
-    const client = { client_id: clientId }
-    const started = yield* oauthStep(async () =>
-      oauth.processDeviceAuthorizationResponse(
+const startDevice = Effect.fnUntraced(function* (server: oauth.AuthorizationServer, issuer: URL, clientId: string) {
+  const client = { client_id: clientId }
+  const started = yield* oauthStep(async () =>
+    oauth.processDeviceAuthorizationResponse(
+      server,
+      client,
+      await oauth.deviceAuthorizationRequest(
         server,
         client,
-        await oauth.deviceAuthorizationRequest(
-          server,
-          client,
-          oauth.None(),
-          { scope, resource: issuer.origin },
-          transport(issuer)
-        )
+        oauth.None(),
+        { scope, resource: issuer.origin },
+        transport(issuer)
       )
     )
-    const pending: PendingDevice = {
-      deviceCode: started.device_code,
-      userCode: started.user_code,
-      verificationUri: started.verification_uri_complete ?? started.verification_uri,
-      expiresAt: (yield* Clock.currentTimeMillis) + started.expires_in * 1_000,
-      intervalSeconds: started.interval ?? 5
-    }
-    return pending
-  })
+  )
+  const pending: PendingDevice = {
+    deviceCode: started.device_code,
+    userCode: started.user_code,
+    verificationUri: started.verification_uri_complete ?? started.verification_uri,
+    expiresAt: (yield* Clock.currentTimeMillis) + started.expires_in * 1_000,
+    intervalSeconds: started.interval ?? 5
+  }
+  return pending
+})
 
-const tokensOf = (response: oauth.TokenEndpointResponse) =>
-  Effect.gen(function* () {
-    if (response.refresh_token === undefined) {
-      return yield* cliError("The gateway issued no refresh token; `i` cannot stay logged in")
-    }
-    const tokens: Tokens = {
-      access: response.access_token,
-      refresh: response.refresh_token,
-      expiresAt: (yield* Clock.currentTimeMillis) + (response.expires_in ?? 3_600) * 1_000
-    }
-    return tokens
-  })
+const tokensOf = Effect.fnUntraced(function* (response: oauth.TokenEndpointResponse) {
+  if (response.refresh_token === undefined) {
+    return yield* cliError("The gateway issued no refresh token; `i` cannot stay logged in")
+  }
+  const tokens: Tokens = {
+    access: response.access_token,
+    refresh: response.refresh_token,
+    expiresAt: (yield* Clock.currentTimeMillis) + (response.expires_in ?? 3_600) * 1_000
+  }
+  return tokens
+})
 
 type Polled =
   | { readonly status: "authenticated"; readonly tokens: Tokens }
@@ -274,29 +266,28 @@ export const loginToGateway = Effect.fn("AgentLogin.login")(function* (input: {
         )
       )
 
-  const settle = (polled: Polled) =>
-    Effect.gen(function* () {
-      switch (polled.status) {
-        case "authenticated":
-          yield* writeLogin({
-            url,
-            issuer: issuer.origin,
-            clientId,
-            tokens: polled.tokens
-          })
-          return { status: "authenticated", url } satisfies LoginResult
-        case "refused":
-          yield* writeLogin({
-            url,
-            issuer: issuer.origin,
-            clientId,
-            ...whenPresent("tokens", previousTokens)
-          })
-          return yield* cliError(`${polled.reason} Run \`i login\` to start again.`)
-        case "pending":
-          return { status: "pending", url, pending } satisfies LoginResult
-      }
-    })
+  const settle = Effect.fnUntraced(function* (polled: Polled) {
+    switch (polled.status) {
+      case "authenticated":
+        yield* writeLogin({
+          url,
+          issuer: issuer.origin,
+          clientId,
+          tokens: polled.tokens
+        })
+        return { status: "authenticated", url } satisfies LoginResult
+      case "refused":
+        yield* writeLogin({
+          url,
+          issuer: issuer.origin,
+          clientId,
+          ...whenPresent("tokens", previousTokens)
+        })
+        return yield* cliError(`${polled.reason} Run \`i login\` to start again.`)
+      case "pending":
+        return { status: "pending", url, pending } satisfies LoginResult
+    }
+  })
 
   if (Option.isNone(input.wait)) {
     if (Option.isNone(waiting)) return { status: "pending", url, pending } satisfies LoginResult
@@ -349,45 +340,42 @@ const refreshLock = Effect.acquireRelease(
   () => Effect.ignore(attempt(() => rm(lockPath(), { force: true })))
 )
 
-const refreshed = (login: AgentLogin, tokens: Tokens) =>
-  Effect.gen(function* () {
-    const issuer = new URL(login.issuer)
-    const server = yield* authorizationServer(issuer)
-    const client = { client_id: login.clientId }
-    const response = yield* oauthExchange(async () =>
-      oauth.processRefreshTokenResponse(
-        server,
-        client,
-        await oauth.refreshTokenGrantRequest(server, client, oauth.None(), tokens.refresh, {
-          additionalParameters: { resource: issuer.origin },
-          ...transport(issuer)
-        })
-      )
-    ).pipe(
-      Effect.catchIf(
-        (cause) => cause instanceof oauth.ResponseBodyError,
-        (cause) =>
-          cause.error === "invalid_grant"
-            ? Effect.flatMap(
-                writeLogin({
-                  url: login.url,
-                  issuer: login.issuer,
-                  clientId: login.clientId
-                }),
-                () =>
-                  Effect.fail(
-                    cliError(
-                      "The gateway no longer accepts this login; it expired or was revoked. Run `i login` again."
-                    )
-                  )
-              )
-            : Effect.fail(cliError(`The login could not be refreshed: ${cause.error_description ?? cause.error}`))
-      )
+const refreshed = Effect.fnUntraced(function* (login: AgentLogin, tokens: Tokens) {
+  const issuer = new URL(login.issuer)
+  const server = yield* authorizationServer(issuer)
+  const client = { client_id: login.clientId }
+  const response = yield* oauthExchange(async () =>
+    oauth.processRefreshTokenResponse(
+      server,
+      client,
+      await oauth.refreshTokenGrantRequest(server, client, oauth.None(), tokens.refresh, {
+        additionalParameters: { resource: issuer.origin },
+        ...transport(issuer)
+      })
     )
-    const next = yield* tokensOf(response)
-    yield* writeLogin({ ...login, tokens: next })
-    return next
-  })
+  ).pipe(
+    Effect.catchIf(
+      (cause) => cause instanceof oauth.ResponseBodyError,
+      (cause) =>
+        cause.error === "invalid_grant"
+          ? Effect.flatMap(
+              writeLogin({
+                url: login.url,
+                issuer: login.issuer,
+                clientId: login.clientId
+              }),
+              () =>
+                Effect.fail(
+                  cliError("The gateway no longer accepts this login; it expired or was revoked. Run `i login` again.")
+                )
+            )
+          : Effect.fail(cliError(`The login could not be refreshed: ${cause.error_description ?? cause.error}`))
+    )
+  )
+  const next = yield* tokensOf(response)
+  yield* writeLogin({ ...login, tokens: next })
+  return next
+})
 
 /** The token `i login` left, refreshed first when it is about to run out. */
 const loggedIn = Effect.fn("AgentLogin.connection")(function* () {

@@ -14,31 +14,11 @@ import { Effect, Option, Predicate, Schema } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { requireSaved, saveFiles } from "../blobs.ts"
 import { cliError } from "../connection.ts"
-import type { Page, Window } from "../output.ts"
-import { jsonOutput, page, pageFields, withNext, writeStdoutLine } from "../output.ts"
+import type { Window } from "../output.ts"
+import { jsonOutput, page, withNext, writeStdoutLine } from "../output.ts"
 import { controlPlaneTask, gatewayTask } from "../tasks.ts"
 import { outFlag, reportQuestions } from "./invocation.ts"
-
-const verboseFlag = () =>
-  Flag.Boolean("verbose").pipe(
-    Flag.withDefault(false),
-    Flag.withAlias("v"),
-    Flag.withDescription("Show complete objects, pretty-printed")
-  )
-
-const limitFlag = (byDefault = "all of them") =>
-  Flag.Int("limit").pipe(Flag.optional, Flag.withDescription(`Return at most this many rows (default: ${byDefault})`))
-
-const offsetFlag = () =>
-  Flag.Int("offset").pipe(
-    Flag.optional,
-    Flag.withDescription("Skip this many rows. Listings are ordered, so a window is stable")
-  )
-
-const window = (limit: Option.Option<number>, offset: Option.Option<number>): Window => ({
-  limit: Option.getOrUndefined(limit),
-  offset: Option.getOrUndefined(offset)
-})
+import { limitFlag, listing, offsetFlag, sortedBy, verboseFlag, window } from "./listing.ts"
 
 const JsonObject = Schema.Record(Schema.String, Schema.Json)
 const JsonArray = Schema.Array(Schema.Json)
@@ -59,42 +39,11 @@ const array = <A>(value: A | undefined): ReadonlyArray<Record<string, typeof Sch
 
 const text = (value: Schema.Json | undefined): string => (value === undefined || value === null ? "" : String(value))
 
-const sortedBy = <A>(items: ReadonlyArray<A>, key: (item: A) => string): ReadonlyArray<A> =>
-  [...items].sort((left, right) => key(left).localeCompare(key(right)))
-
-const listing = <A>(
-  result: Page<A>,
-  options: {
-    readonly key: string
-    readonly narrowing: string
-    readonly verbose: boolean
-    readonly row: (item: A) => typeof Schema.Json.Type
-    readonly empty: string
-    readonly next?: string
-    readonly extra?: Record<string, typeof Schema.Json.Type>
-  }
-): Effect.Effect<void> =>
-  writeStdoutLine(
-    jsonOutput(
-      withNext(
-        {
-          ...options.extra,
-          [options.key]: result.items.map(options.row),
-          ...pageFields(result, options.narrowing)
-        },
-        options.next
-      ),
-      options.verbose
-    )
-  )
-
 const waitingApprovals = Effect.fn("Cli.waitingApprovals")(function* (shown: Window, verbose: boolean) {
   const result = yield* controlPlaneTask((client) => client.request("GET", "/v1/approvals"))
   yield* listing(page(array(record(result)["approvals"]), shown), {
     key: "approvals",
-    narrowing: "window with --limit/--offset",
     verbose,
-    empty: "No approvals.",
     next: "ii approve <id>",
     row: (approval) => approval
   })
@@ -118,9 +67,7 @@ const decidedApprovals = Effect.fn("Cli.decidedApprovals")(function* (
     { items: approvals, count: total, limit, offset },
     {
       key: "approvals",
-      narrowing: "window with --limit/--offset",
       verbose,
-      empty: "No approvals.",
       ...whenTrue(read < total, () => ({
         next: `ii approvals --status ${status} --limit ${limit} --offset ${read}`
       })),
@@ -321,9 +268,7 @@ export const driftCommand = Command.make(
                 .join(", ")}; drift is reported from the next refresh.`
         return listing(page(entries, window(limit, offset)), {
           key: "drift",
-          narrowing: "window with --limit/--offset",
           verbose,
-          empty: baselineNote ?? "No drift since the last refresh.",
           extra: {
             checked: reports.length,
             ...whenPresent("baseline", baselineNote)
