@@ -146,6 +146,9 @@ export interface OpenApiCall {
 
 const defaultTimeoutMillis = 60_000
 
+/** How long an answer may pause; a slow one that keeps moving is never cut off. */
+const bodyIdleLimit = "5 minutes"
+
 const previewBytes = 600
 
 const utf8 = new TextDecoder()
@@ -254,13 +257,31 @@ export class OpenApiInvoker extends Context.Service<
 
           const contentType = response.headers["content-type"] ?? ""
 
+          const body = response.stream.pipe(
+            Stream.timeoutOrElse({
+              duration: bodyIdleLimit,
+              orElse: () =>
+                Stream.fail(
+                  new InvocationError({
+                    code: "timeout",
+                    detail: `${hostOf(built.url)} answered HTTP ${response.status}, then sent nothing more for ${bodyIdleLimit}`,
+                    status: response.status
+                  })
+                )
+            })
+          )
+          const readWhole = body.pipe(
+            Stream.catchReason("HttpClientError", "EmptyBodyError", () => Stream.empty),
+            Stream.mkUint8Array,
+            Effect.map((bytes) => utf8.decode(bytes)),
+            Effect.catchTag("HttpClientError", (cause) => unreachable(call, built.url, cause, response.status))
+          )
+
           if (response.status < 200 || response.status >= 300) {
-            const body = yield* response.text.pipe(
-              Effect.catch((cause) => unreachable(call, built.url, cause, response.status))
-            )
+            const text = yield* readWhole
             // `built.url` and not the prepared one: a credential can be placed
             // in the query string, and this text reaches the caller.
-            return yield* upstreamFailure(`${built.method} ${built.url}`, response.status, contentType, body)
+            return yield* upstreamFailure(`${built.method} ${built.url}`, response.status, contentType, text)
           }
 
           const limit = call.maxInlineBytes ?? defaultMaxInlineBytes
@@ -270,10 +291,7 @@ export class OpenApiInvoker extends Context.Service<
           // The common case — a small JSON answer that announced its size — never
           // touches the disk.
           if (textual && Number.isFinite(declared) && declared <= limit) {
-            const buffer = yield* response.arrayBuffer.pipe(
-              Effect.catch((cause) => unreachable(call, built.url, cause, response.status))
-            )
-            return decodeBody(contentType, utf8.decode(buffer))
+            return decodeBody(contentType, yield* readWhole)
           }
 
           // Everything else is streamed to disk before anything decides what it
@@ -282,8 +300,10 @@ export class OpenApiInvoker extends Context.Service<
           const filename = filenameFromDisposition(response.headers["content-disposition"])
           const stored = yield* blobs.write(
             { contentType, filename },
-            response.stream.pipe(
-              Stream.catch((cause) => Stream.fromEffect(unreachable(call, built.url, cause, response.status)))
+            body.pipe(
+              Stream.catchTag("HttpClientError", (cause) =>
+                Stream.fromEffect(unreachable(call, built.url, cause, response.status))
+              )
             )
           )
 

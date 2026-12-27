@@ -136,7 +136,8 @@ const fileBlobStore = (directory: string): BlobStore["Service"] => {
             Effect.callback<void>((resume) => {
               handle.end(() => resume(Effect.void))
             })
-          )
+          ),
+          Effect.onError(() => discard(id))
         )
         const stored: StoredBlob = {
           id,
