@@ -475,6 +475,51 @@ describe("gateway store", () => {
     }).pipe(Effect.provide(testServices))
   )
 
+  it.effect("posts nothing more to a destination once it is deleted", () =>
+    Effect.gen(function* () {
+      const gateway = yield* store
+      const profile = yield* seedProfile(gateway)
+      const destination = yield* gateway.createApprovalDestination({
+        id: yield* newApprovalDestinationId,
+        tenantId: defaultTenantId,
+        name: "phone",
+        url: "https://notify.example/approvals",
+        signingSecret: "igs_secret"
+      })
+      yield* gateway.replaceProfileApprovalDestinations(defaultTenantId, profile.id, [destination.id])
+      const freeze = (to: string) =>
+        Effect.gen(function* () {
+          return yield* gateway.createApproval({
+            id: yield* newApprovalId,
+            tenantId: defaultTenantId,
+            profileId: profile.id,
+            caller: noCaller,
+            alias: Alias.make("mail"),
+            tool: ToolName.make("sendEmail"),
+            arguments: { to },
+            groupWindowMinutes: 0,
+            expiresAt: new Date((yield* Clock.currentTimeMillis) + 86_400_000)
+          })
+        })
+      yield* freeze("waiting@example.com")
+      const decided = yield* freeze("decided@example.com")
+      yield* gateway.settleApproval({
+        tenantId: defaultTenantId,
+        id: decided.id,
+        status: "denied",
+        decidedBy: "human",
+        result: null,
+        error: null
+      })
+
+      yield* gateway.deleteApprovalDestination(defaultTenantId, destination.id)
+
+      const at = new Date(yield* Clock.currentTimeMillis)
+      expect(yield* gateway.claimDueApprovalDeliveries(at, 10)).toEqual([])
+      expect(yield* gateway.claimDueApprovalDecisionDeliveries(at, 10)).toEqual([])
+    }).pipe(Effect.provide(testServices))
+  )
+
   it.effect("completes and consumes login handoffs and OAuth state once", () =>
     Effect.gen(function* () {
       const gateway = yield* store

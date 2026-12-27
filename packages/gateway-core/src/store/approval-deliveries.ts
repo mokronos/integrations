@@ -301,6 +301,8 @@ export class ApprovalDeliveryStoreService extends Context.Service<
                 SET next_attempt_at = ?
               WHERE id IN (
                 SELECT delivery.id FROM gateway_approval_delivery AS delivery
+                JOIN gateway_approval_destination AS destination
+                  ON destination.id = delivery.destination_id AND destination.deleted_at IS NULL
                 JOIN gateway_pending_approval AS approval ON approval.id = delivery.approval_id
                 WHERE delivery.status IN ('pending', 'retrying') AND delivery.next_attempt_at <= ?
                   AND EXISTS (SELECT 1 FROM gateway_pending_approval AS member
@@ -353,9 +355,11 @@ export class ApprovalDeliveryStoreService extends Context.Service<
                 `UPDATE gateway_approval_decision_delivery
                 SET next_attempt_at = ?
               WHERE id IN (
-                SELECT id FROM gateway_approval_decision_delivery
-                 WHERE status IN ('pending', 'retrying') AND next_attempt_at <= ?
-                 ORDER BY next_attempt_at LIMIT ?
+                SELECT delivery.id FROM gateway_approval_decision_delivery AS delivery
+                  JOIN gateway_approval_destination AS destination
+                    ON destination.id = delivery.destination_id AND destination.deleted_at IS NULL
+                 WHERE delivery.status IN ('pending', 'retrying') AND delivery.next_attempt_at <= ?
+                 ORDER BY delivery.next_attempt_at LIMIT ?
               ) AND next_attempt_at <= ?
               RETURNING id`,
                 [millis(at) + claimLease, millis(at), limit, millis(at)]
