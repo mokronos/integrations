@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Layer, Option } from "effect"
+import { Effect, Fiber, Layer, Option } from "effect"
 import { ConnectionName, IntegrationSlug } from "@integragents/contracts"
 import { AuthTemplateSlug, OAuthClientSlug } from "../src/catalog/ids.ts"
 import { CatalogStore } from "../src/catalog/store.ts"
@@ -245,8 +245,29 @@ describe("refresh", () => {
     )
   )
 
-  it.effect("stops asking the provider once it refuses the grant, until someone authorizes again", () =>
-    withServer({}, (fake) =>
+  it.live("keeps the connection when the caller leaves while the provider answers", () =>
+    withServer({ refreshDelayMs: 150 }, (fake) =>
+      Effect.gen(function* () {
+        const oauth = yield* OAuthFlows
+        yield* connect(fake)
+        const calling = yield* Effect.forkChild(oauth.accessToken(grant, { renew: true }))
+        yield* Effect.sleep("5 millis").pipe(Effect.repeat({ until: () => refreshes(fake) === 1 }))
+        yield* Fiber.interrupt(calling)
+        const next = yield* oauth.accessToken(grant, { renew: true }).pipe(Effect.timeoutOption("2 seconds"))
+        expect({ answered: Option.isSome(Option.flatten(next)), refreshes: refreshes(fake) }).toEqual({
+          answered: true,
+          refreshes: 2
+        })
+      })
+    )
+  )
+
+  it.effect.each([
+    { provider: "RFC 6749", refusedRefresh: { status: 400, body: { error: "invalid_grant" } } },
+    { provider: "Slack", refusedRefresh: { status: 200, body: { ok: false, error: "invalid_refresh_token" } } },
+    { provider: "GitHub", refusedRefresh: { status: 200, body: { error: "bad_refresh_token" } } }
+  ])("stops asking once the provider refuses the grant the way $provider does", ({ refusedRefresh }) =>
+    withServer({ refusedRefresh }, (fake) =>
       Effect.gen(function* () {
         const oauth = yield* OAuthFlows
         yield* connect(fake)
