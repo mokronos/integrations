@@ -25,18 +25,12 @@ const inspectAuthority = (protocol: Protocol, endpoint: string): Effect.Effect<M
     }))
   )
 
-const ServerInfo = Schema.Struct({
-  name: Schema.String,
-  title: Schema.optional(Schema.String),
-  version: Schema.optional(Schema.String)
-})
-
 const DiscoverResult = Schema.Struct({
   supportedVersions: Schema.Array(Schema.String),
   instructions: Schema.optional(Schema.String),
   _meta: Schema.optional(
     Schema.Struct({
-      "io.modelcontextprotocol/serverInfo": Schema.optional(ServerInfo)
+      "io.modelcontextprotocol/serverInfo": Schema.optional(Schema.Struct({ name: Schema.String }))
     })
   )
 })

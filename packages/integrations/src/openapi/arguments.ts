@@ -18,9 +18,8 @@ export const splitArguments = (call: HttpCall, input: Json): SplitArguments => {
   }
 
   const parameters: Record<string, Json> = {}
-  const bodyProperties: Record<string, Json> = {}
   const unknown: Array<string> = []
-  let wholeBody = Option.none<Json>()
+  let requestBody = Option.none<Json>()
 
   for (const [name, value] of Object.entries(input)) {
     const location = call.locations[name]
@@ -28,25 +27,10 @@ export const splitArguments = (call: HttpCall, input: Json): SplitArguments => {
       unknown.push(name)
       continue
     }
-    if (location !== "body") {
-      parameters[name] = value
-      continue
-    }
-    if (call.bodyProperty === name) {
-      wholeBody = Option.some(value)
-      continue
-    }
-    bodyProperties[name] = value
+    if (location === "body") requestBody = Option.some(value)
+    else parameters[name] = value
   }
-
-  if (Option.isSome(wholeBody)) {
-    return { parameters, requestBody: wholeBody, unknown }
-  }
-  return {
-    parameters,
-    requestBody: Object.keys(bodyProperties).length === 0 ? Option.none() : Option.some(bodyProperties),
-    unknown
-  }
+  return { parameters, requestBody, unknown }
 }
 
 export const missingArguments = (call: HttpCall, parameters: Readonly<Record<string, Json>>): ReadonlyArray<string> =>

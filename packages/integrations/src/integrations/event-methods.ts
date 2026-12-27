@@ -1,6 +1,6 @@
 import { Effect } from "effect"
 import type { Option } from "effect"
-import { InvalidInput, OAuthReconnectRequired } from "@integragents/contracts"
+import { InvalidInput } from "@integragents/contracts"
 import type {
   EventPoll,
   EventPollResult,
@@ -14,7 +14,6 @@ import type { ConnectionReference, ToolFilter } from "../catalog/store.ts"
 import type { StorageError } from "../errors.ts"
 import { McpClient } from "../mcp/client.ts"
 import type { McpCredential, McpServer } from "../mcp/client.ts"
-import { mcpCredential, requireMcpServer } from "./access.ts"
 import type { ConnectionAccess, IntegrationFailure } from "./access.ts"
 
 /**
@@ -27,7 +26,7 @@ export const eventMethods = (access: ConnectionAccess) =>
   Effect.gen(function* () {
     const store = yield* CatalogStore
     const mcp = yield* McpClient
-    const { requireIntegration, requireConnection, withCredential } = access
+    const { requireIntegration, withMcpServer } = access
 
     const onConnection = <A>(
       reference: ConnectionReference,
@@ -41,20 +40,7 @@ export const eventMethods = (access: ConnectionAccess) =>
             problem: `${integration.slug} is not an MCP server, so it has no events`
           })
         }
-        const connection = yield* requireConnection(reference)
-        const server = yield* requireMcpServer(integration)
-        return yield* withCredential(integration, connection, (credential) =>
-          use(server, mcpCredential(credential))
-        ).pipe(
-          // As for a tool call: a grant that cannot be renewed is the person's to reconnect.
-          Effect.catchTag("OAuthError", (failure): Effect.Effect<never, IntegrationFailure> =>
-            Effect.fail(
-              failure.reason === "reconnect_required"
-                ? new OAuthReconnectRequired({ integration: reference.integration, connection: reference.name })
-                : failure
-            )
-          )
-        )
+        return yield* withMcpServer(integration, reference, use)
       })
 
     const listEventTypes = Effect.fn("Integrations.listEventTypes")(function* (

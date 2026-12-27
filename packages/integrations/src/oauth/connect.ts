@@ -1,17 +1,13 @@
 import { Clock, Effect, Option, Schema } from "effect"
 import { InvalidInput, whenPresent } from "@integragents/contracts"
-import {
-  Connection,
-  connectionAddress,
-  ConnectionName,
-  IntegrationSlug,
-  type ConnectionOwner
-} from "@integragents/contracts"
+import { ConnectionName, IntegrationSlug } from "@integragents/contracts"
+import type { Connection, ConnectionOwner } from "@integragents/contracts"
 import { AuthTemplateSlug, OAuthClientSlug } from "../catalog/ids.ts"
 import { CatalogStore } from "../catalog/store.ts"
 import type { ClientAuthMethod } from "../catalog/store.ts"
 import type { OAuthError, StorageError } from "../errors.ts"
 import { Integrations } from "../integrations.ts"
+import { toConnection } from "../integrations/views.ts"
 import { OAuthFlows } from "./flows.ts"
 import type { OAuthMethodSettings, OAuthSetup } from "./flows.ts"
 
@@ -20,11 +16,7 @@ const decodeId = <A, I>(
   field: string,
   value: I
 ): Effect.Effect<A, InvalidInput> =>
-  Schema.decodeUnknownEffect(schema)(value).pipe(
-    Effect.mapError(
-      (cause) => new InvalidInput({ field, problem: `${String(value)} is not a valid ${field}: ${cause}` })
-    )
-  )
+  Schema.decodeUnknownEffect(schema)(value).pipe(Effect.mapError((cause) => InvalidInput.fromSchemaError(field, cause)))
 
 const defaultOwner: ConnectionOwner = "org"
 
@@ -157,33 +149,11 @@ export const authorizeOAuthFlow = Effect.fn("OAuthConnect.authorize")(function* 
     )
   }
 
-  return yield* Schema.decodeUnknownEffect(Connection)({
-    owner: record.owner,
-    name: record.name,
-    integration: record.integration,
-    template: record.template,
-    address: connectionAddress({
-      owner: record.owner,
-      integration: record.integration,
-      connection: record.name
-    }),
-    provider: record.provider,
-    oauthClient: record.oauthClient,
-    oauthClientOwner: record.oauthClientOwner,
-    oauthScope: Option.getOrNull(completed.scope),
-    expiresAt: Option.getOrNull(completed.expiresAt),
-    missingOAuthScopes: [],
+  return toConnection(record, {
     status: "connected",
+    ...whenPresent("expiresAt", expiry),
     ...whenPresent("error", renewalWarning)
-  }).pipe(
-    Effect.mapError(
-      (cause) =>
-        new InvalidInput({
-          field: "connection",
-          problem: `The completed connection could not be described: ${cause}`
-        })
-    )
-  )
+  })
 })
 
 /** Reads the tools of a connection that was just authorized; one whose list cannot be read says so and stays up. */

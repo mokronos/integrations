@@ -4,14 +4,13 @@ import {
   EventDeliveryMode,
   EventDeliveryStatus,
   EventCursor,
-  JsonObjectSchema,
+  EventOccurrence,
   mcpEventsExtension,
   ToolMeta,
   whenPresent,
   whenTrue
 } from "@integragents/contracts"
 import type {
-  EventOccurrence,
   EventPoll,
   EventPollResult,
   EventSubscribe,
@@ -61,16 +60,11 @@ const WireEventList = Schema.Struct({
 })
 const decodeEventList = Schema.decodeUnknownEffect(WireEventList)
 
-const WireOccurrence = Schema.Struct({
-  eventId: Schema.String,
-  name: Schema.String,
-  timestamp: Schema.String,
-  data: JsonObjectSchema,
-  cursor: Schema.optional(EventCursor),
-  _meta: Schema.optional(ToolMeta)
-})
-type WireOccurrence = typeof WireOccurrence.Type
-export const decodeWireOccurrence = Schema.decodeUnknownOption(WireOccurrence)
+/** MCP spells metadata `_meta`; the gateway's own shapes call it `meta`. */
+export const wireMeta = { meta: "_meta" } as const
+
+const WireOccurrence = EventOccurrence.pipe(Schema.encodeKeys(wireMeta))
+export const decodeOccurrence = Schema.decodeUnknownOption(WireOccurrence)
 
 const WirePollResult = Schema.Struct({
   events: Schema.Array(WireOccurrence),
@@ -93,11 +87,6 @@ const decodeSubscription = Schema.decodeUnknownEffect(WireSubscription)
 
 /** `events/list` pages followed before the listing is cut short. */
 const maxPages = 50
-
-export const occurrenceOf = ({ _meta, ...rest }: WireOccurrence): EventOccurrence => ({
-  ...rest,
-  ...whenPresent("meta", _meta)
-})
 
 const descriptorOf = (wire: typeof WireEventType.Type): Option.Option<EventTypeDescriptor> => {
   const delivery = wire.delivery.flatMap((mode) => Option.toArray(knownModes(mode)))
@@ -194,7 +183,7 @@ export const pollEvents = (
   }).pipe(
     Effect.flatMap((result) => decodePollResult(result).pipe(Effect.mapError(unreadable(endpoint, "events/poll")))),
     Effect.map((result) => ({
-      events: result.events.map(occurrenceOf),
+      events: result.events,
       cursor: result.cursor ?? null,
       truncated: result.truncated ?? false,
       hasMore: result.hasMore ?? false,

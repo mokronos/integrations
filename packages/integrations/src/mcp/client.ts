@@ -8,8 +8,17 @@ import { Egress, gatewayUserAgent } from "../egress/egress.ts"
 import { OAuthProtocol } from "../oauth/protocol.ts"
 import { whenPresent } from "@integragents/contracts"
 import { isJsonObject, type Json, type JsonObject } from "@integragents/contracts"
-import { InputRequests, McpEra, SkillEntry, ToolIcon, ToolMeta } from "@integragents/contracts"
-import type { ResourceContents, ResourceEntry } from "@integragents/contracts"
+import {
+  BlobResourceContents,
+  InputRequests,
+  McpEra,
+  ResourceEntry,
+  SkillEntry,
+  TextResourceContents,
+  ToolIcon,
+  ToolMeta
+} from "@integragents/contracts"
+import type { ResourceContents } from "@integragents/contracts"
 import type { InputAnswer, InputRound, McpProbe } from "@integragents/contracts"
 import type {
   EventPoll,
@@ -19,7 +28,7 @@ import type {
   EventTypeDescriptor,
   EventUnsubscribe
 } from "@integragents/contracts"
-import { listEventTypes, pollEvents, subscribeEvents, unsubscribeEvents } from "./events.ts"
+import { listEventTypes, pollEvents, subscribeEvents, unsubscribeEvents, wireMeta } from "./events.ts"
 import { probeServer } from "./discovery.ts"
 import { asMcpError, sessionPool } from "./session.ts"
 import type { McpCredential, McpServer } from "./session.ts"
@@ -48,56 +57,16 @@ export type McpToolDefinition = typeof McpToolDefinition.Type
 
 const decodeTools = Schema.decodeUnknownEffect(Schema.Array(McpToolDefinition))
 
-const WireResource = Schema.Struct({
-  uri: Schema.String,
-  name: Schema.String,
-  title: Schema.optional(Schema.String),
-  description: Schema.optional(Schema.String),
-  mimeType: Schema.optional(Schema.String),
-  size: Schema.optional(Schema.Number),
-  _meta: Schema.optional(ToolMeta)
-})
-const WireContents = Schema.Union([
-  Schema.Struct({
-    uri: Schema.String,
-    mimeType: Schema.optional(Schema.String),
-    text: Schema.String,
-    _meta: Schema.optional(ToolMeta)
-  }),
-  Schema.Struct({
-    uri: Schema.String,
-    mimeType: Schema.optional(Schema.String),
-    blob: Schema.String,
-    _meta: Schema.optional(ToolMeta)
-  })
-])
-const decodeResources = Schema.decodeUnknownEffect(Schema.Array(WireResource))
-
-const WireSkill = Schema.Struct({
-  uri: Schema.String,
-  frontmatter: SkillEntry.fields.frontmatter,
-  resources: SkillEntry.fields.resources,
-  _meta: Schema.optional(ToolMeta)
-})
-const decodeSkills = Schema.decodeUnknownEffect(Schema.Array(WireSkill))
-
-const skillOf = ({ _meta, ...rest }: typeof WireSkill.Type): SkillEntry => ({ ...rest, ...whenPresent("meta", _meta) })
-const decodeContents = Schema.decodeUnknownEffect(Schema.Array(WireContents))
-
-/** MCP spells metadata `_meta`; the gateway's own shapes call it `meta`. */
-const resourceOf = ({ _meta, ...rest }: typeof WireResource.Type): ResourceEntry => ({
-  ...rest,
-  ...whenPresent("meta", _meta)
-})
-
-const contentsOf = (contents: typeof WireContents.Type): ResourceContents => {
-  const shared = {
-    uri: contents.uri,
-    ...whenPresent("mimeType", contents.mimeType),
-    ...whenPresent("meta", contents._meta)
-  }
-  return "text" in contents ? { ...shared, text: contents.text } : { ...shared, blob: contents.blob }
-}
+const decodeResources = Schema.decodeUnknownEffect(Schema.Array(ResourceEntry.pipe(Schema.encodeKeys(wireMeta))))
+const decodeSkills = Schema.decodeUnknownEffect(Schema.Array(SkillEntry.pipe(Schema.encodeKeys(wireMeta))))
+const decodeContents = Schema.decodeUnknownEffect(
+  Schema.Array(
+    Schema.Union([
+      TextResourceContents.pipe(Schema.encodeKeys(wireMeta)),
+      BlobResourceContents.pipe(Schema.encodeKeys(wireMeta))
+    ])
+  )
+)
 
 const unreadable = (endpoint: string, detail: string) => (cause: Schema.SchemaError) =>
   new McpError({ endpoint, reason: "protocol", detail, cause })
@@ -283,8 +252,7 @@ export class McpClient extends Context.Service<
                   decodeResources(listed).pipe(
                     Effect.mapError(unreadable(server.endpoint, "resources/list returned an unreadable resource"))
                   )
-                ),
-                Effect.map((resources) => resources.map(resourceOf))
+                )
               )
           ),
         withinListTimeout("resources/list")
@@ -301,8 +269,7 @@ export class McpClient extends Context.Service<
                   decodeContents(contents).pipe(
                     Effect.mapError(unreadable(server.endpoint, `resources/read ${uri} returned unreadable contents`))
                   )
-                ),
-                Effect.map((contents) => contents.map(contentsOf))
+                )
               )
           )
       )
@@ -359,8 +326,7 @@ export class McpClient extends Context.Service<
                   decodeSkills(listed).pipe(
                     Effect.mapError(unreadable(server.endpoint, "skills/list returned an unreadable skill"))
                   )
-                ),
-                Effect.map((skills) => skills.map(skillOf))
+                )
               )
           ),
         withinListTimeout("skills/list")
@@ -385,7 +351,7 @@ export class McpClient extends Context.Service<
                     Effect.mapError(unreadable(server.endpoint, `skills/get ${uri} returned an unreadable skill`))
                   )
                 ),
-                Effect.map((skills) => Option.map(Option.fromNullishOr(skills[0]), skillOf))
+                Effect.map((skills) => Option.fromNullishOr(skills[0]))
               )
           )
       )
