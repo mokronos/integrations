@@ -25,7 +25,7 @@
     },
     "apps/cli": {
       "name": "@integragents/cli",
-      "version": "0.3.2",
+      "version": "0.3.3",
       "bin": {
         "i": "src/agent.ts",
         "ii": "src/main.ts",
@@ -102,7 +102,7 @@
     },
     "apps/ts": {
       "name": "@integragents/client",
-      "version": "0.3.2",
+      "version": "0.3.3",
       "dependencies": {
         "@integragents/contracts": "workspace:^",
         "@integragents/gateway-api": "workspace:^",
@@ -164,14 +164,14 @@
     },
     "packages/contracts": {
       "name": "@integragents/contracts",
-      "version": "0.3.2",
+      "version": "0.3.3",
       "peerDependencies": {
         "effect": "catalog:",
       },
     },
     "packages/gateway-api": {
       "name": "@integragents/gateway-api",
-      "version": "0.3.2",
+      "version": "0.3.3",
       "dependencies": {
         "@effect/platform-bun": "catalog:",
         "@effect/platform-node-shared": "catalog:",
@@ -190,7 +190,7 @@
     },
     "packages/gateway-core": {
       "name": "@integragents/gateway-core",
-      "version": "0.3.2",
+      "version": "0.3.3",
       "dependencies": {
         "@integragents/contracts": "workspace:^",
         "@integragents/integrations": "workspace:^",
@@ -207,7 +207,7 @@
     },
     "packages/integrations": {
       "name": "@integragents/integrations",
-      "version": "0.3.2",
+      "version": "0.3.3",
       "dependencies": {
         "@cfworker/json-schema": "catalog:",
         "@integragents/contracts": "workspace:^",
@@ -231,7 +231,7 @@
     },
     "packages/observability": {
       "name": "@integragents/observability",
-      "version": "0.3.2",
+      "version": "0.3.3",
       "dependencies": {
         "@integragents/contracts": "workspace:^",
       },
