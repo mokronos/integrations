@@ -46,6 +46,8 @@ const EnabledTools = Schema.Struct({
 })
 const Outcome = Schema.Struct({ status: Schema.String })
 const Revoked = Schema.Struct({ cancelledApprovals: Schema.Number })
+const Destination = Schema.Struct({ destination: Schema.Struct({ id: Schema.String }) })
+const Assigned = Schema.Struct({ destinationIds: Schema.Array(Schema.String) })
 const Metadata = Schema.Struct({ token_endpoint: Schema.String })
 
 const decode = <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S, response: Response) =>
@@ -239,6 +241,70 @@ test(
     expect(new Set(outcomes.map(({ status }) => status))).toEqual(new Set(["pending"]))
 
     expect(yield* post(Revoked, `/v1/profiles/${profile.id}/revoke`, {})).toEqual({ cancelledApprovals: 101 })
+  }),
+  { timeout: 60_000 }
+)
+
+test(
+  "every five minutes an overdue approval expires and its webhook is sent; the whole sweep runs once an hour",
+  Effect.gen(function* () {
+    const { url, post } = yield* signUp
+    const scheduled = (time: number) =>
+      Effect.gen(function* () {
+        exported.length = 0
+        const query = new URLSearchParams({ cron: "*/5 * * * *", time: String(time) })
+        const response = yield* Effect.promise(() => fetch(`${url}/cdn-cgi/local/scheduled?${query}`))
+        expect(yield* Effect.promise(() => response.text())).toBe("ok")
+        return yield* Effect.promise(() =>
+          vi.waitFor(
+            () => {
+              const spans = exported.join("")
+              expect(spans).toContain("Maintenance.scheduled")
+              return spans
+            },
+            { timeout: 10_000 }
+          )
+        )
+      })
+
+    yield* post(IntegrationDiscovery, "/v1/integrations/discover", { url: yield* apiOf(1), slug: "overdue" })
+    const profile = yield* post(Created, "/v1/profiles", {
+      name: "expires",
+      approvalExpiryMinutes: 1,
+      tools: [
+        {
+          connection: { owner: "org", integration: "overdue", name: "default" },
+          tool: "note0",
+          decision: "require_approval"
+        }
+      ]
+    })
+    const key = yield* post(Key, `/v1/profiles/${profile.id}/keys`, { name: "expires app" })
+    const headers = { authorization: `Bearer ${key.secret}`, "content-type": "application/json" }
+    const enabled = yield* Effect.promise(() => fetch(`${url}/v1/tools`, { headers }))
+    const alias = (yield* answered(EnabledTools, enabled)).tools[0]?.alias
+    const execute = Effect.promise(async () => {
+      const response = await fetch(`${url}/v1/execute`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ alias, tool: "note0", arguments: {} })
+      })
+      return response.text()
+    })
+    expect(yield* execute).toContain('"pending"')
+    const { destination } = yield* post(Destination, "/v1/approval-destinations", {
+      name: "receiver",
+      url: "https://webhook.invalid/decided"
+    })
+    yield* post(Assigned, `/v1/profiles/${profile.id}/approval-destinations`, { destinationIds: [destination.id] })
+
+    const nextHour = Math.ceil(Date.now() / 3_600_000) * 3_600_000
+    const between = yield* scheduled(nextHour + 5 * 60_000)
+
+    expect(between).not.toContain("Maintenance.run")
+    expect(yield* execute).toContain("expired before a decision was recorded")
+    expect(between).toContain("https://webhook.invalid/decided")
+    expect(yield* scheduled(nextHour + 60 * 60_000)).toContain("Maintenance.run")
   }),
   { timeout: 60_000 }
 )

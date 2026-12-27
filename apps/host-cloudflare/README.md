@@ -13,7 +13,10 @@ The gateway on Cloudflare, provisioned with [Alchemy](https://alchemy.run):
 - Blobs are rows in that same SQLite storage (`BlobStore.sqlLayer`), chunked
   under the 2 MB value limit. `src/r2-blobs.ts` is the R2 alternative, ready
   for when R2 is enabled on the account: swap `blobs` in `src/gateway.ts`.
-- A cron trigger runs maintenance every five minutes.
+- A cron trigger expires approvals and sends due notifications every five
+  minutes, and runs the rest of maintenance once an hour. An interrupted call is
+  therefore settled up to two hours after it started, and expired data is
+  deleted up to an hour late.
 - The master key is generated once per stage and kept in that stage's Alchemy
   state. Destroying the stage destroys the key and everything it sealed.
 
@@ -43,5 +46,5 @@ Google sign-in, and `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_HEADERS`,
 `test/worker.test.ts` deploys the stack locally and drives it over HTTP. It is
 part of `bun run test` and needs no Cloudflare account.
 
-Local dev does not deliver cron events to a Worker that serves assets, so the
-schedule only runs once deployed.
+Local dev runs the schedule too. To fire a tick yourself, name its time in epoch
+milliseconds: `curl "$URL/cdn-cgi/local/scheduled?cron=*/5+*+*+*+*&time=$TIME"`.

@@ -614,7 +614,7 @@ export class ApprovalStoreService extends Context.Service<ApprovalStoreService, 
               return yield* settledRows(
                 `UPDATE gateway_pending_approval
                 SET status = 'expired', decided_at = ?, error = 'expired before a decision was recorded'
-              WHERE status = 'pending' AND expires_at <= ?
+              WHERE collected_at IS NULL AND status = 'pending' AND expires_at <= ?
               RETURNING *`,
                 [yield* now, millis(at)]
               )
