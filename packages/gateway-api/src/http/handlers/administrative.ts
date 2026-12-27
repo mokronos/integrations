@@ -184,27 +184,18 @@ export const AdministrativeLayer = HttpApiBuilder.group(GatewayApi, "administrat
       .handle("listProfiles", () =>
         Effect.gen(function* () {
           const tenantId = yield* requireTenant
-          const [profiles, grants] = yield* Effect.all([
+          const [profiles, grants, counts] = yield* Effect.all([
             capture(store.listProfiles(tenantId)),
-            capture(store.listOAuthGrants(tenantId))
+            capture(store.listOAuthGrants(tenantId)),
+            capture(store.profileCounts(tenantId))
           ])
+          const countsOf = new Map(counts.map(({ profileId, ...held }) => [profileId, held]))
           return {
-            profiles: yield* Effect.forEach(profiles, (profile) =>
-              Effect.gen(function* () {
-                const [tools, keys] = yield* Effect.all([
-                  capture(store.listProfileTools(profile.id)),
-                  capture(store.listApiKeys(profile.id))
-                ])
-                return {
-                  profile,
-                  tools: tools.length,
-                  approvalTools: tools.filter((tool) => tool.decision === "require_approval").length,
-                  keys: keys.filter((key) => key.revokedAt === null).length,
-                  applications: grants.filter((grant) => grant.profileId === profile.id && grant.revokedAt === null)
-                    .length
-                }
-              })
-            ),
+            profiles: profiles.map((profile) => ({
+              profile,
+              ...(countsOf.get(profile.id) ?? { tools: 0, approvalTools: 0, keys: 0 }),
+              applications: grants.filter((grant) => grant.profileId === profile.id && grant.revokedAt === null).length
+            })),
             ...whenPresentMap("gatewayUrl", config.dashboardUrl?.(), (url) => url),
             ...whenPresentMap("mcpUrl", config.mcpUrl?.(), (url) => url)
           }
