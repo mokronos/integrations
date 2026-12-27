@@ -266,6 +266,17 @@ const derivedName = (method: string, path: string): string => {
   return [method, ...segments].join("_")
 }
 
+const withUniqueNames = (operations: ReadonlyArray<CompiledOperation>): ReadonlyArray<CompiledOperation> => {
+  const taken = new Set<string>()
+  return operations.map((operation) => {
+    const fallback = derivedName(operation.method, operation.path)
+    let name = taken.has(operation.name) ? fallback : operation.name
+    for (let suffix = 2; taken.has(name); suffix++) name = `${fallback}_${suffix}`
+    taken.add(name)
+    return { ...operation, name }
+  })
+}
+
 const defaultStyle = (location: ParameterLocationType): string =>
   location === "query" || location === "cookie" ? "form" : "simple"
 
@@ -477,7 +488,7 @@ export const compileSpec = (source: string, text: string): Effect.Effect<Compile
               )
             })),
             securitySchemes,
-            operations: operations.toSorted((left, right) => left.name.localeCompare(right.name)),
+            operations: withUniqueNames(operations).toSorted((left, right) => left.name.localeCompare(right.name)),
             document: documentJson
           }
         },

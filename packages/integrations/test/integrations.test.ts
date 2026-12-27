@@ -18,6 +18,7 @@ import { OAuthFlows } from "../src/oauth/flows.ts"
 import { OpenApiInvoker } from "../src/openapi/invoke.ts"
 import { SpecCache } from "../src/openapi/cache.ts"
 import { stubbedLayer } from "../src/runtime.ts"
+import { Database } from "../src/storage/database.ts"
 import { AuthTemplateSlug, OAuthClientSlug } from "../src/catalog/ids.ts"
 import { ConnectionName, connectionAddress, IntegrationSlug } from "@integragents/contracts"
 import { ToolAddress } from "@integragents/contracts"
@@ -57,6 +58,8 @@ const stubMcp = (
     readonly contents?: Record<string, ReadonlyArray<ResourceContents>>
     readonly onRead?: (uri: string, credential: Option.Option<string>) => void
     readonly onList?: () => void
+    /** Tools listed after the two every stub has. */
+    readonly alsoListed?: ReadonlyArray<{ readonly name: string; readonly description: string }>
   } = {}
 ): Layer.Layer<McpClient> =>
   Layer.effect(
@@ -102,7 +105,8 @@ const stubMcp = (
               inputSchema: { type: "object", properties: { body: { type: "string" } } },
               annotations: { readOnlyHint: false, ...options.writeNoteHints },
               ...options.writeNote
-            }
+            },
+            ...(options.alsoListed ?? [])
           ]
         })
       },
@@ -154,7 +158,7 @@ const withIntegrations = <A, E>(
   operation: Effect.Effect<
     A,
     E,
-    Integrations | CatalogStore | CredentialStore | McpClient | OAuthFlows | OpenApiInvoker | SpecCache
+    Integrations | CatalogStore | CredentialStore | Database | McpClient | OAuthFlows | OpenApiInvoker | SpecCache
   >,
   mcp?: Layer.Layer<McpClient>
 ) => operation.pipe(Effect.provide(testIntegrations(mcp)))
@@ -625,6 +629,26 @@ describe("tools", () => {
       expect(seen.afterConnect).toBe(1)
       expect(seen.afterReads).toBe(1)
     })
+  )
+
+  it.effect("keeps the tools it can address when a server repeats a name or lists an unusable one", () =>
+    withIntegrations(
+      Effect.gen(function* () {
+        yield* install()
+        const listed = yield* Effect.flatMap(Integrations, (host) => host.listTools({ integration: notes }))
+        expect(listed.map(({ name, description }) => [String(name), description])).toEqual([
+          ["search_notes", "Search the notebook."],
+          ["write_note", "Add a note."]
+        ])
+      }),
+      stubMcp({
+        alsoListed: [
+          { name: "write_note", description: "Listed again." },
+          { name: "", description: "Has no name." },
+          { name: "two\nlines", description: "Has a name no address can hold." }
+        ]
+      })
+    )
   )
 
   it.effect("re-reads the endpoint only when asked to refresh", () =>
@@ -1125,6 +1149,50 @@ describe("recompiling OpenAPI tools", () => {
 
         const rebuilt = yield* store.listTools({ integration: items })
         expect(rebuilt.map((tool) => tool.inputSchema)).toEqual(current.map((tool) => tool.inputSchema))
+      })
+    )
+  )
+
+  it.effect("keeps the stored tools of an integration it cannot rebuild and goes on to the next", () =>
+    withIntegrations(
+      Effect.gen(function* () {
+        const store = yield* CatalogStore
+        const host = yield* Integrations
+        const database = yield* Database
+        const added = yield* Effect.forEach(["first", "second"], (name) =>
+          Effect.gen(function* () {
+            const spec = `https://${name}.example.com/openapi.json`
+            const slug = IntegrationSlug.make(name)
+            yield* store.putSpecDocument(
+              spec,
+              JSON.stringify({
+                openapi: "3.0.3",
+                info: { title: name, version: "1" },
+                paths: { "/items": { get: { operationId: "listItems", responses: { "200": { description: "ok" } } } } }
+              })
+            )
+            yield* host.addOpenApi({ spec, slug })
+            yield* host.createConnection({
+              owner: "org",
+              integration: slug,
+              name: primary,
+              template: AuthTemplateSlug.make("none")
+            })
+            return slug
+          })
+        )
+        yield* database.query({ sql: "UPDATE tool SET description = 'stale'" })
+        yield* database.query({
+          sql: `CREATE TRIGGER refuse_first BEFORE INSERT ON tool WHEN NEW.integration = 'first'
+                BEGIN SELECT RAISE(ABORT, 'refused'); END`
+        })
+
+        yield* host.recompileOpenApiTools()
+
+        const descriptions = yield* Effect.forEach(added, (integration) =>
+          Effect.map(store.listTools({ integration }), (tools) => tools.map((tool) => tool.description))
+        )
+        expect(descriptions).toEqual([["stale"], [""]])
       })
     )
   )

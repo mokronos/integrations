@@ -152,7 +152,7 @@ export const connectionMethods = (access: ConnectionAccess) =>
               { discard: true }
             )
           }).pipe(
-            Effect.catchTag("SpecError", (failure) =>
+            Effect.catch((failure) =>
               Effect.logWarning(`Kept the stored tools for ${integration.slug}: ${failure.message}`)
             )
           ),
