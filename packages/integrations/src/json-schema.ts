@@ -22,13 +22,41 @@ const segmentsOf = (instanceLocation: string): ReadonlyArray<string> =>
 
 const missingProperty = /required property "(.+)"/
 
-/** Where the problem is: a missing property is named by its own path, not the object that lacks it. */
-const issueOf = (unit: OutputUnit): Issue => {
-  const segments = segmentsOf(unit.instanceLocation)
-  const missing = unit.keyword === "required" ? missingProperty.exec(unit.error)?.[1] : undefined
-  if (missing !== undefined) return { path: [...segments, missing].join("."), message: "is required" }
-  return { path: segments.length === 0 ? "(root)" : segments.join("."), message: unit.error }
+const unacceptedProperty = /^Property "(.+)" does not match additional properties schema/
+
+/** The unit's name for a property its object's schema closes the door on. */
+const unacceptedIn = (unit: OutputUnit): string | undefined =>
+  unit.keyword === "additionalProperties" ? unacceptedProperty.exec(unit.error)?.[1] : undefined
+
+/** The properties declared beside the keyword a unit reports, unless the way there leads through a `$ref`. */
+const acceptedBeside = (schema: JsonObject, unit: OutputUnit): ReadonlyArray<string> => {
+  const owner = segmentsOf(unit.keywordLocation)
+    .slice(0, -1)
+    .reduce<Json | undefined>(
+      (at, key) => (at !== undefined && isJsonObject(at) ? property(at, key) : undefined),
+      schema
+    )
+  const declared = owner !== undefined && isJsonObject(owner) ? property(owner, "properties") : undefined
+  return declared !== undefined && isJsonObject(declared) ? Object.keys(declared) : []
 }
+
+/** Where the problem is: a missing or unaccepted property is named by its own path, not by the object around it. */
+const issueOf =
+  (schema: JsonObject) =>
+  (unit: OutputUnit): Issue => {
+    const segments = segmentsOf(unit.instanceLocation)
+    const missing = unit.keyword === "required" ? missingProperty.exec(unit.error)?.[1] : undefined
+    if (missing !== undefined) return { path: [...segments, missing].join("."), message: "is required" }
+    const unaccepted = unacceptedIn(unit)
+    if (unaccepted !== undefined) {
+      const accepted = acceptedBeside(schema, unit)
+      return {
+        path: [...segments, unaccepted].join("."),
+        message: accepted.length === 0 ? "is not accepted" : `is not accepted; accepted are: ${accepted.join(", ")}`
+      }
+    }
+    return { path: segments.length === 0 ? "(root)" : segments.join("."), message: unit.error }
+  }
 
 /**
  * Where `value` fails `schema`, deepest places only and each once; nothing
@@ -38,14 +66,21 @@ export const jsonSchemaIssues = (schema: Json | undefined, value: Json): Readonl
   if (schema === undefined || !isJsonObject(schema)) return undefined
   const result = new Validator(asDocument(schema), draftOf(schema), false).validate(value)
   if (result.valid) return undefined
-  const locations = result.errors.map((unit) => unit.instanceLocation)
+  const unaccepted = new Set(
+    result.errors.flatMap((unit) => {
+      const name = unacceptedIn(unit)
+      return name === undefined ? [] : [`${unit.instanceLocation}/${name}`]
+    })
+  )
+  const errors = result.errors.filter((unit) => unit.keyword !== "false" || !unaccepted.has(unit.instanceLocation))
+  const locations = errors.map((unit) => unit.instanceLocation)
   const seen = new Set<string>()
-  return result.errors
+  return errors
     .filter(
       (unit) =>
         !locations.some((other) => other !== unit.instanceLocation && other.startsWith(`${unit.instanceLocation}/`))
     )
-    .map(issueOf)
+    .map(issueOf(schema))
     .filter((issue) => {
       const key = `${issue.path}: ${issue.message}`
       if (seen.has(key)) return false
