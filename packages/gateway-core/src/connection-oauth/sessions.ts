@@ -356,17 +356,6 @@ export const createOAuthSessions = (
         return waiting
       }
       const flow = started.success
-      if (flow.status === "connected") {
-        const connected: OAuthSession = {
-          ...base,
-          state: { status: "connected", connection: flow.connection }
-        }
-        yield* store.put(connected)
-        if (options.onConnected !== undefined) {
-          yield* options.onConnected(connected)
-        }
-        return connected
-      }
       yield* store.putState(flow.state, id)
       const pending: OAuthSession = {
         ...base,

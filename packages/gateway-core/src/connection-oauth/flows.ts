@@ -12,7 +12,7 @@ import {
   saveOAuthClient,
   startOAuthFlow
 } from "@integragents/integrations"
-import type { CatalogStore, Integrations, OAuthFlows, OAuthSetup } from "@integragents/integrations"
+import type { CatalogStore, Integrations, OAuthFlows, OAuthSetup, StartedOAuthFlow } from "@integragents/integrations"
 import {
   AuthMethod,
   Connection,
@@ -154,12 +154,7 @@ export const prepareFlow = Effect.fn("OAuth.prepareFlow")(function* (
   input: AuthorizationRequest,
   redirectUri: string,
   publicUrl?: string
-): Effect.fn.Return<
-  | { readonly status: "connected"; readonly connection: Connection }
-  | { readonly status: "pending"; readonly state: string; readonly authorizationUrl: string },
-  OAuthFlowError,
-  OAuthOperations
-> {
+): Effect.fn.Return<StartedOAuthFlow, OAuthFlowError, OAuthOperations> {
   if (input.authMethod.kind !== "oauth" || input.authMethod.oauth === undefined) {
     return yield* new OAuthFlowError({
       stage: "configure",
@@ -236,7 +231,7 @@ export const prepareFlow = Effect.fn("OAuth.prepareFlow")(function* (
       registerOAuthClient({ slug, integration: input.integration, setup, redirectUri })
     )
   })
-  const started = yield* oauthStep(
+  return yield* oauthStep(
     "start",
     `Could not start authorization for ${input.integration}`,
     startOAuthFlow({
@@ -249,26 +244,11 @@ export const prepareFlow = Effect.fn("OAuth.prepareFlow")(function* (
       ...whenPresent("owner", input.owner)
     })
   )
-  if (started.status === "connected") {
-    return { status: "connected", connection: started.connection }
-  }
-  return {
-    status: "pending",
-    state: started.state,
-    authorizationUrl: started.authorizationUrl
-  }
 })
 
-export interface RemoteAuthorizationFlow {
-  readonly status: "pending"
-  readonly state: string
-  readonly authorizationUrl: string
+export interface RemoteAuthorization extends StartedOAuthFlow {
   readonly complete: (callback: URLSearchParams) => Effect.Effect<Connection, OAuthFlowError, OAuthOperations>
 }
-
-export type RemoteAuthorization =
-  | RemoteAuthorizationFlow
-  | { readonly status: "connected"; readonly connection: Connection }
 
 export const startRemoteAuthorization = Effect.fn("OAuth.startRemote")(function* (
   input: AuthorizationRequest & { readonly publicUrl: string; readonly clientMetadataDocument?: boolean }
@@ -280,14 +260,8 @@ export const startRemoteAuthorization = Effect.fn("OAuth.startRemote")(function*
     `${origin}${oauthCallbackPath}`,
     input.clientMetadataDocument === false ? undefined : origin
   )
-  if (prepared.status === "connected") {
-    return { status: "connected", connection: prepared.connection }
-  }
-  const state = prepared.state
   return {
-    status: "pending",
-    state,
-    authorizationUrl: prepared.authorizationUrl,
+    ...prepared,
     complete: (callback) =>
       oauthStep("exchange", `${input.integration} refused the authorization code`, completeOAuthFlow(callback))
   }
