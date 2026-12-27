@@ -66,6 +66,7 @@ const catalogStore: CatalogStore["Service"] = {
   putConnection: () => Effect.void,
   scheduleToolRefresh: notUsed("CatalogStore.scheduleToolRefresh"),
   connectionsDueForRefresh: notUsed("CatalogStore.connectionsDueForRefresh"),
+  connectionsFromOtherBuilds: notUsed("CatalogStore.connectionsFromOtherBuilds"),
   listIntegrations: notUsed("CatalogStore.listIntegrations"),
   findIntegration: notUsed("CatalogStore.findIntegration"),
   putIntegration: notUsed("CatalogStore.putIntegration"),

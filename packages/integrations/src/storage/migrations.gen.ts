@@ -109,5 +109,12 @@ export const integrationMigrations: ReadonlyArray<Migration> = [
       "CREATE TABLE `output_definition` (\n\t`integration` text NOT NULL,\n\t`owner` text NOT NULL,\n\t`connection` text NOT NULL,\n\t`name` text NOT NULL,\n\t`schema` text NOT NULL,\n\tPRIMARY KEY(`integration`, `owner`, `connection`, `name`)\n);",
       "ALTER TABLE `tool` ADD `output_shares` integer DEFAULT 0 NOT NULL;"
     ]
+  },
+  {
+    id: 12,
+    name: "0012_cynical_apocalypse",
+    statements: [
+      "ALTER TABLE `connection` ADD `tools_build` text;"
+    ]
   }
 ]

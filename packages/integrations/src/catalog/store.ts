@@ -334,7 +334,18 @@ export interface ConnectionFilter {
   readonly name?: ConnectionName
 }
 
-const DueConnection = Schema.Struct({ owner: ConnectionOwner, integration: IntegrationSlug, name: ConnectionName })
+const decodeConnectionReference = (row: SqlRow) =>
+  Schema.decodeUnknownEffect(
+    Schema.Struct({ owner: ConnectionOwner, integration: IntegrationSlug, name: ConnectionName })
+  )(row).pipe(Effect.mapError((cause) => new StorageError({ message: "Malformed connection row", cause })))
+
+/**
+ * Names the code that writes tools into the catalog: different for every build that could compile a specification
+ * differently. Without one, as in a source checkout, tools always count as written by another build.
+ */
+export const CatalogBuild = Context.Reference<string | undefined>("@integragents/integrations/CatalogBuild", {
+  defaultValue: () => undefined
+})
 
 export class CatalogStore extends Context.Service<
   CatalogStore,
@@ -360,6 +371,8 @@ export class CatalogStore extends Context.Service<
       readonly name: ConnectionName
     }) => Effect.Effect<void, StorageError>
     readonly requireReconnect: (reference: ConnectionReference, reason: string) => Effect.Effect<void, StorageError>
+    /** OpenAPI connections whose tools this build did not write. */
+    readonly connectionsFromOtherBuilds: () => Effect.Effect<ReadonlyArray<ConnectionReference>, StorageError>
     /** When the connection's tool list is due to be asked for again. */
     readonly scheduleToolRefresh: (reference: ConnectionReference, at: number) => Effect.Effect<void, StorageError>
     /** MCP connections whose tool list is due, that still work. */
@@ -417,6 +430,7 @@ export class CatalogStore extends Context.Service<
     CatalogStore,
     Effect.gen(function* () {
       const database = yield* Database
+      const build = (yield* CatalogBuild) ?? null
       let revision = 0
       /** What each connection's output schemas share, read once however many of its tools are described. */
       const completions = new Map<
@@ -619,11 +633,18 @@ export class CatalogStore extends Context.Service<
                    AND (connection.tools_refresh_at IS NULL OR connection.tools_refresh_at <= ?)`,
           params: [now]
         })
-        return yield* Effect.forEach(rows, (row) =>
-          Schema.decodeUnknownEffect(DueConnection)(row).pipe(
-            Effect.mapError((cause) => new StorageError({ message: "Malformed connection row", cause }))
-          )
-        )
+        return yield* Effect.forEach(rows, decodeConnectionReference)
+      })
+
+      const connectionsFromOtherBuilds = Effect.fn("CatalogStore.connectionsFromOtherBuilds")(function* () {
+        const rows = yield* database.query({
+          sql: `SELECT connection.owner, connection.integration, connection.name FROM connection
+                  JOIN integration ON integration.slug = connection.integration
+                 WHERE integration.kind = 'openapi'
+                   AND (connection.tools_build IS NULL OR connection.tools_build IS NOT ?)`,
+          params: [build]
+        })
+        return yield* Effect.forEach(rows, decodeConnectionReference)
       })
 
       const listOAuthClients = Effect.fn("CatalogStore.listOAuthClients")(function* (integration: IntegrationSlug) {
@@ -900,7 +921,11 @@ export class CatalogStore extends Context.Service<
               JSON.stringify(tool.call),
               tool.capturedAt
             ])
-          )
+          ),
+          {
+            sql: "UPDATE connection SET tools_build = ? WHERE owner = ? AND integration = ? AND name = ?",
+            params: [build, ...params]
+          }
         ])
       })
 
@@ -937,6 +962,7 @@ export class CatalogStore extends Context.Service<
         requireReconnect,
         scheduleToolRefresh,
         connectionsDueForRefresh,
+        connectionsFromOtherBuilds,
         listOAuthClients,
         findOAuthClient,
         putOAuthClient,

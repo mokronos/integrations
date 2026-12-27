@@ -80,6 +80,8 @@ export interface GatewayServiceOptions {
   readonly maxBodyBytes?: number
   /** Where finished spans are appended. Without one they only leave over OTLP, when configured. */
   readonly traceFile?: string
+  /** Names this build of the host, so a start by the same build keeps the OpenAPI tools it compiled before. */
+  readonly build?: string
 }
 
 interface GatewayCore {
@@ -145,7 +147,8 @@ const buildCoreWith = async (options: GatewayServiceOptions, telemetry: Telemetr
       publicUrlOf: resolvePublicUrl,
       authorizeLocally: authorizeInBrowser,
       ...whenPresent("migrate", options.migrate),
-      ...whenPresent("maintenance", options.maintenance)
+      ...whenPresent("maintenance", options.maintenance),
+      ...whenPresent("build", options.build)
     }).pipe(
       Layer.provide(Layer.mergeAll(options.sqlClient ?? libsqlLayer(`${home}/gateway.sqlite`), egress, telemetry.layer))
     )
@@ -240,6 +243,7 @@ export interface ServeOptions {
   readonly publicUrl?: string
   readonly web?: boolean
   readonly webDirectory?: string
+  readonly build?: string
 }
 
 export interface RunningGateway {

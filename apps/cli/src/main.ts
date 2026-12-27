@@ -5,6 +5,7 @@ import { Data, Effect, Layer, Option } from "effect"
 import { Command, Flag } from "effect/cli"
 import { HttpClient } from "effect/http"
 import { defaultGatewayPort } from "@integragents/client"
+import { whenPresent } from "@integragents/contracts"
 import { cliLayer, commandSpan } from "./telemetry.ts"
 import { controlPlaneSubcommands, operatorClientSubcommands } from "./commands.ts"
 import { authenticationSubcommands } from "./auth-commands.ts"
@@ -38,7 +39,8 @@ const runForeground = async (port: number, host: string): Promise<void> => {
     port,
     hostname: host,
     connect: nativeConnect,
-    webDirectory: process.env["INTEGRATIONS_WEB_DIR"] ?? bundledWebDirectory
+    webDirectory: process.env["INTEGRATIONS_WEB_DIR"] ?? bundledWebDirectory,
+    ...whenPresent("build", process.env["INTEGRATIONS_BUILD"])
   })
   await Effect.runPromise(writeStdoutLine(`integrations gateway listening at ${running.url}`))
   loopbackWarning(host)

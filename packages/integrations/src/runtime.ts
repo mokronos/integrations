@@ -6,7 +6,7 @@ import { HttpClient } from "effect/http"
 import { Reactivity } from "effect/reactivity"
 import { SqlClient } from "effect/sql"
 import { LibsqlClient } from "@effect/sql-libsql"
-import { CatalogStore } from "./catalog/store.ts"
+import { CatalogBuild, CatalogStore } from "./catalog/store.ts"
 import { Egress } from "./egress/egress.ts"
 import { defaultUrlPolicy } from "./egress/url-policy.ts"
 import { CredentialStore } from "./storage/credentials.ts"
@@ -63,6 +63,8 @@ export interface IntegrationLayerOptions {
   readonly blobs: Layer.Layer<BlobStore, never, SqlClient.SqlClient>
   /** Runs the tools of host integrations; without it they fail when called. */
   readonly hostTools?: HostTools["Service"]
+  /** Names this build of the host. Tools it compiled are kept until another build starts; without it, only until the next start. */
+  readonly build?: string
 }
 
 /**
@@ -79,6 +81,7 @@ export const integrationLayer = (
       Layer.mergeAll(
         Database.layer,
         CredentialStore.sqlLayer(options.encryption),
+        Layer.succeed(CatalogBuild, options.build),
         options.hostTools === undefined ? Layer.empty : HostTools.layer(options.hostTools)
       )
     )

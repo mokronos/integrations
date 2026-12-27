@@ -65,6 +65,7 @@ const catalogStore: CatalogStore["Service"] = {
   requireReconnect: dies("CatalogStore.requireReconnect"),
   scheduleToolRefresh: () => Effect.void,
   connectionsDueForRefresh: () => Effect.succeed([]),
+  connectionsFromOtherBuilds: () => Effect.succeed([]),
   listOAuthClients: dies("CatalogStore.listOAuthClients"),
   findOAuthClient: dies("CatalogStore.findOAuthClient"),
   putOAuthClient: dies("CatalogStore.putOAuthClient"),
