@@ -21,7 +21,6 @@ import {
 
 const keyPrefix = "igk_"
 
-/** Bytes of entropy behind every secret we mint. */
 const secretBytes = 32
 
 const randomBytes = (size: number): Effect.Effect<Uint8Array, never, CryptoServices> =>
@@ -71,7 +70,6 @@ export const hashLoginHandoff = (secret: string): Effect.Effect<LoginHandoffHash
 
 export const generateApprovalSigningSecret: Effect.Effect<string, never, CryptoServices> = prefixedSecret("igs_")
 
-/** Session tokens carry the same prefix and entropy as approval secrets. */
 export const sessionSecret: Effect.Effect<string, never, CryptoServices> = prefixedSecret("igs_")
 
 export const newProfileId: Effect.Effect<ProfileId, never, CryptoServices> = Effect.map(uuid, ProfileId.make)

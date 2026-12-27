@@ -45,16 +45,11 @@ export interface StoreQueries {
     args?: ReadonlyArray<SqlValue>
   ) => Effect.Effect<A | undefined, StoreFailure>
   readonly run: (query: string, args?: ReadonlyArray<SqlValue>) => Effect.Effect<void, SqlError.SqlError>
-  /**
-   * How many rows a statement touched. Asking the driver would tie us to its
-   * result shape, so the statement says `RETURNING` and we count what comes
-   * back — which every SQLite dialect we run on answers the same way.
-   */
+  /** How many rows a statement touched, counted from its own RETURNING clause. */
   readonly changed: (query: string, args?: ReadonlyArray<SqlValue>) => Effect.Effect<number, SqlError.SqlError>
   readonly count: (query: string, args?: ReadonlyArray<SqlValue>) => Effect.Effect<number, StoreFailure>
   readonly batch: (statements: ReadonlyArray<Statement>) => Effect.Effect<void, SqlError.SqlError>
   readonly seal: (text: string) => string
-  /** Opens a sealed column and decodes the JSON inside it. */
   readonly openJson: <A>(schema: RowSchema<A>, sealed: string) => Effect.Effect<A, Schema.SchemaError>
 }
 
@@ -126,10 +121,6 @@ export class StoreSql extends Context.Service<StoreSql, StoreQueries>()("@integr
     )
 }
 
-/**
- * Which sort of failure this was. The driver classifies constraint violations
- * for us, so the distinction no longer depends on matching driver text.
- */
 const failureKind = (error: StoreFailure): GatewayStoreFailureKind =>
   Schema.isSchemaError(error)
     ? "malformed-row"
@@ -137,11 +128,7 @@ const failureKind = (error: StoreFailure): GatewayStoreFailureKind =>
       ? "constraint"
       : "driver"
 
-/**
- * Names what a statement was for. Every store method wraps itself, so the
- * operation appears in the span and in the error without a second mirror of
- * the interface restating it.
- */
+/** Names a store method in its span and in the error it fails with. */
 export const operation = <Success, Requirements = never>(
   name: string,
   effect: Effect.Effect<Success, StoreFailure | GatewayStoreError, Requirements>

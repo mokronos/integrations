@@ -350,7 +350,6 @@ describe("the remote callback route", () => {
     }
   }
 
-  /** A browser arriving at the callback route, and the page it is shown. */
   const callbacks = Effect.fnUntraced(function* (oauth: Parameters<typeof createGatewayHandler>[0]["oauth"]) {
     const store = yield* gatewayStore("gateway-oauth-")
     const { handle } = createGatewayHandler({

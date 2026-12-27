@@ -70,13 +70,7 @@ const deliveryAttemptLimit = 8
 
 const deliveryBackoffBase = Duration.seconds(1)
 
-/**
- * How long to wait before the next attempt. A delivery's retry state lives in
- * the database rather than in a fiber, so the wait is computed for the attempt
- * at hand rather than driven by a Schedule. The jitter keeps a batch of
- * deliveries that failed together — a destination going down takes all of its
- * jobs with it — from coming back in lockstep.
- */
+/** Computed rather than a Schedule, because the retry state lives in the database. */
 const backoffAfter = (attempt: number): Effect.Effect<Duration.Duration> =>
   Effect.map(Random.next, (random) =>
     Duration.times(Duration.times(deliveryBackoffBase, 2 ** attempt), 0.8 + random * 0.4)

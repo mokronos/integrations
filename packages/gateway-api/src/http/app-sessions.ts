@@ -36,13 +36,7 @@ import { invokeDependencies } from "./operations.ts"
 import { profileConnections, readProfileResource } from "./resources.ts"
 import { GatewayConfig } from "./services.ts"
 
-/**
- * A caller with no MCP host of its own, such as the `i` CLI, still gets the
- * MCP App a tool's result renders in: the gateway keeps the call as an app
- * session and hands back a dashboard link. Only a person signed in to the
- * dashboard opens it; calls the view makes run as the profile that made the
- * original call, under its decisions, and are attributed to that person.
- */
+/** A view's calls run as the profile that made the original call and are attributed to the person who opened it. */
 
 const appSessionLifetime = Duration.hours(24)
 

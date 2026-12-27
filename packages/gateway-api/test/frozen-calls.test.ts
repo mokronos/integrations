@@ -5,7 +5,6 @@ import { defaultTenantId } from "./gateway.ts"
 import { setup } from "./http-support.ts"
 
 describe("frozen calls and retries", () => {
-  /** The one call these tests freeze, retry and collect. */
   const sendEmail = () => ({
     body: { alias: "user___sebastian___gmail___work", tool: "sendEmail", arguments: { to: "a@b.c" } }
   })

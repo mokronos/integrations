@@ -7,9 +7,6 @@ import { createEncryption, deliverDueApprovalNotifications, runMaintenance } fro
 import { Effect, Layer, Schema } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
 
-/** Blobs share the object's SQLite storage; `r2Blobs` from ./r2-blobs.ts replaces this once R2 is enabled. */
-const blobs = Effect.succeed(BlobStore.sqlLayer)
-
 const GatewayEnvironment = Schema.Struct({
   INTEGRATIONS_MASTER_KEY: Schema.String,
   INTEGRATIONS_PUBLIC_URL: Schema.String,
@@ -24,7 +21,6 @@ const GatewayEnvironment = Schema.Struct({
 export class Gateway extends Cloudflare.DurableObject<Gateway>()(
   "Gateway",
   Effect.gen(function* () {
-    const blobStore = yield* blobs
     const environment = yield* Cloudflare.WorkerEnvironment
     return Effect.gen(function* () {
       const state = yield* Cloudflare.DurableObjectState
@@ -34,7 +30,7 @@ export class Gateway extends Cloudflare.DurableObject<Gateway>()(
         createGatewayService({
           connect: () => platformConnect,
           sqlClient: SqliteClient.layer({ storage: state.raw.storage }),
-          blobs: blobStore,
+          blobs: BlobStore.sqlLayer,
           encryption: createEncryption(masterKey),
           maintenance: false,
           secureCookies: true,

@@ -183,7 +183,6 @@ const deviceErrorDescriptions = {
   authorization_pending: "Waiting for a person to confirm the code"
 } as const
 
-/** Every grant is for the MCP resource and comes with a refresh token. */
 const grantedScope = supportedScopes.join(" ")
 
 /** Any order and either or both of `supportedScopes`; an omitted scope means `mcp`. */

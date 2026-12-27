@@ -46,7 +46,6 @@ export class ApprovalReviewer extends Context.Service<
   }
 >()("@integragents/gateway-core/ApprovalReviewer") {}
 
-/** Who the reviewer's decisions are recorded as. */
 export const reviewerIdentity = (reviewer: ApprovalReviewer["Service"]): string => `reviewer:${reviewer.name}`
 
 const DEFAULT_REVIEW_TIMEOUT: Duration.Input = "1 minute"

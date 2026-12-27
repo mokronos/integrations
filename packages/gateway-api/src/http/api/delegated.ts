@@ -43,11 +43,6 @@ const ExecuteBody = Schema.Struct({
   alias: Schema.String,
   tool: ToolName,
   arguments: Schema.optional(Json),
-  /**
-   * The caller's name for this call, the same on every retry: a repeat gets
-   * the first call's outcome, or waits on its approval, instead of running
-   * again, and is refused when it names another tool or other arguments.
-   */
   idempotencyKey: Schema.optional(IdempotencyKey),
   /** What the user said to an `input-required` outcome: the same call again, with its `requestState`. */
   answer: Schema.optional(Schema.Struct({ inputResponses: InputResponses, requestState: Schema.String }))

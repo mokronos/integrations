@@ -231,7 +231,6 @@ export interface OAuthSessions {
     client: { readonly clientId: string; readonly clientSecret?: string }
   ): Effect.Effect<OAuthSession | undefined, OAuthSessionError | OAuthFlowError>
   get(id: string): Effect.Effect<OAuthSession | undefined, OAuthSessionError>
-  /** The latest session a profile's app started for this connection. */
   latest(wanted: RequestedConnection): Effect.Effect<OAuthSession | undefined, OAuthSessionError>
   /**
    * Authorizes the connection `state` belongs to with every parameter its callback carried. A session that comes back
@@ -250,7 +249,6 @@ export interface OAuthSessionsOptions {
   readonly publicUrlOf?: () => string | undefined
   /** Whether authorization servers can fetch the client metadata document at the public URL; on when absent. */
   readonly clientMetadataDocument?: boolean
-  /** Completes flows on a host-owned listener when no public URL is configured. */
   readonly authorizeLocally?: LocalAuthorizer
   readonly store?: OAuthSessionStore
   readonly onConnected?: (session: OAuthSession) => Effect.Effect<void, OAuthSessionError>

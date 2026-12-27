@@ -6,7 +6,6 @@ import { createWebAssets } from "../src/index.ts"
 import type { WebAssets } from "../src/index.ts"
 import { temporaryDirectory, testServices } from "./fixtures.ts"
 
-/** A build output the way `bun run build` leaves one behind. */
 const buildOutput = Effect.fnUntraced(function* () {
   const fs = yield* FileSystem.FileSystem
   const directory = yield* temporaryDirectory("web-assets-")
@@ -18,7 +17,6 @@ const buildOutput = Effect.fnUntraced(function* () {
 
 const served = Effect.flatMap(buildOutput(), (directory) => createWebAssets({ directories: [directory] }))
 
-/** Asks the assets for a path the way a browser would, and reports the miss. */
 const ask = (assets: WebAssets, pathname: string): Effect.Effect<Response | undefined> =>
   assets.respond.pipe(
     Effect.provideService(

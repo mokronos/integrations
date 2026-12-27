@@ -11,8 +11,7 @@ The gateway on Cloudflare, provisioned with [Alchemy](https://alchemy.run):
   gateway's database, with the same schema, migrations, and transactions as the
   local SQLite file.
 - Blobs are rows in that same SQLite storage (`BlobStore.sqlLayer`), chunked
-  under the 2 MB value limit. `src/r2-blobs.ts` is the R2 alternative, ready
-  for when R2 is enabled on the account: swap `blobs` in `src/gateway.ts`.
+  under the 2 MB value limit.
 - A cron trigger expires approvals and sends due notifications every five
   minutes, and runs the rest of maintenance once an hour. An interrupted call is
   therefore settled up to two hours after it started, and expired data is

@@ -7,7 +7,6 @@ import type { GatewayStore, GatewayStoreError } from "./store/index.ts"
 
 const blobRetention = Duration.days(7)
 
-/** How long an approved call may run before maintenance takes it for interrupted. */
 export const defaultExecutionLease = Duration.hours(1)
 
 export const interruptedExecutionMessage =

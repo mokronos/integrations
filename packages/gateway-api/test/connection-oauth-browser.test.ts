@@ -251,7 +251,6 @@ const failureOf = <A>(fiber: Fiber.Fiber<A, OAuthFlowError>): Effect.Effect<OAut
     return Effect.succeed(found.success)
   })
 
-/** Whether the port the listener held can be taken over again. */
 const portIsFree = (redirectUri: string): Effect.Effect<boolean> =>
   Effect.sync(() => {
     const port = Number(new URL(redirectUri).port)
