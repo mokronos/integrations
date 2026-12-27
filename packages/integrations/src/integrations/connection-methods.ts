@@ -94,11 +94,12 @@ export const connectionMethods = (access: ConnectionAccess) =>
       return listing
     })
 
+    /** What the connection reaches with `credential`; nothing is stored until `store` runs. */
     const captureConnection = Effect.fn("Integrations.captureConnection")(function* (
       integration: IntegrationRecord,
-      connection: ConnectionRecord
+      connection: ConnectionRecord,
+      credential: Option.Option<ResolvedCredential>
     ) {
-      const credential = yield* resolveCredential(integration, connection)
       const capturedAt = yield* Clock.currentTimeMillis
       const target = {
         owner: connection.owner,
@@ -106,28 +107,26 @@ export const connectionMethods = (access: ConnectionAccess) =>
         connection: connection.name
       }
 
-      // A host integration's tools come from its registration, not from a server to ask.
-      if (integration.kind === "host") {
-        return yield* store.listTools({
-          integration: integration.slug,
-          owner: connection.owner,
-          connection: connection.name
-        })
-      }
       const reference = { owner: connection.owner, integration: integration.slug, name: connection.name }
       if (integration.kind !== "mcp") {
-        const captured = yield* captureOpenApiTools(target, yield* specs.load(integration), capturedAt)
-        yield* store.replaceTools(reference, captured)
-        return captured
+        const tools = yield* captureOpenApiTools(target, yield* specs.load(integration), capturedAt)
+        return { tools, store: store.replaceTools(reference, tools) }
       }
       const listing = yield* listMcpTools(integration, credential)
-      const captured = yield* captureMcpTools(target, listing.tools, capturedAt)
-      yield* store.replaceTools(reference, captured)
-      if (Option.isSome(listing.eventTypes)) {
-        yield* store.replaceEventTypes(reference, catalogEventTypes(reference, listing.eventTypes.value, capturedAt))
+      const tools = yield* captureMcpTools(target, listing.tools, capturedAt)
+      return {
+        tools,
+        store: Effect.gen(function* () {
+          yield* store.replaceTools(reference, tools)
+          if (Option.isSome(listing.eventTypes)) {
+            yield* store.replaceEventTypes(
+              reference,
+              catalogEventTypes(reference, listing.eventTypes.value, capturedAt)
+            )
+          }
+          yield* store.scheduleToolRefresh(reference, capturedAt + toolListFreshness(listing.ttlMs))
+        })
       }
-      yield* store.scheduleToolRefresh(reference, capturedAt + toolListFreshness(listing.ttlMs))
-      return captured
     })
 
     const recompileOpenApiTools = Effect.fn("Integrations.recompileOpenApiTools")(function* () {
@@ -183,10 +182,6 @@ export const connectionMethods = (access: ConnectionAccess) =>
       })
 
       const secret = options.values === undefined ? (options.value ?? "") : JSON.stringify(options.values)
-      if (secret.length > 0) {
-        yield* credentials.set(connectionCredentialKey(address), secret)
-      }
-
       const now = yield* Clock.currentTimeMillis
       const record: ConnectionRecord = {
         owner: options.owner,
@@ -196,8 +191,14 @@ export const connectionMethods = (access: ConnectionAccess) =>
         provider: "local",
         createdAt: now
       }
+      const credential =
+        secret.length > 0 && method.value.kind !== "none"
+          ? Option.some({ value: secret, placements: method.value.placements ?? [] })
+          : yield* resolveCredential(integration, record)
+      const captured = yield* captureConnection(integration, record, credential)
+      if (secret.length > 0) yield* credentials.set(connectionCredentialKey(address), secret)
       yield* store.putConnection(record)
-      yield* captureConnection(integration, record)
+      yield* captured.store
       return yield* toConnection(record)
     })
 
@@ -208,8 +209,22 @@ export const connectionMethods = (access: ConnectionAccess) =>
     }) {
       const integration = yield* requireIntegration(reference.integration)
       const connection = yield* requireConnection(reference)
-      const captured = yield* captureConnection(integration, connection)
-      return captured.map(toTool)
+      // A host integration's tools come from its registration, not from a server to ask.
+      if (integration.kind === "host") {
+        const registered = yield* store.listTools({
+          integration: reference.integration,
+          owner: reference.owner,
+          connection: reference.name
+        })
+        return registered.map(toTool)
+      }
+      const captured = yield* captureConnection(
+        integration,
+        connection,
+        yield* resolveCredential(integration, connection)
+      )
+      yield* captured.store
+      return captured.tools.map(toTool)
     })
 
     /**
