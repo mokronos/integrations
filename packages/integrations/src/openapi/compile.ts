@@ -1,5 +1,6 @@
 import Oas from "oas"
 import type { Operation } from "oas/operation"
+import { matchesMimeType } from "oas/utils"
 import OASNormalize from "oas-normalize"
 import { Effect, Option, Schema } from "effect"
 import { describeCause, SpecError } from "../errors.ts"
@@ -36,7 +37,6 @@ export interface CompiledOperation {
   readonly readOnly: boolean
   readonly inputSchema: Json
   readonly outputSchema: Option.Option<Json>
-  readonly schemaDefinitions: Record<string, Json>
   readonly locations: Record<string, ParameterLocationType>
   readonly bodyProperty: Option.Option<string>
   readonly parameters: ReadonlyArray<CallParameter>
@@ -126,44 +126,62 @@ const rewriteDefinitionRefs = (value: Json): Json => {
   return result
 }
 
-const referencedNames = (value: Json, into: Set<string>): void => {
+const collectReferencedNames = (pointer: string, value: Json, into: Set<string>): void => {
   if (Array.isArray(value)) {
-    for (const entry of value) referencedNames(entry, into)
+    for (const entry of value) collectReferencedNames(pointer, entry, into)
     return
   }
   if (!isJsonObject(value)) return
   for (const [key, entry] of Object.entries(value)) {
-    if (key === "$ref" && isJsonString(entry) && entry.startsWith(definitionPointer)) {
-      into.add(entry.slice(definitionPointer.length))
+    if (key === "$ref" && isJsonString(entry) && entry.startsWith(pointer)) {
+      into.add(entry.slice(pointer.length))
       continue
     }
-    referencedNames(entry, into)
+    collectReferencedNames(pointer, entry, into)
   }
 }
 
-const reachableDefinitions = (roots: ReadonlyArray<Json>, available: Record<string, Json>) => {
-  const names = new Set<string>()
-  for (const root of roots) referencedNames(root, names)
-  const resolved: Record<string, Json> = {}
-  const pending = [...names]
-  while (pending.length > 0) {
-    const name = pending.pop()
-    if (name === undefined || name in resolved) continue
-    const definition = available[name]
-    if (definition === undefined) continue
-    resolved[name] = definition
-    const nested = new Set<string>()
-    referencedNames(definition, nested)
-    for (const next of nested) if (!(next in resolved)) pending.push(next)
+/** Reads the names a schema refers to under a pointer, each schema only once. */
+const referenceReader = (pointer: string) => {
+  const known = new Map<Json, ReadonlySet<string>>()
+  return (schema: Json): ReadonlySet<string> => {
+    const read = known.get(schema)
+    if (read !== undefined) return read
+    const names = new Set<string>()
+    collectReferencedNames(pointer, schema, names)
+    known.set(schema, names)
+    return names
   }
-  return resolved
 }
 
-const selfContained = (schema: Json, definitions: Record<string, Json>): Json => {
-  if (!isJsonObject(schema)) return schema
-  const reachable = reachableDefinitions([schema], definitions)
-  return Object.keys(reachable).length === 0 ? schema : { ...schema, $defs: reachable }
+/** Puts beside a schema every one of these definitions that it reaches. */
+const completeWith = (definitions: Record<string, Json>) => {
+  const referencesOf = referenceReader(definitionPointer)
+  return (schema: Json): Json => {
+    if (!isJsonObject(schema)) return schema
+    const reachable: Record<string, Json> = {}
+    const pending = [...referencesOf(schema)]
+    while (pending.length > 0) {
+      const name = pending.pop()
+      if (name === undefined || name in reachable) continue
+      const definition = definitions[name]
+      if (definition === undefined) continue
+      reachable[name] = definition
+      for (const next of referencesOf(definition)) if (!(next in reachable)) pending.push(next)
+    }
+    return Object.keys(reachable).length === 0 ? schema : { ...schema, $defs: reachable }
+  }
 }
+
+const projectSchema = (schema: Json): Json => rewriteDefinitionRefs(normalizeSchema(withoutDefinitions(schema)))
+
+const projectDefinitions = (schema: Json): Record<string, Json> =>
+  Object.fromEntries(
+    Object.entries(definitionsOf(schema)).map(([name, definition]) => [
+      name,
+      rewriteDefinitionRefs(normalizeSchema(definition))
+    ])
+  )
 
 const operationInputs = (operation: Operation) => {
   const groups = operation.getParametersAsJSONSchema() ?? []
@@ -173,10 +191,8 @@ const operationInputs = (operation: Operation) => {
 
   for (const group of groups) {
     const rawSchema = asJson(group.schema)
-    for (const [name, definition] of Object.entries(definitionsOf(rawSchema))) {
-      schemaDefinitions[name] = rewriteDefinitionRefs(normalizeSchema(definition))
-    }
-    const schema = rewriteDefinitionRefs(normalizeSchema(withoutDefinitions(rawSchema)))
+    Object.assign(schemaDefinitions, projectDefinitions(rawSchema))
+    const schema = projectSchema(rawSchema)
 
     if (group.type === "body" || group.type === "formData") {
       inputs.push({
@@ -198,27 +214,93 @@ const operationInputs = (operation: Operation) => {
   return { inputs, schemaDefinitions }
 }
 
-const successSchema = (operation: Operation): Option.Option<Json> => {
-  const codes = operation.getResponseStatusCodes()
-  const success = codes
+/** What an operation declares it answers with when it succeeds, JSON before any other content. */
+const successContent = (operation: Operation): Option.Option<Json> => {
+  const success = operation
+    .getResponseStatusCodes()
     .filter((code) => /^2\d\d$/.test(code))
     .toSorted((left, right) => Number(left) - Number(right))[0]
-  if (success === undefined) return Option.none()
-  const projected = Option.liftThrowable(() => operation.getResponseAsJSONSchema(success))()
-  return Option.flatMap(projected, (schemas) => {
-    const first = Array.isArray(schemas) ? schemas[0] : undefined
-    if (first === undefined) return Option.none()
-    const raw = asJson(first.schema)
-    if (raw === null) return Option.none()
-    const definitions = Object.fromEntries(
-      Object.entries(definitionsOf(raw)).map(([name, definition]) => [
-        name,
-        rewriteDefinitionRefs(normalizeSchema(definition))
-      ])
-    )
-    const projected = rewriteDefinitionRefs(normalizeSchema(withoutDefinitions(raw)))
-    return Option.some(selfContained(projected, definitions))
-  })
+  const response = success === undefined ? false : operation.getResponseByStatusCode(success)
+  const content = response === false ? {} : (response.content ?? {})
+  const contentTypes = Object.keys(content)
+  const contentType = contentTypes.find((candidate) => matchesMimeType.json(candidate)) ?? contentTypes[0]
+  return contentType === undefined ? Option.none() : Option.some(asJson(content[contentType]?.schema ?? {}))
+}
+
+/**
+ * Converts what each operation answers with, converting a component many of
+ * them return once and sharing it.
+ */
+const compileOutputs = (
+  document: Record<string, Json>,
+  outputs: ReadonlyMap<Operation, Json>
+): ReadonlyMap<Operation, Json> => {
+  const components = definitionsOf(document)
+  const referencesOf = referenceReader(componentPointer)
+
+  // `oas` keeps a reference as one only if it converted the target before inlining it into an `allOf`.
+  const dependenciesFirst = (schemas: ReadonlyArray<Json>): ReadonlyArray<string> => {
+    const visited = new Set<string>()
+    const ordered: Array<string> = []
+    const visit = (schema: Json): void => {
+      for (const name of referencesOf(schema)) {
+        const component = components[name]
+        if (component === undefined || visited.has(name)) continue
+        visited.add(name)
+        visit(component)
+        ordered.push(name)
+      }
+    }
+    schemas.forEach(visit)
+    return ordered
+  }
+
+  const convert = (batch: ReadonlyArray<readonly [Operation, Json]>): ReadonlyArray<readonly [Operation, Json]> => {
+    const properties = Object.fromEntries([
+      ...dependenciesFirst(batch.map(([, schema]) => schema)).map((name) => [
+        `component ${name}`,
+        { $ref: `${componentPointer}${name}` }
+      ]),
+      ...batch.map(([, schema], index) => [`output ${index}`, schema])
+    ])
+    const path = "/outputs"
+    const operation = Oas.init({
+      ...document,
+      paths: {
+        ...objectEntries(property(document, "paths")),
+        [path]: {
+          get: { responses: { "200": { content: { "application/json": { schema: { type: "object", properties } } } } } }
+        }
+      }
+    }).operation(path, "get")
+    return Option.match(Option.liftThrowable(() => operation.getResponseAsJSONSchema("200"))(), {
+      // A schema `oas` cannot convert costs only the operations that return it.
+      onNone: () => {
+        if (batch.length === 1) return []
+        const half = Math.ceil(batch.length / 2)
+        return [...convert(batch.slice(0, half)), ...convert(batch.slice(half))]
+      },
+      onSome: (converted) => {
+        const schema = asJson(converted?.[0]?.schema ?? {})
+        const complete = completeWith(projectDefinitions(schema))
+        const projected = propertiesOf(schema)
+        return batch.map(([owner], index) => [owner, complete(projectSchema(projected[`output ${index}`] ?? {}))])
+      }
+    })
+  }
+
+  // Converting a discriminated union strips its members in place, so operations share a pass only if they reach the same ones.
+  const discriminates = (schema: Json): boolean => JSON.stringify(schema).includes('"discriminator"')
+  const discriminated = new Set(Object.keys(components).filter((name) => discriminates(components[name] ?? null)))
+  const batches = Map.groupBy(outputs, ([operation, schema]) =>
+    discriminates(schema)
+      ? operation
+      : dependenciesFirst([schema])
+          .filter((name) => discriminated.has(name))
+          .toSorted()
+          .join()
+  )
+  return new Map([...batches.values()].flatMap(convert))
 }
 
 const safeMethods = new Set(["get", "head", "options", "trace"])
@@ -257,6 +339,7 @@ const compileOperation = (
   path: string,
   operation: Operation,
   server: Option.Option<string>,
+  outputSchema: Option.Option<Json>,
   context: AdaptationContext
 ): CompiledOperation => {
   const { inputs, schemaDefinitions } = operationInputs(operation)
@@ -276,9 +359,8 @@ const compileOperation = (
     tags: operation.getTags().map((tag) => tag.name),
     deprecated: operation.isDeprecated(),
     readOnly: safeMethods.has(method),
-    inputSchema: selfContained(inputSchemaOf(assembled), schemaDefinitions),
-    outputSchema: successSchema(operation),
-    schemaDefinitions,
+    inputSchema: completeWith(schemaDefinitions)(inputSchemaOf(assembled)),
+    outputSchema,
     locations: assembled.locations,
     bodyProperty: assembled.bodyProperty,
     parameters: assembled.parameters,
@@ -387,9 +469,9 @@ export const compileSpec = (source: string, text: string): Effect.Effect<Compile
       Effect.try({
         try: (): CompiledSpec => {
           const documentJson = asJson(document)
-          const oas = Oas.init(isJsonObject(documentJson) ? { ...documentJson } : {})
+          const documentObject = isJsonObject(documentJson) ? documentJson : {}
+          const oas = Oas.init({ ...documentObject })
           const definition = oas.getDefinition()
-          const operations: Array<CompiledOperation> = []
           const securitySchemes = compileSecuritySchemes(documentJson)
           const context: AdaptationContext = {
             servers: (definition.servers ?? []).map((server) => server.url),
@@ -397,22 +479,36 @@ export const compileSpec = (source: string, text: string): Effect.Effect<Compile
           }
 
           const pathsJson = property(documentJson, "paths")
-          for (const [path, methods] of Object.entries(oas.getPaths())) {
+          const declared = Object.entries(oas.getPaths()).flatMap(([path, methods]) => {
             const pathServer = declaredServer(property(pathsJson, path))
-            for (const [rawMethod, operation] of Object.entries(methods)) {
-              const method = Option.getOrUndefined(Schema.decodeUnknownOption(HttpMethod)(rawMethod))
-              if (method === undefined) continue
-              operations.push(
-                compileOperation(
-                  method,
-                  path,
-                  operation,
-                  Option.orElse(declaredServer(asJson(operation.schema)), () => pathServer),
-                  context
-                )
+            return Object.entries(methods).flatMap(([rawMethod, operation]) =>
+              Option.match(Schema.decodeUnknownOption(HttpMethod)(rawMethod), {
+                onNone: () => [],
+                onSome: (method) => [
+                  {
+                    method,
+                    path,
+                    operation,
+                    server: Option.orElse(declaredServer(asJson(operation.schema)), () => pathServer)
+                  }
+                ]
+              })
+            )
+          })
+          const outputs = compileOutputs(
+            documentObject,
+            new Map(
+              declared.flatMap(({ operation }) =>
+                Option.match(successContent(operation), {
+                  onNone: () => [],
+                  onSome: (schema) => [[operation, schema] as const]
+                })
               )
-            }
-          }
+            )
+          )
+          const operations = declared.map(({ method, path, operation, server }) =>
+            compileOperation(method, path, operation, server, Option.fromNullishOr(outputs.get(operation)), context)
+          )
 
           return {
             title: Option.fromNullishOr(definition.info?.title),
