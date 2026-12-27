@@ -47,7 +47,7 @@ export class Gateway extends Cloudflare.DurableObject<Gateway>()(
           const response = yield* Effect.promise(() =>
             service.handle(web, remoteAddress === undefined ? {} : { remoteAddress })
           )
-          yield* Effect.promise(() => service.flushTelemetry())
+          yield* state.waitUntil(Effect.promise(() => service.flushTelemetry()))
           return HttpServerResponse.fromWeb(response)
         }),
         maintain: () =>
