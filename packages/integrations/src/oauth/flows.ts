@@ -14,6 +14,7 @@ import {
   readTokens,
   StoredTokens
 } from "../storage/credentials.ts"
+import type { CredentialKey } from "../storage/credentials.ts"
 import { boundScopes, OAuthProtocol, preferredAuthMethod, suppliedAuthMethod } from "./protocol.ts"
 import type { ClientCredentials, Protocol, TokenResponse } from "./protocol.ts"
 
@@ -455,6 +456,37 @@ export class OAuthFlows extends Context.Service<
         return Option.some(whenPresent("expiresAt", tokens.expiresAt))
       })
 
+      /** Finishes once it holds the claim, even if its caller leaves: the provider may already have spent the refresh token. */
+      const refreshClaimed = Effect.fn("OAuthFlows.refreshClaimed")(function* (
+        grant: ConnectionGrant,
+        key: CredentialKey,
+        client: { readonly record: OAuthClientRecord; readonly credentials: ClientCredentials },
+        tokens: StoredTokens & { readonly refreshToken: string },
+        now: number
+      ) {
+        const claim = yield* randomUuid
+        const claimed = yield* credentials.claim(key, claim, now)
+        if (claimed._tag !== "Claimed") return claimed
+        const refreshed = yield* Effect.result(
+          protocol.refresh({
+            server: serverOf(client.record),
+            client: client.credentials,
+            refreshToken: tokens.refreshToken,
+            resource: client.record.resource
+          })
+        )
+        if (refreshed._tag === "Failure") {
+          yield* credentials.settleClaim(key, claim, Option.none())
+          const error = refreshed.failure
+          return yield* deadGrant(error)
+            ? reconnect(grant, `The provider refused the refresh: ${error.detail}`)
+            : Effect.fail(error)
+        }
+        const next = yield* persistTokens(refreshed.success, Option.some(tokens))
+        const settled = yield* credentials.settleClaim(key, claim, Option.some(encodeTokens(next)))
+        return settled ? ({ _tag: "Refreshed", access: accessOf(next) } as const) : ({ _tag: "Replaced" } as const)
+      }, Effect.uninterruptible)
+
       const accessToken = Effect.fn("OAuthFlows.accessToken")(function* (
         grant: ConnectionGrant,
         options: { readonly renew?: boolean } = {}
@@ -487,37 +519,15 @@ export class OAuthFlows extends Context.Service<
             )
           }
 
-          const claim = yield* randomUuid
-          const claimed = yield* credentials.claim(key, claim, now)
-          if (claimed._tag === "Missing") return Option.none<OAuthAccess>()
-          if (claimed._tag === "Held") {
-            if (now - claimed.since > abandonedClaimMillis) {
-              return yield* reconnect(grant, "A token refresh was interrupted before it finished")
-            }
-            yield* Effect.sleep(claimPollInterval)
-            continue
-          }
-
           const client = yield* requireClient("refresh", { owner: grant.clientOwner, slug: grant.client })
-          const refreshed = yield* Effect.result(
-            protocol.refresh({
-              server: serverOf(client.record),
-              client: client.credentials,
-              refreshToken,
-              resource: client.record.resource
-            })
-          )
-          if (refreshed._tag === "Failure") {
-            yield* credentials.settleClaim(key, claim, Option.none())
-            const error = refreshed.failure
-            return yield* deadGrant(error)
-              ? reconnect(grant, `The provider refused the refresh: ${error.detail}`)
-              : Effect.fail(error)
+          const claimed = yield* refreshClaimed(grant, key, client, { ...tokens, refreshToken }, now)
+          if (claimed._tag === "Refreshed") return Option.some(claimed.access)
+          if (claimed._tag === "Missing") return Option.none<OAuthAccess>()
+          if (claimed._tag === "Replaced") continue
+          if (now - claimed.since > abandonedClaimMillis) {
+            return yield* reconnect(grant, "A token refresh was interrupted before it finished")
           }
-          const next = yield* persistTokens(refreshed.success, Option.some(tokens))
-          const settled = yield* credentials.settleClaim(key, claim, Option.some(encodeTokens(next)))
-          if (!settled) continue
-          return Option.some(accessOf(next))
+          yield* Effect.sleep(claimPollInterval)
         }
       })
 
