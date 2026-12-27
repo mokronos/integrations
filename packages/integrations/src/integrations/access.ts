@@ -1,7 +1,7 @@
 import { Effect, Option } from "effect"
 import { connectionAddress, InvalidInput, NotFound } from "@integragents/contracts"
 import { OAuthReconnectRequired } from "@integragents/contracts"
-import type { OAuthScopeRequired, ToolCallFailed } from "@integragents/contracts"
+import type { OAuthScopeRequired, ToolCallFailed, ToolGone } from "@integragents/contracts"
 import type { ConnectionName, ConnectionOwner, IntegrationSlug } from "@integragents/contracts"
 import { findAuthMethod } from "../catalog/auth-methods.ts"
 import { OAuthClientSlug } from "../catalog/ids.ts"
@@ -25,6 +25,7 @@ export type IntegrationFailure =
   | OAuthError
   | HostToolError
   | ToolCallFailed
+  | ToolGone
   | OAuthReconnectRequired
   | OAuthScopeRequired
 

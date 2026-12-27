@@ -1,6 +1,6 @@
 import { Option, Predicate, Schema, SchemaAST, SchemaGetter, SchemaIssue } from "effect"
 import type { HttpClientError } from "effect/http"
-import { ProfileCapability } from "./vocabulary.ts"
+import { IntegrationSlug, ProfileCapability } from "./vocabulary.ts"
 
 /**
  * Every failure a gateway caller can receive. Each class carries the fields
@@ -784,6 +784,31 @@ export class ToolCallFailed extends Schema.TaggedError<ToolCallFailed>()(
   }
 }
 
+/** The service dropped or renamed a tool the profile still holds. */
+export class ToolGone extends Schema.TaggedError<ToolGone>()(
+  "ToolGone",
+  {
+    integration: IntegrationSlug,
+    tool: Schema.String,
+    /** The tools the service has now, enabled for the profile or not. */
+    offered: Schema.Array(Schema.String),
+    ...presented
+  },
+  { httpApiStatus: 410 }
+) {
+  override get message(): string {
+    return `${this.integration} no longer offers ${this.tool}`
+  }
+  override get hint(): string | undefined {
+    return this.offered.length === 0
+      ? "It offers no tools now; tell your user"
+      : `It offers these now: ${this.offered.join(", ")}. If the one you need is not among your tools, ask your user to enable it for this profile in the dashboard`
+  }
+  override get retryable(): boolean {
+    return false
+  }
+}
+
 /** The gateway is not answering; raised by clients, never sent by a gateway. */
 export class GatewayUnavailable extends Schema.TaggedError<GatewayUnavailable>()(
   "GatewayUnavailable",
@@ -846,7 +871,8 @@ export const IntegrationError = Schema.Union([
   OAuthFailed,
   OAuthReconnectRequired,
   OAuthScopeRequired,
-  ToolCallFailed
+  ToolCallFailed,
+  ToolGone
 ])
 export type IntegrationError = typeof IntegrationError.Type
 
@@ -875,6 +901,7 @@ export const GatewayError = Schema.Union([
   OAuthReconnectRequired,
   OAuthScopeRequired,
   ToolCallFailed,
+  ToolGone,
   GatewayUnavailable,
   GatewayIncompatible,
   UnexpectedResponse

@@ -1,10 +1,12 @@
-import { Effect, Option, Predicate } from "effect"
+import { Clock, Effect, Option, Predicate } from "effect"
 import {
   InvalidInput,
   NotFound,
   OAuthReconnectRequired,
   OAuthScopeRequired,
+  parseToolAddress,
   ToolCallFailed,
+  ToolGone,
   ToolName,
   whenPresent
 } from "@integragents/contracts"
@@ -20,6 +22,7 @@ import type {
   ToolAddress
 } from "@integragents/contracts"
 import { CatalogStore } from "../catalog/store.ts"
+import type { ConnectionRecord, IntegrationRecord } from "../catalog/store.ts"
 import { InvocationError } from "../errors.ts"
 import { HostToolError, HostTools } from "../host-tools.ts"
 import type { ToolCallContext } from "../host-tools.ts"
@@ -182,6 +185,40 @@ export const toolMethods = (access: ConnectionAccess) =>
       return toTool(found.value)
     })
 
+    /** Why the catalog has no such tool: the connection's server dropped it, or there never was one. */
+    const missingTool = Effect.fn("Integrations.missingTool")(function* (address: ToolAddress) {
+      const parsed = Option.getOrUndefined(parseToolAddress(address))
+      const siblings = parsed === undefined ? [] : yield* store.listTools(parsed)
+      return parsed === undefined || siblings.length === 0
+        ? new NotFound({ resource: "tool", id: address })
+        : new ToolGone({
+            integration: parsed.integration,
+            tool: parsed.tool,
+            offered: siblings.map((sibling) => sibling.name)
+          })
+    })
+
+    /** Servers word an unknown tool as they like, so a refusal naming the tool is checked against their list. */
+    const orGone = Effect.fn("Integrations.orGone")(function* (
+      failed: InvocationError,
+      tool: string,
+      integration: IntegrationRecord,
+      connection: ConnectionRecord,
+      credential: Option.Option<ResolvedCredential>
+    ) {
+      if (failed.code !== "tool_error" || !failed.detail.includes(tool)) return failed
+      const listed = yield* Effect.option(
+        mcp.listTools(yield* requireMcpServer(integration), mcpCredential(credential))
+      )
+      if (Option.isNone(listed) || listed.value.tools.some(({ name }) => name === tool)) return failed
+      yield* store.scheduleToolRefresh(connection, yield* Clock.currentTimeMillis)
+      return new ToolGone({
+        integration: integration.slug,
+        tool,
+        offered: listed.value.tools.map(({ name }) => name)
+      })
+    })
+
     const execute = Effect.fn("Integrations.execute")(function* (
       address: ToolAddress,
       input: Json,
@@ -189,9 +226,7 @@ export const toolMethods = (access: ConnectionAccess) =>
       context: ToolCallContext = {}
     ): Effect.fn.Return<ToolExecution, IntegrationFailure> {
       const found = yield* store.findTool(address)
-      if (Option.isNone(found)) {
-        return yield* new NotFound({ resource: "tool", id: address })
-      }
+      if (Option.isNone(found)) return yield* Effect.flatMap(missingTool(address), Effect.fail)
       const tool = found.value
       const call = tool.call
       return yield* Effect.gen(function* (): Effect.fn.Return<ToolExecution, IntegrationFailure> {
@@ -242,6 +277,9 @@ export const toolMethods = (access: ConnectionAccess) =>
                           ...whenPresent("status", failed.status)
                         })
                       : failed
+                ),
+                Effect.catchTag("InvocationError", (failed) =>
+                  Effect.flatMap(orGone(failed, call.tool, integration, connection, credential), Effect.fail)
                 )
               )
               return { kind: "complete", ...normalized }
