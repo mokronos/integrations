@@ -48,7 +48,7 @@ const decoders = {
   br: createBrotliDecompress
 }
 
-const isDecodable = (encoding: string): encoding is keyof typeof decoders => encoding in decoders
+const isDecodable = (encoding: string): encoding is keyof typeof decoders => Object.hasOwn(decoders, encoding)
 
 /** A web stream over a Node one, read only as fast as the consumer pulls. */
 const webStream = (source: Readable): ReadableStream<Uint8Array> => {
@@ -139,7 +139,14 @@ export const nativeConnect = (policy: UrlPolicy, lookup: AddressLookup = systemL
           lookup: resolve,
           signal: request.signal
         },
-        (incoming) => accept(toResponse(incoming, request.method))
+        (incoming) => {
+          try {
+            accept(toResponse(incoming, request.method))
+          } catch (cause) {
+            incoming.destroy()
+            reject(cause)
+          }
+        }
       )
       outgoing.on("error", reject)
       outgoing.end(body)
