@@ -3,7 +3,7 @@ import { TestClock } from "effect/testing"
 import { Clock, Effect, Layer, Schema } from "effect"
 import { FetchHttpClient } from "effect/http"
 import path from "node:path"
-import { AuditRecord, PendingApproval, PositiveInt } from "@integragents/contracts"
+import { AuditRecord, NonNegativeInt, PendingApproval, PositiveInt } from "@integragents/contracts"
 import {
   Alias,
   ConnectionName,
@@ -241,7 +241,7 @@ describe("gateway store", () => {
         groupWindowMinutes: 0,
         expiresAt: yield* notYet
       })
-      expect(yield* gateway.listApprovalDeliveries(defaultTenantId, "pending")).toMatchObject([
+      expect(yield* gateway.listApprovalDeliveries(defaultTenantId, [approval.id])).toMatchObject([
         {
           approvalId: approval.id,
           destinationId: destination.id,
@@ -274,7 +274,7 @@ describe("gateway store", () => {
       expect(new Headers(delivered?.headers).get("x-integrations-signature")).toMatch(/^v1=/)
       expect(String(delivered?.body)).not.toContain("arguments")
       expect(String(delivered?.body)).toContain(profile.name)
-      expect(yield* gateway.listApprovalDeliveries(defaultTenantId)).toMatchObject([
+      expect(yield* gateway.listApprovalDeliveries(defaultTenantId, [approval.id])).toMatchObject([
         {
           status: "delivered",
           attempts: 1
@@ -423,7 +423,10 @@ describe("gateway store", () => {
       const ungrouped = yield* freeze("sendEmail", "e@example.com", 0)
       expect(ungrouped.groupId).toBe(ungrouped.id)
 
-      const notified = (yield* gateway.listApprovalDeliveries(defaultTenantId)).map((delivery) => delivery.approvalId)
+      const every = [first, second, otherTool, afterDecided, afterWindow, ungrouped].map(({ id }) => id)
+      const notified = (yield* gateway.listApprovalDeliveries(defaultTenantId, every)).map(
+        (delivery) => delivery.approvalId
+      )
       expect(new Set(notified)).toEqual(
         new Set([first.id, otherTool.id, afterDecided.id, afterWindow.id, ungrouped.id])
       )
@@ -745,6 +748,19 @@ describe("gateway store", () => {
       })
       expect(yield* gateway.getApproval(other.id, approval.id)).toBeUndefined()
       expect(yield* gateway.listApprovals(other.id)).toEqual([])
+      yield* gateway.settleApproval({
+        tenantId: defaultTenantId,
+        id: approval.id,
+        status: "denied",
+        decidedBy: null,
+        result: null,
+        error: null
+      })
+      expect(yield* gateway.countDecidedApprovals(defaultTenantId)).toBe(1)
+      expect(yield* gateway.countDecidedApprovals(other.id)).toBe(0)
+      expect(
+        yield* gateway.listDecidedApprovals(other.id, { limit: PositiveInt.make(10), offset: NonNegativeInt.make(0) })
+      ).toEqual([])
       expect(yield* gateway.collectApproval(other.id, approval.id)).toBe(false)
 
       yield* gateway.recordAudit({

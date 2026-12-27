@@ -227,7 +227,7 @@ describe("gateway approval settlement", () => {
         })
       const first = String((yield* freeze("a@b.c")).body["approvalId"])
       const second = String((yield* freeze("d@e.f")).body["approvalId"])
-      const listed = yield* call("GET", "/v1/approvals?status=pending", { local: true })
+      const listed = yield* call("GET", "/v1/approvals", { local: true })
       expect(listed.body["approvals"]).toMatchObject([
         { id: second, groupId: first },
         { id: first, groupId: first }
