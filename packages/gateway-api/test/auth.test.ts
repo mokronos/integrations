@@ -383,6 +383,7 @@ describe("what a session may do", () => {
 
       const profiles = yield* setup_.call("GET", "/v1/profiles", { cookie: human.cookie })
       expect(profiles.status).toBe(200)
+      expect(profiles.body["profiles"]).toEqual([])
 
       const audit = yield* setup_.call("GET", "/v1/audit", { cookie: human.cookie })
       expect(audit.status).toBe(200)

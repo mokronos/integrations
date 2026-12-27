@@ -50,6 +50,15 @@ export interface ProfileSettings {
   readonly subjects: ProfileSubjects
 }
 
+export interface ProfileCounts {
+  readonly profileId: ProfileId
+  readonly tools: number
+  /** The tools whose calls wait for a human. */
+  readonly approvalTools: number
+  /** The keys that are not revoked. */
+  readonly keys: number
+}
+
 export interface GatewayOverviewCounts {
   readonly profiles: number
   readonly profileTools: number
@@ -61,6 +70,8 @@ export interface GatewayOverviewCounts {
 export interface ProfileStore {
   createProfile(input: CreateProfileInput): Effect.Effect<Profile, GatewayStoreError>
   listProfiles(tenantId: TenantId): Effect.Effect<ReadonlyArray<Profile>, GatewayStoreError>
+  /** What each profile holds, revoked ones included. */
+  profileCounts(tenantId: TenantId): Effect.Effect<ReadonlyArray<ProfileCounts>, GatewayStoreError>
   overviewCounts(tenantId: TenantId): Effect.Effect<GatewayOverviewCounts, GatewayStoreError>
   findProfileById(tenantId: TenantId, id: ProfileId): Effect.Effect<Profile | undefined, GatewayStoreError>
   findProfileByName(tenantId: TenantId, name: string): Effect.Effect<Profile | undefined, GatewayStoreError>
@@ -175,6 +186,13 @@ const ApiKeyRow = Schema.Struct({
   })
 )
 
+const ProfileCountsRow = Schema.Struct({
+  profileId: ProfileId,
+  tools: Schema.Number,
+  approvalTools: Schema.Number,
+  keys: Schema.Number
+}).pipe(Schema.encodeKeys({ profileId: "profile_id", approvalTools: "approval_tools" }))
+
 const OverviewRow = Schema.Struct({
   profiles: Schema.Number,
   profileTools: Schema.Number,
@@ -252,6 +270,23 @@ export class ProfileStoreService extends Context.Service<ProfileStoreService, Pr
           operation(
             "listProfiles",
             db.all(ProfileRow, "SELECT * FROM gateway_profile WHERE tenant_id = ? ORDER BY created_at", [tenantId])
+          ),
+
+        profileCounts: (tenantId) =>
+          operation(
+            "profileCounts",
+            db.all(
+              ProfileCountsRow,
+              `SELECT profile.id AS profile_id,
+                 (SELECT COUNT(*) FROM gateway_profile_tool AS tool
+                   WHERE tool.profile_id = profile.id) AS tools,
+                 (SELECT COUNT(*) FROM gateway_profile_tool AS tool
+                   WHERE tool.profile_id = profile.id AND tool.decision = 'require_approval') AS approval_tools,
+                 (SELECT COUNT(*) FROM gateway_api_key AS api_key
+                   WHERE api_key.profile_id = profile.id AND api_key.revoked_at IS NULL) AS keys
+                FROM gateway_profile AS profile WHERE profile.tenant_id = ?`,
+              [tenantId]
+            )
           ),
 
         overviewCounts: (tenantId) =>
