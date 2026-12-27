@@ -12,7 +12,7 @@ import {
 } from "./gateway.ts"
 import { gatewayStore, testServices } from "./fixtures.ts"
 import { OAuthConsentDecision } from "@integragents/contracts"
-import { stubIntegrationsContext } from "./stubs.ts"
+import { idleOAuthSessions, stubIntegrationsContext } from "./stubs.ts"
 
 const JsonObject = Schema.Record(Schema.String, Schema.Json)
 const Registration = Schema.Struct({ client_id: Schema.String })
@@ -59,17 +59,9 @@ const setup = Effect.fnUntraced(function* (httpClient: Layer.Layer<HttpClient.Ht
     httpClient,
     retentionDays: 30,
     mcpUrl: () => "http://127.0.0.1:3210/mcp",
-    oauth: {
-      start: () => Effect.die(new Error("not used")),
-      provideClient: () => Effect.sync((): undefined => undefined),
-      get: () => Effect.sync((): undefined => undefined),
-      authorizeByState: () => Effect.sync((): undefined => undefined),
-      captureTools: (session) => Effect.succeed(session),
-      completeByState: () => Effect.sync((): undefined => undefined),
-      latest: () => Effect.succeed(undefined),
-      stop: () => Effect.void
-    }
+    oauth: idleOAuthSessions
   })
+  yield* Effect.addFinalizer(() => Effect.promise(() => gateway.dispose()))
   return { ...gateway, store, profile, key }
 })
 
@@ -83,21 +75,23 @@ const request = (
     handle(new Request(`http://127.0.0.1:3210${path}`, init), localSecret === undefined ? undefined : { localSecret })
   )
 
-const cimdAuthorization = (clientIdentifier: string) =>
-  Effect.gen(function* () {
-    const authorize = new URL("http://127.0.0.1:3210/oauth/authorize")
-    authorize.searchParams.set("response_type", "code")
-    authorize.searchParams.set("client_id", clientIdentifier)
-    authorize.searchParams.set("redirect_uri", "http://127.0.0.1:9876/callback")
-    authorize.searchParams.set("resource", "http://127.0.0.1:3210/mcp")
-    authorize.searchParams.set("scope", "mcp offline_access")
-    authorize.searchParams.set(
-      "code_challenge",
-      yield* sha256Base64Url("client-id-metadata-document-verifier-0123456789")
-    )
-    authorize.searchParams.set("code_challenge_method", "S256")
-    return new Request(authorize)
-  })
+const authorizeCimd = Effect.fnUntraced(function* (
+  handle: (request: Request) => Promise<Response>,
+  clientIdentifier: string
+) {
+  const authorize = new URL("http://127.0.0.1:3210/oauth/authorize")
+  authorize.searchParams.set("response_type", "code")
+  authorize.searchParams.set("client_id", clientIdentifier)
+  authorize.searchParams.set("redirect_uri", "http://127.0.0.1:9876/callback")
+  authorize.searchParams.set("resource", "http://127.0.0.1:3210/mcp")
+  authorize.searchParams.set("scope", "mcp")
+  authorize.searchParams.set(
+    "code_challenge",
+    yield* sha256Base64Url("client-id-metadata-document-verifier-0123456789")
+  )
+  authorize.searchParams.set("code_challenge_method", "S256")
+  return yield* Effect.promise(() => handle(new Request(authorize)))
+})
 
 describe("MCP OAuth authorization server", () => {
   it.effect("stops reading an oversized body on every endpoint that takes one, declared or not", () =>
@@ -122,7 +116,6 @@ describe("MCP OAuth authorization server", () => {
         expect({ path, status: [streamed.status, declared.status] }).toEqual({ path, status: [413, 413] })
         expect(pulled).toBeLessThan(100)
       }
-      yield* Effect.promise(() => gateway.dispose())
     }).pipe(Effect.provide(testServices))
   )
 
@@ -144,13 +137,10 @@ describe("MCP OAuth authorization server", () => {
         "https://metadata.internal/client.json",
         "https://localhost/client.json"
       ]) {
-        const authorization = yield* Effect.flatMap(cimdAuthorization(clientIdentifier), (request) =>
-          Effect.promise(() => gateway.handle(request))
-        )
+        const authorization = yield* authorizeCimd(gateway.handle, clientIdentifier)
         expect(authorization.status).toBe(400)
       }
       expect(fetched).toEqual([])
-      yield* Effect.promise(() => gateway.dispose())
     }).pipe(Effect.provide(testServices))
   )
 
@@ -174,12 +164,9 @@ describe("MCP OAuth authorization server", () => {
         )
       )
       const gateway = yield* setup(httpClient)
-      const authorization = yield* Effect.flatMap(cimdAuthorization(clientIdentifier), (request) =>
-        Effect.promise(() => gateway.handle(request))
-      )
+      const authorization = yield* authorizeCimd(gateway.handle, clientIdentifier)
       expect(authorization.status).toBe(400)
       expect(yield* gateway.store.findOAuthApplication(clientIdentifier)).toBeUndefined()
-      yield* Effect.promise(() => gateway.dispose())
     }).pipe(Effect.provide(testServices))
   )
 
@@ -205,17 +192,7 @@ describe("MCP OAuth authorization server", () => {
         )
       )
       const gateway = yield* setup(httpClient)
-      const verifier = "client-id-metadata-document-verifier-0123456789"
-      const authorize = new URL("http://127.0.0.1:3210/oauth/authorize")
-      authorize.searchParams.set("response_type", "code")
-      authorize.searchParams.set("client_id", clientIdentifier)
-      authorize.searchParams.set("redirect_uri", "http://127.0.0.1:9876/callback")
-      authorize.searchParams.set("resource", "http://127.0.0.1:3210/mcp")
-      authorize.searchParams.set("scope", "mcp")
-      authorize.searchParams.set("code_challenge", yield* sha256Base64Url(verifier))
-      authorize.searchParams.set("code_challenge_method", "S256")
-
-      const authorization = yield* Effect.promise(() => gateway.handle(new Request(authorize)))
+      const authorization = yield* authorizeCimd(gateway.handle, clientIdentifier)
       expect(authorization.status).toBe(302)
       const pendingId = new URL(authorization.headers.get("location") ?? "").searchParams.get("request") ?? ""
       const consent = yield* request(
@@ -226,11 +203,10 @@ describe("MCP OAuth authorization server", () => {
       )
       const consentBody = Schema.decodeUnknownSync(Consent)(yield* Effect.promise(() => consent.json()))
       expect(consentBody.application).toEqual({ name: "CIMD application", kind: "cimd" })
-      yield* Effect.promise(() => gateway.dispose())
     }).pipe(Effect.provide(testServices))
   )
 
-  it.effect("discovers, authorizes locally, rotates tokens, and revokes the grant", () =>
+  it.effect("discovers, authorizes locally, and rotates tokens", () =>
     Effect.gen(function* () {
       const gateway = yield* setup()
 
@@ -360,28 +336,6 @@ describe("MCP OAuth authorization server", () => {
         headers: { authorization: `Bearer ${rotated.access_token}` }
       })
       expect(invalidatedFamily.status).toBe(401)
-
-      const listed = yield* request(gateway.handle, "/v1/oauth/grants", undefined, gateway.key.secret)
-      expect(listed.status).toBe(200)
-      const { grants } = Schema.decodeUnknownSync(Grants)(yield* Effect.promise(() => listed.json()))
-      expect(grants).toHaveLength(1)
-      expect(grants[0]?.subjectEmail).toBe("Local operator")
-      const revocation = yield* request(
-        gateway.handle,
-        `/v1/oauth/grants/${encodeURIComponent(grants[0]?.id ?? "")}`,
-        { method: "DELETE" },
-        gateway.key.secret
-      )
-      expect(Schema.decodeUnknownSync(Revocation)(yield* Effect.promise(() => revocation.json()))).toEqual({
-        revoked: true
-      })
-      const revoked = yield* request(gateway.handle, "/mcp", {
-        method: "GET",
-        headers: { authorization: `Bearer ${tokens.access_token}` }
-      })
-      expect(revoked.status).toBe(401)
-
-      yield* Effect.promise(() => gateway.dispose())
     }).pipe(Effect.provide(testServices))
   )
 
@@ -455,11 +409,26 @@ describe("MCP OAuth authorization server", () => {
       expect((yield* request(gateway.handle, "/v1/profiles", bearer)).status).toBe(403)
       expect((yield* request(gateway.handle, "/mcp", { method: "GET", ...bearer })).status).toBe(401)
 
+      const listed = yield* request(gateway.handle, "/v1/oauth/grants", undefined, gateway.key.secret)
+      expect(listed.status).toBe(200)
+      const { grants } = yield* body(Grants, listed)
+      expect(grants).toHaveLength(1)
+      expect(grants[0]?.subjectEmail).toBe("Local operator")
+      const revocation = yield* request(
+        gateway.handle,
+        `/v1/oauth/grants/${encodeURIComponent(grants[0]?.id ?? "")}`,
+        { method: "DELETE" },
+        gateway.key.secret
+      )
+      expect(yield* body(Revocation, revocation)).toEqual({
+        revoked: true
+      })
+      const revoked = yield* request(gateway.handle, "/v1/tools", bearer)
+      expect(revoked.status).toBe(401)
+
       const refused = yield* body(DeviceAuthorization, yield* start())
       expect((yield* decide(refused.user_code, { decision: "deny" })).status).toBe(200)
       expect(yield* body(OAuthFailure, yield* poll(refused.device_code))).toEqual({ error: "access_denied" })
-
-      yield* Effect.promise(() => gateway.dispose())
     }).pipe(Effect.provide(testServices))
   )
 
@@ -505,7 +474,6 @@ describe("MCP OAuth authorization server", () => {
         gateway.key.secret
       )
       expect(approved.status).toBe(400)
-      yield* Effect.promise(() => gateway.dispose())
     }).pipe(Effect.provide(testServices))
   )
 
@@ -527,7 +495,6 @@ describe("MCP OAuth authorization server", () => {
       expect(Schema.decodeUnknownSync(OAuthFailure)(yield* Effect.promise(() => started.json()))).toEqual({
         error: "invalid_client"
       })
-      yield* Effect.promise(() => gateway.dispose())
     }).pipe(Effect.provide(testServices))
   )
 })

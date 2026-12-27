@@ -10,29 +10,22 @@ import {
   resolveClientConnection,
   resolveOperatorConnection
 } from "@integragents/contracts/gateway-config"
-import {
-  Alias,
-  defaultTenantId,
-  generateApiKey,
-  newApprovalId,
-  newProfileId,
-  ToolName,
-  unattributedOrigin
-} from "@integragents/gateway-core"
+import { Alias, defaultTenantId, newApprovalId, ToolName, unattributedOrigin } from "@integragents/gateway-core"
 import { localAgentProfileName, localProfileName, serveGateway } from "../src/index.ts"
 import { nativeConnect } from "@integragents/integrations/native-egress"
 import { temporaryDirectory, testEncryption, testServices } from "./fixtures.ts"
+import { profileWithKey } from "./http-support.ts"
 
 const services = Layer.merge(testServices, FetchHttpClient.layer)
 
+const gatewayAt = (home: string, options: Partial<Parameters<typeof serveGateway>[0]> = {}) =>
+  Effect.acquireRelease(
+    Effect.promise(() => serveGateway({ home, port: 0, connect: nativeConnect, ...options })),
+    (running) => Effect.promise(() => running.stop())
+  )
 const gatewayOn = (hostname: string) =>
   Effect.flatMap(temporaryDirectory("gateway-serve-"), (home) =>
-    Effect.acquireRelease(
-      Effect.promise(() =>
-        serveGateway({ home, hostname, port: 0, connect: nativeConnect, encryption: testEncryption })
-      ),
-      (running) => Effect.promise(() => running.stop())
-    )
+    gatewayAt(home, { hostname, encryption: testEncryption })
   )
 const gateway = gatewayOn("127.0.0.1")
 
@@ -130,18 +123,12 @@ describe("gateway service", { concurrent: true }, () => {
   it.live("revokes the former local keys when the gateway restarts", () =>
     Effect.gen(function* () {
       const home = yield* temporaryDirectory("gateway-restart-")
-      const first = yield* Effect.acquireRelease(
-        Effect.promise(() => serveGateway({ home, port: 0, connect: nativeConnect })),
-        (running) => Effect.promise(() => running.stop())
-      )
+      const first = yield* gatewayAt(home)
       const oldAgent = yield* Effect.promise(() => readGatewayConfig(home))
       const oldOperator = yield* Effect.promise(() => readOperatorGatewayConfig(home))
       yield* Effect.promise(() => first.stop())
 
-      const second = yield* Effect.acquireRelease(
-        Effect.promise(() => serveGateway({ home, port: 0, connect: nativeConnect })),
-        (running) => Effect.promise(() => running.stop())
-      )
+      const second = yield* gatewayAt(home)
       for (const key of [oldAgent?.apiKey, oldOperator?.apiKey]) {
         const response = yield* HttpClient.get(`${second.url}/v1/profiles`, {
           headers: { authorization: `Bearer ${key ?? ""}` }
@@ -184,16 +171,7 @@ describe("gateway service", { concurrent: true }, () => {
   it.live("an explicit key wins over the ambient one", () =>
     Effect.gen(function* () {
       const running = yield* gateway
-      const store = running.service.store
-      const sandbox = yield* store.createProfile({
-        id: yield* newProfileId,
-        tenantId: defaultTenantId,
-        name: "sandbox",
-        capabilities: ["provision_connections"],
-        tools: []
-      })
-      const key = yield* generateApiKey
-      yield* store.addApiKey({ id: key.id, profileId: sandbox.id, name: "sandbox", hash: key.hash })
+      const { key } = yield* profileWithKey(running.service.store, "sandbox", [])
 
       const response = yield* HttpClient.get(`${running.url}/v1/profiles`, {
         headers: { "sec-fetch-site": "same-origin", authorization: `Bearer ${key.secret}` }

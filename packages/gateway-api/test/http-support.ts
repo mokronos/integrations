@@ -15,9 +15,9 @@ import type {
   SkillEntry,
   Tool
 } from "@integragents/contracts"
-import { InvocationError, StorageError } from "@integragents/integrations"
+import { StorageError } from "@integragents/integrations"
 import type { BlobStore, ConnectionReference, IntegrationFailure, ToolExecution } from "@integragents/integrations"
-import { stubIntegrationsContext } from "./stubs.ts"
+import { idleOAuthSessions, stubIntegrationsContext } from "./stubs.ts"
 import { openDatabase, storeOn, temporaryDirectory } from "./fixtures.ts"
 import {
   ConnectionName,
@@ -33,7 +33,12 @@ import type { ConnectionRef, GatewayHandlerOptions, GatewayStore, ProfileToolInp
 
 export const JsonBody = Schema.Record(Schema.String, Schema.Json)
 export const JsonRows = Schema.Array(JsonBody)
-export const isApprovalId = Schema.is(Schema.String)
+
+export const bodyOf = (response: Response) =>
+  Effect.map(
+    Effect.promise(() => response.json()),
+    Schema.decodeUnknownSync(JsonBody)
+  )
 
 export const connection: ConnectionRef = {
   owner: "user",
@@ -84,39 +89,33 @@ export const stubTool = (tool: {
   openWorld: true
 })
 
-const stubIntegrations = (
-  behaviour: {
-    readonly beforeExecute?: () => Promise<void>
-    readonly fail?: boolean
-    /** The catalog's storage breaks under every connection listing. */
-    readonly storageFails?: boolean
-    readonly connections?: ReadonlyArray<StubConnection>
-    /** Integrations known to the catalog that offer OAuth, connected or not. */
-    readonly oauthIntegrations?: ReadonlyArray<string>
-    readonly tools?: ReadonlyArray<{
-      readonly address: string
-      readonly name: string
-      readonly owner?: ConnectionOwner
-      readonly defaultDecision?: "allow" | "require_approval"
-    }>
-    /** What every call returns, instead of `{ ok: true }`. */
-    readonly execution?: ToolExecution
-    readonly failWith?: IntegrationFailure
-    /** What every connection's server publishes as skills. */
-    readonly skills?: ReadonlyArray<SkillEntry>
-    readonly eventTypes?: ReadonlyArray<EventType>
-    /** What every connection's server lists and serves as resources. */
-    readonly resources?: {
-      readonly listed: ReadonlyArray<ResourceEntry>
-      readonly contents: Record<string, ReadonlyArray<ResourceContents>>
-    }
-    /** What the catalog says about every tool, beyond the stub's defaults. */
-    readonly described?: Partial<Tool>
-    /** All the catalog holds; without it, every tool asked about is there. */
-    readonly catalog?: ReadonlyArray<Tool>
-    readonly blobs?: BlobStore["Service"]
-  } = {}
-) => {
+interface StubBehaviour {
+  readonly beforeExecute?: () => Promise<void>
+  /** The catalog's storage breaks under every connection listing. */
+  readonly storageFails?: boolean
+  readonly connections?: ReadonlyArray<StubConnection>
+  /** Integrations known to the catalog that offer OAuth, connected or not. */
+  readonly oauthIntegrations?: ReadonlyArray<string>
+  readonly tools?: ReadonlyArray<Parameters<typeof stubTool>[0]>
+  /** What every call returns, instead of `{ ok: true }`. */
+  readonly execution?: ToolExecution
+  readonly failWith?: IntegrationFailure
+  /** What every connection's server publishes as skills. */
+  readonly skills?: ReadonlyArray<SkillEntry>
+  readonly eventTypes?: ReadonlyArray<EventType>
+  /** What every connection's server lists and serves as resources. */
+  readonly resources?: {
+    readonly listed: ReadonlyArray<ResourceEntry>
+    readonly contents: Record<string, ReadonlyArray<ResourceContents>>
+  }
+  /** What the catalog says about every tool, beyond the stub's defaults. */
+  readonly described?: Partial<Tool>
+  /** All the catalog holds; without it, every tool asked about is there. */
+  readonly catalog?: ReadonlyArray<Tool>
+  readonly blobs?: BlobStore["Service"]
+}
+
+const stubIntegrations = (behaviour: StubBehaviour) => {
   const describedTool = (address: string): Tool => ({
     ...stubTool({ address, name: address.split(".").at(-1) ?? "tool" }),
     inputSchema: {
@@ -147,17 +146,9 @@ const stubIntegrations = (
           Effect.flatMap(() =>
             behaviour.failWith !== undefined
               ? Effect.fail(behaviour.failWith)
-              : behaviour.fail === true
-                ? Effect.fail(
-                    new InvocationError({
-                      code: "upstream_status",
-                      status: 500,
-                      detail: "vendor exploded"
-                    })
-                  )
-                : Effect.succeed(
-                    behaviour.execution ?? { kind: "complete" as const, result: { ok: true }, attachments: [] }
-                  )
+              : Effect.succeed(
+                  behaviour.execution ?? { kind: "complete" as const, result: { ok: true }, attachments: [] }
+                )
           )
         )
       },
@@ -248,39 +239,16 @@ const stubIntegrations = (
 }
 
 export const setup = Effect.fnUntraced(function* (
-  options: {
+  options: StubBehaviour & {
     readonly decision?: "allow" | "require_approval"
     readonly capabilities?: ReadonlyArray<"provision_connections" | "administer_gateway">
     readonly mcpSurface?: "tools" | "discovery"
-    readonly beforeExecute?: () => Promise<void>
-    readonly fail?: boolean
-    readonly storageFails?: boolean
-    readonly connections?: ReadonlyArray<StubConnection>
-    readonly tools?: ReadonlyArray<{
-      readonly address: string
-      readonly name: string
-      readonly owner?: ConnectionOwner
-      readonly defaultDecision?: "allow" | "require_approval"
-    }>
     readonly dashboardUrl?: string
     readonly mcpUrl?: string
     /** Grant the tool on the delegation template instead of sebastian's connection. */
     readonly template?: boolean
     readonly oauthStart?: OAuthSessions["start"]
-    readonly oauthLatest?: OAuthSessions["latest"]
-    readonly oauthIntegrations?: ReadonlyArray<string>
     readonly reviewer?: ApprovalReviewer["Service"]
-    readonly execution?: ToolExecution
-    readonly failWith?: IntegrationFailure
-    readonly skills?: ReadonlyArray<SkillEntry>
-    readonly eventTypes?: ReadonlyArray<EventType>
-    readonly resources?: {
-      readonly listed: ReadonlyArray<ResourceEntry>
-      readonly contents: Record<string, ReadonlyArray<ResourceContents>>
-    }
-    readonly described?: Partial<Tool>
-    readonly catalog?: ReadonlyArray<Tool>
-    readonly blobs?: BlobStore["Service"]
     readonly errorCapture?: GatewayHandlerOptions["errorCapture"]
     /** Store methods that behave differently from the real ones, such as a write that fails. */
     readonly storeOverrides?: Partial<GatewayStore>
@@ -313,22 +281,7 @@ export const setup = Effect.fnUntraced(function* (
   })
   const key = yield* generateApiKey
   yield* store.addApiKey({ id: key.id, profileId: profile.id, name: "Claude Desktop", hash: key.hash })
-  const stub = stubIntegrations({
-    ...whenPresent("beforeExecute", options.beforeExecute),
-    ...whenPresent("fail", options.fail),
-    ...whenPresent("storageFails", options.storageFails),
-    ...whenPresent("connections", options.connections),
-    ...whenPresent("tools", options.tools),
-    ...whenPresent("oauthIntegrations", options.oauthIntegrations),
-    ...whenPresent("execution", options.execution),
-    ...whenPresent("failWith", options.failWith),
-    ...whenPresent("resources", options.resources),
-    ...whenPresent("skills", options.skills),
-    ...whenPresent("eventTypes", options.eventTypes),
-    ...whenPresent("described", options.described),
-    ...whenPresent("catalog", options.catalog),
-    ...whenPresent("blobs", options.blobs)
-  })
+  const stub = stubIntegrations(options)
   const { handle, dispose } = createGatewayHandler({
     events,
     httpClient: FetchHttpClient.layer,
@@ -338,16 +291,7 @@ export const setup = Effect.fnUntraced(function* (
     ...whenPresent("reviewer", options.reviewer),
     ...whenPresent("errorCapture", options.errorCapture),
     ...whenPresent("maxBodyBytes", options.maxBodyBytes),
-    oauth: {
-      start: options.oauthStart ?? (() => Effect.die(new Error("not used"))),
-      provideClient: () => Effect.sync((): undefined => undefined),
-      get: () => Effect.sync((): undefined => undefined),
-      latest: options.oauthLatest ?? (() => Effect.succeed(undefined)),
-      authorizeByState: () => Effect.sync((): undefined => undefined),
-      captureTools: (session) => Effect.succeed(session),
-      completeByState: () => Effect.sync((): undefined => undefined),
-      stop: () => Effect.void
-    },
+    oauth: { ...idleOAuthSessions, ...whenPresent("start", options.oauthStart) },
     ...whenPresent("dashboardUrl", options.dashboardUrl === undefined ? undefined : () => options.dashboardUrl),
     ...whenPresent("mcpUrl", options.mcpUrl === undefined ? undefined : () => options.mcpUrl)
   })

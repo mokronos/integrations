@@ -9,16 +9,13 @@ import { nativeConnect } from "@integragents/integrations/native-egress"
 import { temporaryDirectory, testEncryption, testServices } from "./fixtures.ts"
 import {
   createGatewayHandler,
-  defaultTenantId,
   gatewayCoreLayer,
   GatewayEvents,
   GatewayStoreService,
-  generateApiKey,
   libsqlLayer,
-  newProfileId,
   OAuthFlowSessions
 } from "./gateway.ts"
-import { mcpClient, mcpJson } from "./http-support.ts"
+import { mcpClient, mcpJson, profileWithKey } from "./http-support.ts"
 
 const publicUrl = "http://gateway.test"
 
@@ -148,15 +145,7 @@ const gateway = Effect.fnUntraced(function* (registryUrl: string = unreachable) 
   })
   /** A profile whose agent may connect services, and takes no tools it did not ask for. */
   const agent = Effect.fnUntraced(function* (name: string) {
-    const profile = yield* store.createProfile({
-      id: yield* newProfileId,
-      tenantId: defaultTenantId,
-      name,
-      capabilities: ["provision_connections"],
-      tools: []
-    })
-    const key = yield* generateApiKey
-    yield* store.addApiKey({ id: key.id, profileId: profile.id, name, hash: key.hash })
+    const { profile, key } = yield* profileWithKey(store, name, [])
     return { profile, secret: key.secret }
   })
   /** The user, at the provider: approves, and follows the redirect back to the gateway. */

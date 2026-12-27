@@ -11,10 +11,7 @@ describe("frozen calls and retries", () => {
 
   it.effect("the retry after approval collects the result exactly once", () =>
     Effect.gen(function* () {
-      const { call, store, calls } = yield* setup({
-        decision: "require_approval",
-        capabilities: ["provision_connections", "administer_gateway"]
-      })
+      const { call, store, calls } = yield* setup({ decision: "require_approval" })
       const frozen = yield* call("POST", "/v1/execute", sendEmail())
       const approvalId = String(frozen.body["approvalId"])
       yield* call("POST", `/v1/approvals/${approvalId}/approve`, {
@@ -37,10 +34,7 @@ describe("frozen calls and retries", () => {
 
   it.effect("a denial is delivered to the caller rather than left pending forever", () =>
     Effect.gen(function* () {
-      const { call } = yield* setup({
-        decision: "require_approval",
-        capabilities: ["provision_connections", "administer_gateway"]
-      })
+      const { call } = yield* setup({ decision: "require_approval" })
       const frozen = yield* call("POST", "/v1/execute", sendEmail())
       const approvalId = String(frozen.body["approvalId"])
       yield* call("POST", `/v1/approvals/${approvalId}/deny`, {
@@ -57,25 +51,9 @@ describe("frozen calls and retries", () => {
     }).pipe(Effect.provide(testServices))
   )
 
-  it.effect("the caller can read its own frozen call without an administrative key", () =>
-    Effect.gen(function* () {
-      const { call } = yield* setup({ decision: "require_approval" })
-      const frozen = yield* call("POST", "/v1/execute", sendEmail())
-
-      const polled = yield* call("GET", `/v1/approvals/${String(frozen.body["approvalId"])}`)
-
-      expect(polled.status).toBe(200)
-      expect(polled.body["status"]).toBe("pending")
-      expect(polled.body["collectedAt"]).toBeNull()
-    }).pipe(Effect.provide(testServices))
-  )
-
   it.effect("a read that waits is answered as soon as the call is decided", () =>
     Effect.gen(function* () {
-      const { call } = yield* setup({
-        decision: "require_approval",
-        capabilities: ["provision_connections", "administer_gateway"]
-      })
+      const { call } = yield* setup({ decision: "require_approval" })
       const frozen = yield* call("POST", "/v1/execute", sendEmail())
       const approval = `/v1/approvals/${String(frozen.body["approvalId"])}`
 

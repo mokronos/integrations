@@ -14,7 +14,7 @@ import {
   ToolName
 } from "./gateway.ts"
 import type { ConnectionRef } from "./gateway.ts"
-import { stubIntegrationsContext } from "./stubs.ts"
+import { idleOAuthSessions, stubIntegrationsContext } from "./stubs.ts"
 import { gatewayStore, testServices } from "./fixtures.ts"
 import type { IntegrationServices } from "@integragents/integrations"
 import type { GoogleIdentityOAuth } from "@integragents/gateway-core"
@@ -27,12 +27,6 @@ interface CallInit {
   readonly cookie?: string
 }
 
-interface CallResult {
-  readonly status: number
-  readonly body: typeof JsonBody.Type
-  readonly setCookie: string | null
-}
-
 const connection: ConnectionRef = {
   owner: "org",
   integration: IntegrationSlug.make("gmail"),
@@ -40,7 +34,6 @@ const connection: ConnectionRef = {
 }
 
 interface SetupOptions {
-  readonly signupOpen?: boolean
   readonly signupOpenOf?: () => Promise<boolean>
   readonly secureCookies?: boolean
   readonly google?: GoogleIdentityOAuth
@@ -66,21 +59,9 @@ const setup = Effect.fnUntraced(function* (options: SetupOptions = {}) {
     integrationServices: options.integrationServices ?? stubIntegrationsContext(),
     store,
     retentionDays: 30,
-    oauth: {
-      start: () => Effect.die(new Error("not used")),
-      provideClient: () => Effect.sync((): undefined => undefined),
-      get: () => Effect.sync((): undefined => undefined),
-      authorizeByState: () => Effect.sync((): undefined => undefined),
-      captureTools: (session) => Effect.succeed(session),
-      completeByState: () => Effect.sync((): undefined => undefined),
-      latest: () => Effect.succeed(undefined),
-      stop: () => Effect.void
-    },
+    oauth: idleOAuthSessions,
     sessions: {
-      signupOpen:
-        options.signupOpenOf === undefined
-          ? () => Effect.succeed(options.signupOpen ?? false)
-          : () => Effect.promise(() => options.signupOpenOf?.() ?? Promise.resolve(false)),
+      signupOpen: () => Effect.promise(options.signupOpenOf ?? (async () => true)),
       secureCookies: options.secureCookies ?? false,
       ...whenPresent("google", options.google)
     }
@@ -116,16 +97,11 @@ const setup = Effect.fnUntraced(function* (options: SetupOptions = {}) {
   return { store, profile, apiKey, call, cookieValue, handle }
 })
 
-interface Gateway {
-  readonly call: (method: string, pathname: string, init?: CallInit) => Effect.Effect<CallResult>
-  readonly cookieValue: (setCookie: string | null) => string
-}
+type Gateway = Effect.Success<ReturnType<typeof setup>>
 
-const signupHuman = Effect.fnUntraced(function* (
-  setup_: Gateway,
-  email = "sebastian@example.com",
-  password = "correct horse battery"
-) {
+const signupHuman = Effect.fnUntraced(function* (setup_: Gateway) {
+  const email = "sebastian@example.com"
+  const password = "correct horse battery"
   const response = yield* setup_.call("POST", "/v1/auth/signup", {
     body: { email, password },
     headers: { origin: "http://gateway.test", "sec-fetch-site": "same-origin" }
@@ -183,7 +159,7 @@ const oauthStateFrom = (response: Response): string => {
 describe("signup", () => {
   it.effect("the first human claims a fresh tenant and a live session", () =>
     Effect.gen(function* () {
-      const setup_ = yield* setup({ signupOpen: true })
+      const setup_ = yield* setup()
       const human = yield* signupHuman(setup_)
 
       const logins = yield* setup_.store.countLogins()
@@ -205,7 +181,7 @@ describe("signup", () => {
 
   it.effect("accounts may share a workspace name, and one left blank is named after the email", () =>
     Effect.gen(function* () {
-      const setup_ = yield* setup({ signupOpen: true })
+      const setup_ = yield* setup()
       const signups = yield* Effect.forEach(
         [
           { email: "alice@a.example" },
@@ -249,7 +225,7 @@ describe("signup", () => {
 
   it.effect("rejects a short password and a malformed email at the boundary", () =>
     Effect.gen(function* () {
-      const setup_ = yield* setup({ signupOpen: true })
+      const setup_ = yield* setup()
       const short = yield* setup_.call("POST", "/v1/auth/signup", {
         body: { email: "a@example.com", password: "short" }
       })
@@ -264,7 +240,7 @@ describe("signup", () => {
 
   it.effect("does not mint a second account for a taken email", () =>
     Effect.gen(function* () {
-      const setup_ = yield* setup({ signupOpen: true })
+      const setup_ = yield* setup()
       const first = yield* signupHuman(setup_)
       const second = yield* setup_.call("POST", "/v1/auth/signup", {
         body: { email: first.email, password: "another passphrase here" }
@@ -278,7 +254,7 @@ describe("signup", () => {
 describe("login", () => {
   it.effect("accepts the credentials it issued", () =>
     Effect.gen(function* () {
-      const setup_ = yield* setup({ signupOpen: true })
+      const setup_ = yield* setup()
       const human = yield* signupHuman(setup_)
 
       const login = yield* setup_.call("POST", "/v1/auth/login", {
@@ -292,7 +268,7 @@ describe("login", () => {
 
   it.effect("answers the same for unknown email and wrong password", () =>
     Effect.gen(function* () {
-      const setup_ = yield* setup({ signupOpen: true })
+      const setup_ = yield* setup()
       const human = yield* signupHuman(setup_)
 
       const wrongPassword = yield* setup_.call("POST", "/v1/auth/login", {
@@ -313,7 +289,7 @@ describe("login", () => {
 describe("Google identity and CLI handoff", () => {
   it.effect("signs ii in through a one-time browser handoff", () =>
     Effect.gen(function* () {
-      const setup_ = yield* setup({ signupOpen: true, google: googleIdentity() })
+      const setup_ = yield* setup({ google: googleIdentity() })
       const providers = yield* setup_.call("GET", "/v1/auth/providers")
       expect(providers.body["google"]).toEqual({
         enabled: true,
@@ -370,7 +346,7 @@ describe("Google identity and CLI handoff", () => {
 
   it.effect("returns a dashboard sign-in to a safe local path", () =>
     Effect.gen(function* () {
-      const setup_ = yield* setup({ signupOpen: true, google: googleIdentity() })
+      const setup_ = yield* setup({ google: googleIdentity() })
       const start = yield* Effect.promise(() =>
         setup_.handle(new Request("http://gateway.test/v1/auth/google/start?returnTo=%2Fapprovals%3Fapproval%3Dap_1"))
       )
@@ -403,7 +379,7 @@ describe("Google identity and CLI handoff", () => {
 describe("what a session may do", () => {
   it.effect("reads administrative surfaces without holding any API key", () =>
     Effect.gen(function* () {
-      const setup_ = yield* setup({ signupOpen: true })
+      const setup_ = yield* setup()
       const human = yield* signupHuman(setup_)
 
       const profiles = yield* setup_.call("GET", "/v1/profiles", { cookie: human.cookie })
@@ -418,7 +394,7 @@ describe("what a session may do", () => {
 
   it.effect("never reaches the delegated surface — delegation needs a key", () =>
     Effect.gen(function* () {
-      const setup_ = yield* setup({ signupOpen: true })
+      const setup_ = yield* setup()
       const human = yield* signupHuman(setup_)
 
       const tools = yield* setup_.call("GET", "/v1/tools", { cookie: human.cookie })
@@ -466,7 +442,7 @@ describe("what a session may do", () => {
             }
           })
       })
-      const setup_ = yield* setup({ signupOpen: true, integrationServices })
+      const setup_ = yield* setup({ integrationServices })
       const human = yield* signupHuman(setup_)
 
       const response = yield* setup_.call("POST", "/v1/connections", {
@@ -482,7 +458,7 @@ describe("what a session may do", () => {
 
   it.effect("is scoped to its own tenant", () =>
     Effect.gen(function* () {
-      const setup_ = yield* setup({ signupOpen: true })
+      const setup_ = yield* setup()
       const human = yield* signupHuman(setup_)
       expect(String(human.tenantId)).not.toBe(defaultTenantId)
 
@@ -497,7 +473,7 @@ describe("what a session may do", () => {
 describe("cross-site protection for cookie-carried authority", () => {
   it.effect("blocks a write with neither Origin nor Sec-Fetch-Site", () =>
     Effect.gen(function* () {
-      const setup_ = yield* setup({ signupOpen: true })
+      const setup_ = yield* setup()
       const human = yield* signupHuman(setup_)
 
       const response = yield* setup_.call("POST", "/v1/profiles", {
@@ -512,7 +488,7 @@ describe("cross-site protection for cookie-carried authority", () => {
 
   it.effect("blocks a write whose Origin names another site", () =>
     Effect.gen(function* () {
-      const setup_ = yield* setup({ signupOpen: true })
+      const setup_ = yield* setup()
       const human = yield* signupHuman(setup_)
 
       const response = yield* setup_.call("POST", "/v1/profiles", {
@@ -527,7 +503,7 @@ describe("cross-site protection for cookie-carried authority", () => {
 
   it.effect("allows a same-origin attested write and exempts reads entirely", () =>
     Effect.gen(function* () {
-      const setup_ = yield* setup({ signupOpen: true })
+      const setup_ = yield* setup()
       const human = yield* signupHuman(setup_)
 
       const write = yield* setup_.call("POST", "/v1/profiles", {
@@ -546,7 +522,7 @@ describe("cross-site protection for cookie-carried authority", () => {
 describe("logout", () => {
   it.effect("revokes the session server-side, not just the cookie", () =>
     Effect.gen(function* () {
-      const setup_ = yield* setup({ signupOpen: true })
+      const setup_ = yield* setup()
       const human = yield* signupHuman(setup_)
 
       const logout = yield* setup_.call("POST", "/v1/auth/logout", {
@@ -564,7 +540,7 @@ describe("logout", () => {
 
   it.effect("is harmless without a session at all", () =>
     Effect.gen(function* () {
-      const setup_ = yield* setup({ signupOpen: true })
+      const setup_ = yield* setup()
       const response = yield* setup_.call("POST", "/v1/auth/logout")
       expect(response.status).toBe(200)
     }).pipe(Effect.provide(testServices))
@@ -574,10 +550,9 @@ describe("logout", () => {
 describe("credential precedence", () => {
   it.effect("an explicit key wins over a valid cookie", () =>
     Effect.gen(function* () {
-      const setup_ = yield* setup({ signupOpen: true })
-      yield* signupHuman(setup_)
+      const setup_ = yield* setup()
       const me = yield* setup_.call("GET", "/v1/auth/me", {
-        cookie: (yield* signupHuman(setup_, "second@example.com")).cookie,
+        cookie: (yield* signupHuman(setup_)).cookie,
         headers: { authorization: `Bearer ${setup_.apiKey.secret}` }
       })
       expect(me.body["kind"]).toBe("profile")
@@ -587,7 +562,7 @@ describe("credential precedence", () => {
 
   it.effect("tells a lapsed session apart from no credential at all", () =>
     Effect.gen(function* () {
-      const setup_ = yield* setup({ signupOpen: true })
+      const setup_ = yield* setup()
       const human = yield* signupHuman(setup_)
       yield* setup_.call("POST", "/v1/auth/logout", {
         cookie: human.cookie,
@@ -607,7 +582,7 @@ describe("credential precedence", () => {
 
   it.effect("a refused key is reported even when a valid cookie sits next to it", () =>
     Effect.gen(function* () {
-      const setup_ = yield* setup({ signupOpen: true })
+      const setup_ = yield* setup()
       const human = yield* signupHuman(setup_)
 
       const response = yield* setup_.call("GET", "/v1/profiles", {
@@ -623,7 +598,7 @@ describe("credential precedence", () => {
 describe("attribution", () => {
   it.effect("an approval decided by a session records the human's email", () =>
     Effect.gen(function* () {
-      const setup_ = yield* setup({ signupOpen: true })
+      const setup_ = yield* setup()
       const human = yield* signupHuman(setup_)
 
       const profile = yield* setup_.store.createProfile({
@@ -658,7 +633,7 @@ describe("attribution", () => {
 describe("cookie hardening", () => {
   it.effect("issued cookies are HttpOnly and SameSite=Lax", () =>
     Effect.gen(function* () {
-      const setup_ = yield* setup({ signupOpen: true })
+      const setup_ = yield* setup()
       const response = yield* setup_.call("POST", "/v1/auth/signup", {
         body: { email: "hardened@example.com", password: "correct horse battery" },
         headers: { origin: "http://gateway.test", "sec-fetch-site": "same-origin" }
@@ -671,7 +646,7 @@ describe("cookie hardening", () => {
 
   it.effect("a deployment behind TLS marks its cookies Secure", () =>
     Effect.gen(function* () {
-      const setup_ = yield* setup({ signupOpen: true, secureCookies: true })
+      const setup_ = yield* setup({ secureCookies: true })
       const response = yield* setup_.call("POST", "/v1/auth/signup", {
         body: { email: "tls@example.com", password: "correct horse battery" },
         headers: { origin: "https://gateway.test", "sec-fetch-site": "same-origin" }

@@ -1,19 +1,12 @@
 import { makeGatewayEvents } from "@integragents/gateway-core"
 import { describe, expect, it } from "@effect/vitest"
-import { Context, Effect, Option } from "effect"
+import { Effect, Option } from "effect"
+import type { Context } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { ConnectionName, IntegrationSlug, whenPresent } from "@integragents/contracts"
-import { catalogStoreFake, stubIntegrations, stubIntegrationsContext } from "./stubs.ts"
+import { idleOAuthSessions, stubIntegrationsContext } from "./stubs.ts"
 import { gatewayStore, testServices } from "./fixtures.ts"
-import {
-  AuthTemplateSlug,
-  CatalogStore,
-  Integrations,
-  OAuthClientSlug,
-  OAuthError,
-  OAuthFlows,
-  OAuthState
-} from "@integragents/integrations"
+import { AuthTemplateSlug, OAuthClientSlug, OAuthError, OAuthState } from "@integragents/integrations"
 import type { OAuthClientRecord } from "@integragents/integrations"
 import type { OAuthOperations, OAuthSession } from "@integragents/gateway-core"
 import type { Connection } from "@integragents/contracts"
@@ -57,72 +50,68 @@ const fakeAuth = (
 ) => {
   const record: RecordedFlow = { redirectUri: "(none)" }
   let started = false
-  const dies = (member: string) => () => Effect.die(new Error(`${member} is not used by these tests`))
 
-  const host: Context.Context<OAuthOperations> = Context.empty().pipe(
-    Context.add(OAuthFlows, {
-      discover: (settings) =>
-        Effect.succeed({
-          server: {
-            issuer: "https://oauth2.example",
-            ...whenPresent("authorization_endpoint", settings.authorizationUrl),
-            ...whenPresent("token_endpoint", settings.tokenUrl),
-            ...whenPresent("registration_endpoint", settings.registrationEndpoint)
-          },
-          discovered: false,
-          resource: undefined,
-          scopes: []
-        }),
-      registerClient: (options) => {
-        record.redirectUri = options.redirectUri
-        return Effect.succeed(OAuthClientSlug.make(`client-${options.slug}`))
-      },
-      saveClient: (options) => {
-        record.createdClientId = options.clientId
-        return Effect.succeed(options.slug)
-      },
-      removeClient: dies("removeClient"),
-      start: () => {
-        if (started) return Effect.die(new Error("start called twice"))
-        started = true
-        return Effect.succeed({
-          authorizationUrl: "https://accounts.example/authorize?state=provider-state-1",
-          state: OAuthState.make("provider-state-1")
-        })
-      },
-      complete: (callback) => {
-        if (behaviour.completeFails === true) {
-          return Effect.fail(
-            new OAuthError({
-              stage: "complete",
-              reason: "invalid_grant",
-              detail: "token exchange rejected"
-            })
-          )
-        }
-        record.completedState = callback.get("state")
-        record.completedCode = callback.get("code")
-        return Effect.succeed({
-          owner: "org" as const,
-          integration: IntegrationSlug.make("google"),
-          connection: ConnectionName.make("default"),
-          template: AuthTemplateSlug.make("google"),
-          clientOwner: "org" as const,
-          client: OAuthClientSlug.make("client-google-gateway"),
-          scope: Option.none(),
-          expiresAt: Option.none()
-        })
-      },
-      standing: dies("standing"),
-      accessToken: dies("accessToken")
-    }),
-    Context.add(
-      CatalogStore,
-      catalogStoreFake({
+  const host: Context.Context<OAuthOperations> = stubIntegrationsContext(
+    { refreshConnection: () => Effect.succeed([]) },
+    {
+      catalog: {
+        putConnection: () => Effect.void,
         findOAuthClient: () => Effect.succeed(Option.fromNullishOr(behaviour.storedClient))
-      })
-    ),
-    Context.add(Integrations, stubIntegrations({ refreshConnection: () => Effect.succeed([]) }))
+      },
+      flows: {
+        discover: (settings) =>
+          Effect.succeed({
+            server: {
+              issuer: "https://oauth2.example",
+              ...whenPresent("authorization_endpoint", settings.authorizationUrl),
+              ...whenPresent("token_endpoint", settings.tokenUrl),
+              ...whenPresent("registration_endpoint", settings.registrationEndpoint)
+            },
+            discovered: false,
+            resource: undefined,
+            scopes: []
+          }),
+        registerClient: (options) => {
+          record.redirectUri = options.redirectUri
+          return Effect.succeed(OAuthClientSlug.make(`client-${options.slug}`))
+        },
+        saveClient: (options) => {
+          record.createdClientId = options.clientId
+          return Effect.succeed(options.slug)
+        },
+        start: () => {
+          if (started) return Effect.die(new Error("start called twice"))
+          started = true
+          return Effect.succeed({
+            authorizationUrl: "https://accounts.example/authorize?state=provider-state-1",
+            state: OAuthState.make("provider-state-1")
+          })
+        },
+        complete: (callback) => {
+          if (behaviour.completeFails === true) {
+            return Effect.fail(
+              new OAuthError({
+                stage: "complete",
+                reason: "invalid_grant",
+                detail: "token exchange rejected"
+              })
+            )
+          }
+          record.completedState = callback.get("state")
+          record.completedCode = callback.get("code")
+          return Effect.succeed({
+            owner: "org" as const,
+            integration: IntegrationSlug.make("google"),
+            connection: ConnectionName.make("default"),
+            template: AuthTemplateSlug.make("google"),
+            clientOwner: "org" as const,
+            client: OAuthClientSlug.make("client-google-gateway"),
+            scope: Option.none(),
+            expiresAt: Option.none()
+          })
+        }
+      }
+    }
   )
   return { record, host }
 }
@@ -329,16 +318,6 @@ describe("remote oauth flows", () => {
 })
 
 describe("the remote callback route", () => {
-  const notUsed = {
-    authorizeByState: () => Effect.die(new Error("not used")),
-    captureTools: () => Effect.die(new Error("not used")),
-    start: () => Effect.die(new Error("not used")),
-    provideClient: () => Effect.sync((): undefined => undefined),
-    get: () => Effect.sync((): undefined => undefined),
-    latest: () => Effect.succeed(undefined),
-    stop: () => Effect.void
-  }
-
   const request = {
     integration: "google",
     connection: "default",
@@ -370,7 +349,7 @@ describe("the remote callback route", () => {
     Effect.gen(function* () {
       let completed: { state?: string; code?: string } | undefined
       const call = yield* callbacks({
-        ...notUsed,
+        ...idleOAuthSessions,
         completeByState: (state, input) =>
           Effect.sync(() => {
             completed = { state, code: input.get("code") ?? "" }
@@ -395,7 +374,7 @@ describe("the remote callback route", () => {
   it.effect("answers an unknown or error callback with a readable page, not JSON", () =>
     Effect.gen(function* () {
       const call = yield* callbacks({
-        ...notUsed,
+        ...idleOAuthSessions,
         completeByState: () => Effect.sync((): undefined => undefined)
       })
 
@@ -421,7 +400,7 @@ describe("the remote callback route", () => {
   it.effect("reports a flow that failed during completion", () =>
     Effect.gen(function* () {
       const call = yield* callbacks({
-        ...notUsed,
+        ...idleOAuthSessions,
         completeByState: () =>
           Effect.succeed({
             id: "s1",

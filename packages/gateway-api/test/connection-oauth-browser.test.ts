@@ -1,22 +1,16 @@
 import { describe, expect, it } from "@effect/vitest"
 import type { AuthMethod, Connection } from "@integragents/contracts"
 import { ConnectionName, IntegrationSlug } from "@integragents/contracts"
-import { Cause, Context, Deferred, Effect, Exit, Fiber, Layer, Option, Result } from "effect"
+import type { Context } from "effect"
+import { Cause, Deferred, Effect, Exit, Fiber, Layer, Option, Result } from "effect"
 import { TestClock } from "effect/testing"
 import { FetchHttpClient, HttpClient } from "effect/http"
-import {
-  AuthTemplateSlug,
-  CatalogStore,
-  Integrations,
-  OAuthClientSlug,
-  OAuthError,
-  OAuthFlows,
-  OAuthState
-} from "@integragents/integrations"
+import { AuthTemplateSlug, OAuthClientSlug, OAuthError, OAuthState } from "@integragents/integrations"
 import type { OAuthSetup } from "@integragents/integrations"
 import { createOAuthSessions, OAuthFlowError } from "@integragents/gateway-core"
 import type { OAuthOperations } from "@integragents/gateway-core"
 import { testServices } from "./fixtures.ts"
+import { stubIntegrationsContext } from "./stubs.ts"
 import { authorizeInBrowser } from "../src/connection-oauth-browser.ts"
 
 const services = Layer.merge(testServices, FetchHttpClient.layer)
@@ -61,72 +55,6 @@ const manualSetup: OAuthSetup = {
   scopes: []
 }
 
-const notUsed = (member: string) => () => Effect.die(new Error(`${member} is not used by these tests`))
-
-const catalogStore: CatalogStore["Service"] = {
-  putConnection: () => Effect.void,
-  scheduleToolRefresh: notUsed("CatalogStore.scheduleToolRefresh"),
-  connectionsDueForRefresh: notUsed("CatalogStore.connectionsDueForRefresh"),
-  connectionsFromOtherBuilds: notUsed("CatalogStore.connectionsFromOtherBuilds"),
-  listIntegrations: notUsed("CatalogStore.listIntegrations"),
-  findIntegration: notUsed("CatalogStore.findIntegration"),
-  putIntegration: notUsed("CatalogStore.putIntegration"),
-  renameIntegration: notUsed("CatalogStore.renameIntegration"),
-  removeIntegration: notUsed("CatalogStore.removeIntegration"),
-  listConnections: notUsed("CatalogStore.listConnections"),
-  removeConnection: notUsed("CatalogStore.removeConnection"),
-  requireReconnect: notUsed("CatalogStore.requireReconnect"),
-  listOAuthClients: notUsed("CatalogStore.listOAuthClients"),
-  findOAuthClient: notUsed("CatalogStore.findOAuthClient"),
-  putOAuthClient: notUsed("CatalogStore.putOAuthClient"),
-  removeOAuthClient: notUsed("CatalogStore.removeOAuthClient"),
-  requireReconnectThrough: notUsed("CatalogStore.requireReconnectThrough"),
-  putOAuthFlow: notUsed("CatalogStore.putOAuthFlow"),
-  takeOAuthFlow: notUsed("CatalogStore.takeOAuthFlow"),
-  listTools: notUsed("CatalogStore.listTools"),
-  listToolListings: notUsed("CatalogStore.listToolListings"),
-  listOfferedToolListings: notUsed("CatalogStore.listOfferedToolListings"),
-  findTool: notUsed("CatalogStore.findTool"),
-  findTools: notUsed("CatalogStore.findTools"),
-  replaceTools: notUsed("CatalogStore.replaceTools"),
-  listEventTypes: notUsed("CatalogStore.listEventTypes"),
-  replaceEventTypes: notUsed("CatalogStore.replaceEventTypes"),
-  findSpecDocument: notUsed("CatalogStore.findSpecDocument"),
-  putSpecDocument: notUsed("CatalogStore.putSpecDocument"),
-  removeSpecDocument: notUsed("CatalogStore.removeSpecDocument")
-}
-
-const integrations: Integrations["Service"] = {
-  refreshConnection: () => Effect.succeed([]),
-  recompileOpenApiTools: () => Effect.void,
-  registerHostIntegration: notUsed("Integrations.registerHostIntegration"),
-  listIntegrations: notUsed("Integrations.listIntegrations"),
-  findIntegration: () => Effect.succeed(Option.none()),
-  addMcp: notUsed("Integrations.addMcp"),
-  addOpenApi: notUsed("Integrations.addOpenApi"),
-  renameIntegration: notUsed("Integrations.renameIntegration"),
-  removeIntegration: notUsed("Integrations.removeIntegration"),
-  createConnection: notUsed("Integrations.createConnection"),
-  savedOAuthClientId: notUsed("Integrations.savedOAuthClientId"),
-  listConnections: notUsed("Integrations.listConnections"),
-  removeConnection: notUsed("Integrations.removeConnection"),
-  toolSummaries: notUsed("Integrations.toolSummaries"),
-  offeredToolSummaries: notUsed("Integrations.offeredToolSummaries"),
-  listTools: notUsed("Integrations.listTools"),
-  listEventTypes: notUsed("Integrations.listEventTypes"),
-  pollEvents: notUsed("Integrations.pollEvents"),
-  subscribeEvents: notUsed("Integrations.subscribeEvents"),
-  unsubscribeEvents: notUsed("Integrations.unsubscribeEvents"),
-  describeTool: notUsed("Integrations.describeTool"),
-  describeTools: notUsed("Integrations.describeTools"),
-  execute: notUsed("Integrations.execute"),
-  listResources: notUsed("Integrations.listResources"),
-  readResource: notUsed("Integrations.readResource"),
-  listSkills: notUsed("Integrations.listSkills"),
-  getSkill: notUsed("Integrations.getSkill"),
-  refreshDueConnections: notUsed("Integrations.refreshDueConnections")
-}
-
 /**
  * Holds the token exchange open, so a test can act while the flow is still
  * mid-callback and its listener is therefore still bound.
@@ -157,48 +85,46 @@ const operations = (
           Deferred.doneUnsafe(gate.entered, Exit.void)
           return Deferred.await(gate.release)
         })
-  const host: Context.Context<OAuthOperations> = Context.empty().pipe(
-    Context.add(OAuthFlows, {
-      discover: () => Effect.succeed(manualSetup),
-      registerClient: notUsed("registerClient"),
-      saveClient: () => Effect.succeed(OAuthClientSlug.make("provider-gateway")),
-      removeClient: notUsed("removeClient"),
-      start: (options) => {
-        redirectUri = options.redirectUri
-        return Effect.succeed({
-          authorizationUrl: "https://provider.test/authorize?state=state-123",
-          state: OAuthState.make("state-123")
-        })
-      },
-      complete: (callback) =>
-        Effect.flatMap(
-          Effect.andThen(
-            held,
-            Effect.sync(() => {
-              callbackSeen = callback
-            })
-          ),
-          () =>
-            behaviour.completeFails === undefined
-              ? Effect.succeed({
-                  owner: "org" as const,
-                  integration: IntegrationSlug.make("provider"),
-                  connection: ConnectionName.make("primary"),
-                  template: AuthTemplateSlug.make("oauth"),
-                  clientOwner: "org" as const,
-                  client: OAuthClientSlug.make("provider-gateway"),
-                  scope: Option.none(),
-                  expiresAt: Option.none()
-                })
-              : Effect.fail(
-                  new OAuthError({ stage: "complete", reason: "invalid_grant", detail: behaviour.completeFails })
-                )
-        ),
-      standing: notUsed("standing"),
-      accessToken: notUsed("accessToken")
-    }),
-    Context.add(CatalogStore, catalogStore),
-    Context.add(Integrations, integrations)
+  const host: Context.Context<OAuthOperations> = stubIntegrationsContext(
+    { refreshConnection: () => Effect.succeed([]) },
+    {
+      catalog: { putConnection: () => Effect.void },
+      flows: {
+        discover: () => Effect.succeed(manualSetup),
+        saveClient: () => Effect.succeed(OAuthClientSlug.make("provider-gateway")),
+        start: (options) => {
+          redirectUri = options.redirectUri
+          return Effect.succeed({
+            authorizationUrl: "https://provider.test/authorize?state=state-123",
+            state: OAuthState.make("state-123")
+          })
+        },
+        complete: (callback) =>
+          Effect.flatMap(
+            Effect.andThen(
+              held,
+              Effect.sync(() => {
+                callbackSeen = callback
+              })
+            ),
+            () =>
+              behaviour.completeFails === undefined
+                ? Effect.succeed({
+                    owner: "org" as const,
+                    integration: IntegrationSlug.make("provider"),
+                    connection: ConnectionName.make("primary"),
+                    template: AuthTemplateSlug.make("oauth"),
+                    clientOwner: "org" as const,
+                    client: OAuthClientSlug.make("provider-gateway"),
+                    scope: Option.none(),
+                    expiresAt: Option.none()
+                  })
+                : Effect.fail(
+                    new OAuthError({ stage: "complete", reason: "invalid_grant", detail: behaviour.completeFails })
+                  )
+          )
+      }
+    }
   )
   return { redirectUriUsed: () => redirectUri, callbackSeen: () => callbackSeen, host }
 }
@@ -365,13 +291,7 @@ describe("shutting down while an authorization is in flight", () => {
       const auth = operations()
       const sessions = createOAuthSessions(auth.host, { authorizeLocally: authorizeInBrowser })
 
-      const session = yield* sessions.start({
-        integration: "provider",
-        connection: "primary",
-        authMethod: oauthMethod,
-        clientId: "client-id",
-        clientSecret: "client-secret"
-      })
+      const session = yield* sessions.start(request)
       expect(session.state.status).toBe("pending")
       const redirectUri = auth.redirectUriUsed()
       if (redirectUri === undefined) throw new Error("the session announced no redirect URI")

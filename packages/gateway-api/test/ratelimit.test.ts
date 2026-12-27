@@ -1,35 +1,14 @@
 import { makeGatewayEvents } from "@integragents/gateway-core"
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Schema } from "effect"
+import { Effect } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { whenPresent } from "@integragents/contracts"
-import { createGatewayHandler, defaultTenantId, generateApiKey, newProfileId } from "./gateway.ts"
-import type { GatewayStore } from "./gateway.ts"
-import { stubIntegrationsContext } from "./stubs.ts"
+import { createGatewayHandler } from "./gateway.ts"
+import { bodyOf, profileWithKey } from "./http-support.ts"
+import { idleOAuthSessions, stubIntegrationsContext } from "./stubs.ts"
 import { gatewayStore, testServices } from "./fixtures.ts"
 
-const JsonBody = Schema.Record(Schema.String, Schema.Json)
-
-const bodyOf = (response: Response) =>
-  Effect.map(
-    Effect.promise(() => response.json()),
-    Schema.decodeUnknownSync(JsonBody)
-  )
-
 describe("gateway traffic shaping", () => {
-  const keyFor = Effect.fnUntraced(function* (store: GatewayStore, name: string) {
-    const profile = yield* store.createProfile({
-      id: yield* newProfileId,
-      tenantId: defaultTenantId,
-      name,
-      capabilities: ["provision_connections", "administer_gateway"],
-      tools: []
-    })
-    const key = yield* generateApiKey
-    yield* store.addApiKey({ id: key.id, profileId: profile.id, name, hash: key.hash })
-    return key
-  })
-
   const setup = Effect.fnUntraced(function* (
     options: {
       readonly addressLimit?: number
@@ -38,7 +17,7 @@ describe("gateway traffic shaping", () => {
     } = {}
   ) {
     const store = yield* gatewayStore("gateway-limits-")
-    const key = yield* keyFor(store, "local")
+    const { key } = yield* profileWithKey(store, "local", [])
 
     const { handle } = createGatewayHandler({
       events: yield* makeGatewayEvents,
@@ -46,16 +25,7 @@ describe("gateway traffic shaping", () => {
       integrationServices: stubIntegrationsContext(),
       store,
       retentionDays: 30,
-      oauth: {
-        start: () => Effect.die(new Error("not used")),
-        provideClient: () => Effect.sync((): undefined => undefined),
-        get: () => Effect.sync((): undefined => undefined),
-        authorizeByState: () => Effect.sync((): undefined => undefined),
-        captureTools: (session) => Effect.succeed(session),
-        completeByState: () => Effect.sync((): undefined => undefined),
-        latest: () => Effect.succeed(undefined),
-        stop: () => Effect.void
-      },
+      oauth: idleOAuthSessions,
       rateLimits: {
         addressPerMinute: options.addressLimit ?? 3,
         principalPerMinute: options.principalLimit ?? 1000
@@ -115,7 +85,7 @@ describe("gateway traffic shaping", () => {
   it.effect("one exhausted principal does not starve another", () =>
     Effect.gen(function* () {
       const { get, key, store } = yield* setup({ principalLimit: 2, addressLimit: 10_000 })
-      const neighbour = yield* keyFor(store, "neighbour")
+      const { key: neighbour } = yield* profileWithKey(store, "neighbour", [])
 
       expect((yield* get("/v1/tools", key.secret)).status).toBe(200)
       expect((yield* get("/v1/tools", key.secret)).status).toBe(200)
