@@ -1,8 +1,9 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Schedule } from "effect"
+import type { SqlClient } from "effect/sql"
 import { testServices } from "./fixtures.ts"
 import { aliasForConnection, defaultTenantId, newApprovalDestinationId } from "./gateway.ts"
-import type { GatewayHandlerOptions, GatewayStore } from "./gateway.ts"
+import type { GatewayHandlerOptions } from "./gateway.ts"
 import { connection, mcpClient, setup } from "./http-support.ts"
 
 /** A destination that takes a delivery and answers it only once `release` is called. */
@@ -41,10 +42,13 @@ const asking = Effect.fnUntraced(function* (options: Pick<GatewayHandlerOptions,
   return { ...gateway, destination, execute }
 })
 
-const deliveriesOf = (store: GatewayStore) => store.listApprovalDeliveries(defaultTenantId)
+const deliveriesIn = (sql: SqlClient.SqlClient) =>
+  sql.unsafe<{ id: string; status: string; attempts: number; next_attempt_at: number | null }>(
+    "SELECT id, status, attempts, next_attempt_at FROM gateway_approval_delivery"
+  )
 
-const delivered = (store: GatewayStore) =>
-  deliveriesOf(store).pipe(
+const delivered = (sql: SqlClient.SqlClient) =>
+  deliveriesIn(sql).pipe(
     Effect.repeat({
       until: (deliveries) => deliveries.every((delivery) => delivery.status === "delivered"),
       schedule: Schedule.spaced("5 millis")
@@ -54,21 +58,21 @@ const delivered = (store: GatewayStore) =>
 describe("approval webhooks", () => {
   it.live("a call on /v1/execute answers before its webhook does, and the delivery still settles", () =>
     Effect.gen(function* () {
-      const { destination, execute, store } = yield* asking()
+      const { destination, execute, sql } = yield* asking()
 
       const answer = yield* execute
       yield* Effect.promise(() => destination.arrived)
 
       expect(answer.body["status"]).toBe("pending")
-      expect(yield* deliveriesOf(store)).toMatchObject([{ status: "pending", attempts: 0 }])
+      expect(yield* deliveriesIn(sql)).toMatchObject([{ status: "pending", attempts: 0 }])
       destination.release()
-      expect(yield* delivered(store)).toHaveLength(1)
+      expect(yield* delivered(sql)).toHaveLength(1)
     }).pipe(Effect.provide(testServices))
   )
 
   it.live("a tool call over MCP answers before its webhook does, and the delivery still settles", () =>
     Effect.gen(function* () {
-      const { destination, handle, key, store } = yield* asking()
+      const { destination, handle, key, sql } = yield* asking()
       const client = yield* mcpClient(handle, key.secret)
 
       const answer = yield* Effect.promise(() =>
@@ -77,9 +81,9 @@ describe("approval webhooks", () => {
       yield* Effect.promise(() => destination.arrived)
 
       expect(answer.structuredContent).toMatchObject({ status: "pending" })
-      expect(yield* deliveriesOf(store)).toMatchObject([{ status: "pending", attempts: 0 }])
+      expect(yield* deliveriesIn(sql)).toMatchObject([{ status: "pending", attempts: 0 }])
       destination.release()
-      expect(yield* delivered(store)).toHaveLength(1)
+      expect(yield* delivered(sql)).toHaveLength(1)
     }).pipe(Effect.provide(testServices))
   )
 
@@ -103,7 +107,7 @@ describe("approval webhooks", () => {
   it.live("disposing in the middle of a delivery cuts it off and leaves it to be claimed again", () =>
     Effect.gen(function* () {
       const reported: Array<string | undefined> = []
-      const { destination, dispose, execute, store } = yield* asking({
+      const { destination, dispose, execute, sql, store } = yield* asking({
         errorCapture: { captureException: (_cause, { operation }) => Effect.sync(() => reported.push(operation)) }
       })
       yield* execute
@@ -111,9 +115,9 @@ describe("approval webhooks", () => {
 
       yield* Effect.promise(dispose)
 
-      const [interrupted] = yield* deliveriesOf(store)
+      const [interrupted] = yield* deliveriesIn(sql)
       expect(interrupted).toMatchObject({ status: "pending", attempts: 0 })
-      const afterLease = new Date((interrupted?.nextAttemptAt?.getTime() ?? 0) + 1)
+      const afterLease = new Date((interrupted?.next_attempt_at ?? 0) + 1)
       expect(yield* store.claimDueApprovalDeliveries(afterLease, 10)).toMatchObject([{ id: interrupted?.id }])
       expect(reported).toEqual([])
     }).pipe(Effect.provide(testServices))
