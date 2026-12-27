@@ -24,6 +24,10 @@ export const CallParameter = Schema.Struct({
 })
 export type CallParameter = typeof CallParameter.Type
 
+/** How a form body writes one of its fields. */
+export const FieldEncoding = Schema.Struct({ style: Schema.String, explode: Schema.Boolean })
+export type FieldEncoding = typeof FieldEncoding.Type
+
 export const HttpCall = Schema.Struct({
   kind: Schema.Literal("http"),
   method: HttpMethod,
@@ -31,6 +35,8 @@ export const HttpCall = Schema.Struct({
   parameters: Schema.Array(CallParameter),
   locations: Schema.Record(Schema.String, ParameterLocation),
   contentType: Schema.optional(Schema.String),
+  /** The fields of a form body the document gives an encoding of their own. */
+  encoding: Schema.optional(Schema.Record(Schema.String, FieldEncoding)),
   bodyProperty: Schema.optional(Schema.String),
   /** Overrides the integration's base URL when the document gave this operation one. */
   server: Schema.optional(Schema.String)

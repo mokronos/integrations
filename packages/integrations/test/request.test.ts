@@ -87,6 +87,30 @@ const document = JSON.stringify({
         },
         responses: { "200": { description: "ok" } }
       }
+    },
+    "/customers": {
+      post: {
+        operationId: "createCustomer",
+        requestBody: { $ref: "#/components/requestBodies/Customer" },
+        responses: { "200": { description: "ok" } }
+      }
+    }
+  },
+  components: {
+    requestBodies: {
+      Customer: {
+        content: {
+          "application/x-www-form-urlencoded": {
+            encoding: {
+              expand: { style: "deepObject", explode: true },
+              items: { style: "deepObject", explode: true },
+              metadata: { style: "deepObject", explode: true },
+              tags: { style: "form", explode: false }
+            },
+            schema: { type: "object" }
+          }
+        }
+      }
     }
   }
 })
@@ -197,6 +221,16 @@ it.layer(Requests.layer)("query serialisation", (it) => {
     })
   )
 
+  it.effect("brackets every level of a deepObject", () =>
+    Effect.gen(function* () {
+      const { build } = yield* Requests
+      expect([...queryOf(build, { filter: { created: { gte: 5 }, state: ["open"] } })]).toEqual([
+        ["filter[created][gte]", "5"],
+        ["filter[state][0]", "open"]
+      ])
+    })
+  )
+
   it.effect("honours spaceDelimited and pipeDelimited", () =>
     Effect.gen(function* () {
       const { build } = yield* Requests
@@ -248,6 +282,38 @@ it.layer(Requests.layer)("bodies", (it) => {
       const built = build("submitForm", { body: { a: "1", b: "x y" } })
       expect(Option.getOrNull(built.body)).toEqual({ kind: "text", value: "a=1&b=x+y" })
       expect(built.headers["content-type"]).toBe("application/x-www-form-urlencoded")
+    })
+  )
+
+  it.effect("writes nested form fields the way the operation declares them", () =>
+    Effect.gen(function* () {
+      const { build } = yield* Requests
+      const built = build("createCustomer", {
+        body: {
+          expand: ["sources"],
+          items: [{ price: "p1", quantity: 2 }],
+          metadata: { order: "7" },
+          tags: ["a", "b"],
+          name: "Ada"
+        }
+      })
+      const sent = Option.getOrThrow(built.body)
+      expect([...new URLSearchParams(sent.kind === "text" ? sent.value : "")]).toEqual([
+        ["expand[0]", "sources"],
+        ["items[0][price]", "p1"],
+        ["items[0][quantity]", "2"],
+        ["metadata[order]", "7"],
+        ["tags", "a,b"],
+        ["name", "Ada"]
+      ])
+    })
+  )
+
+  it.effect("repeats a form field for a list the operation says nothing about", () =>
+    Effect.gen(function* () {
+      const { build } = yield* Requests
+      const built = build("submitForm", { body: { a: ["1", "2"], b: { c: 3 } } })
+      expect(Option.getOrNull(built.body)).toEqual({ kind: "text", value: "a=1&a=2&b=%7B%22c%22%3A3%7D" })
     })
   )
 
