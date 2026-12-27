@@ -26,6 +26,8 @@ export interface GatewaySettings {
   readonly oauthCallbackUrl?: () => string | undefined
   readonly mcpUrl?: () => string | undefined
   readonly registryUrl?: string
+  /** Profiles the gateway signs its own machine in with, by name in the default tenant; they cannot be revoked. */
+  readonly signInProfiles?: ReadonlyArray<string>
 }
 
 export class GatewayConfig extends Context.Service<GatewayConfig, GatewaySettings>()(

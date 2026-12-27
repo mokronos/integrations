@@ -305,7 +305,7 @@ export const AdministrativeGroup = HttpApiGroup.make("administrative")
         revoked: Schema.Literal(true),
         cancelledApprovals: Schema.Number
       }),
-      error: NotFound
+      error: [InvalidInput, NotFound]
     }).annotate(RequiredAccess, "administrative")
   )
   .add(
