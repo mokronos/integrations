@@ -126,6 +126,8 @@ const selectAuthMethod = (
   return methods.find((method) => method.kind === "oauth") ?? methods[0]
 }
 
+const defaultConnection = ConnectionName.make("default")
+
 /** Who connects a service: a tenant, through the app of one of its profiles unless a person does it in the dashboard. */
 export interface Provisioner {
   readonly tenantId: TenantId
@@ -136,11 +138,11 @@ export interface Provisioner {
 export const discoverIntegration = Effect.fn("Gateway.discover")(function* (
   { tenantId, profileId }: Provisioner,
   url: string,
-  options: { readonly connection?: string; readonly slug?: string; readonly name?: string }
+  options: { readonly connection?: ConnectionName; readonly slug?: IntegrationSlug; readonly name?: string }
 ) {
   const store = yield* GatewayStoreService
   const integrations = yield* Integrations
-  const connection = ConnectionName.make(options.connection ?? "default")
+  const connection = options.connection ?? defaultConnection
   const before = yield* capture(integrations.listConnections())
   const discovery = yield* provisionIntegration(url, options)
   const existed = before.some(
@@ -174,7 +176,7 @@ export const connectWithCredentials = Effect.fn("Gateway.connect")(function* (
   { tenantId, profileId }: Provisioner,
   body: {
     readonly integration: string
-    readonly connection?: string | undefined
+    readonly connection?: ConnectionName | undefined
     readonly template?: string | undefined
     readonly values?: Readonly<Record<string, string>> | undefined
   }
@@ -207,7 +209,7 @@ export const connectWithCredentials = Effect.fn("Gateway.connect")(function* (
       problem: `${integration.slug} needs a credential for ${method.template}; pass it as values.token`
     })
   }
-  const name = ConnectionName.make(body.connection ?? "default")
+  const name = body.connection ?? defaultConnection
   const fresh = !(yield* orgConnectionExists(slug, name))
   const connection = yield* capture(
     integrations.createConnection({
@@ -242,7 +244,7 @@ export const startOAuthConnection = Effect.fn("Gateway.startOAuth")(function* (
   { tenantId, profileId }: Provisioner,
   body: {
     readonly integration: string
-    readonly connection?: string | undefined
+    readonly connection?: ConnectionName | undefined
     readonly template?: string | undefined
     readonly clientId?: string | undefined
     readonly clientSecret?: string | undefined
@@ -269,7 +271,7 @@ export const startOAuthConnection = Effect.fn("Gateway.startOAuth")(function* (
         .map((candidate) => candidate.template)
     })
   }
-  const connection = ConnectionName.make(body.connection ?? "default")
+  const connection = body.connection ?? defaultConnection
   return yield* oauth
     .start({
       integration: integration.slug,

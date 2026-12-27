@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto"
 import { mkdir, readdir, rm, stat } from "node:fs/promises"
 import path from "node:path"
 import { Clock, Duration, Effect, Option, Schema } from "effect"
-import { InputRequests, NotFound, whenPresent } from "@integragents/contracts"
+import { InputRequests, NotFound, ToolName, whenPresent } from "@integragents/contracts"
 import type { InputResponses, Json } from "@integragents/contracts"
 import { integrationsHome } from "@integragents/contracts/gateway-config"
 import { cliError, thrownMessage, type IntegrationsCliError } from "./connection.ts"
@@ -16,7 +16,7 @@ export type QuestionId = typeof QuestionId.Type
 /** A call that stopped to ask its user something, kept so that `i answer` can make it again with what they said. */
 const OpenQuestion = Schema.Struct({
   alias: Schema.String,
-  tool: Schema.String,
+  tool: ToolName,
   arguments: Schema.Json,
   inputRequests: InputRequests,
   requestState: Schema.String

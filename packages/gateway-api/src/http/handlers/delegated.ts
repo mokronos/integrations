@@ -3,7 +3,7 @@ import type { CredentialIdentity } from "@integragents/contracts"
 import { BlobStore, Integrations } from "@integragents/integrations"
 import { Effect, Stream } from "effect"
 import { HttpApiBuilder } from "effect/http-api"
-import { ApprovalId, BlobId, blobHandleKey, NotFound, ToolName } from "@integragents/contracts"
+import { ApprovalId, BlobId, blobHandleKey, NotFound } from "@integragents/contracts"
 import { invokeAsProfile, listEffectiveTools, reachableBy } from "@integragents/gateway-core"
 import { GatewayStoreService } from "@integragents/gateway-core"
 import { GatewayApi } from "../api.ts"
@@ -51,7 +51,7 @@ export const DelegatedLayer = HttpApiBuilder.group(GatewayApi, "delegated", (han
           const { profile, origin, subject } = yield* requireProfileCaller
           const call = {
             alias: request.payload.alias,
-            tool: ToolName.make(request.payload.tool),
+            tool: request.payload.tool,
             arguments: request.payload.arguments ?? {}
           }
           const outcome = yield* capture(

@@ -551,11 +551,7 @@ export const AdministrativeLayer = HttpApiBuilder.group(GatewayApi, "administrat
           const filter = {
             ...whenPresentMap("profileId", query["profileId"], ProfileId.make),
             ...whenPresentMap("alias", query["alias"], Alias.make),
-            ...whenPresentMap(
-              "tool",
-              query["tool"] === undefined ? undefined : ToolName.make(query["tool"]),
-              (tool) => tool
-            ),
+            ...whenPresent("tool", query["tool"]),
             ...whenPresentMap("outcome", query["outcome"], (o) => o),
             ...whenPresentMap("since", query["since"], (since) => since)
           }

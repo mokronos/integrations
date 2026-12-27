@@ -40,7 +40,8 @@ import {
   NonNegativeInt,
   NonNegativeIntFromString,
   PositiveInt,
-  PositiveIntFromString
+  PositiveIntFromString,
+  ToolName
 } from "@integragents/contracts"
 import { Authority } from "../middleware.ts"
 import { RequiredAccess } from "../identity.ts"
@@ -379,7 +380,7 @@ export const AdministrativeGroup = HttpApiGroup.make("administrative")
         outcome: Schema.optional(AuditOutcome),
         profileId: Schema.optional(ProfileId),
         alias: Schema.optional(Alias),
-        tool: Schema.optional(Schema.String),
+        tool: Schema.optional(ToolName),
         ...PageQuery
       },
       success: Schema.Struct({
