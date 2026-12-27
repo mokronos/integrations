@@ -72,6 +72,38 @@ describe("compiling a specification", () => {
     })
   )
 
+  it.effect("keeps parameters and properties named like schema keywords", () =>
+    Effect.gen(function* () {
+      const named = {
+        type: "object",
+        required: ["example"],
+        properties: { example: { type: "string", example: "x" }, nullable: { type: "boolean" } }
+      }
+      const compiled = yield* compileSpec(
+        "https://example.com/openapi.json",
+        JSON.stringify({
+          openapi: "3.0.3",
+          info: { title: "Words", version: "1" },
+          paths: {
+            "/words/{example}": {
+              get: {
+                operationId: "getWord",
+                parameters: [{ name: "example", in: "path", required: true, schema: { type: "string" } }],
+                responses: { "200": { description: "ok", content: { "application/json": { schema: named } } } }
+              }
+            }
+          }
+        })
+      )
+      const [word] = compiled.operations
+      expect(word?.locations).toEqual({ example: "path" })
+      expect(property(Option.getOrNull(word?.outputSchema ?? Option.none()), "properties")).toEqual({
+        example: { type: "string" },
+        nullable: { type: "boolean" }
+      })
+    })
+  )
+
   it.effect("gives every operation a name of its own", () =>
     Effect.gen(function* () {
       const answer = { responses: { "200": { description: "ok" } } }
@@ -410,6 +442,7 @@ describe("Google Discovery", () => {
       expect(send.locations["body"]).toBe("body")
       const defs: Json = property(send.inputSchema, "$defs")
       expect(Object.keys(isJsonObject(defs) ? defs : {}).toSorted()).toEqual(["Message", "MessagePart"])
+      expect(property(property(property(defs, "Message"), "properties"), "id")).toEqual({ type: "string" })
       expect(Option.getOrNull(send.bodyProperty)).toBe("body")
     })
   )

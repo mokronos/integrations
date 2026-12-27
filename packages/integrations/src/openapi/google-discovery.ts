@@ -99,6 +99,10 @@ const rewriteRefs = (value: Json): Json => {
   if (!isJsonObject(value)) return value
   const result: Record<string, Json> = {}
   for (const [key, entry] of Object.entries(value)) {
+    if (key === "properties" && isJsonObject(entry)) {
+      result[key] = Object.fromEntries(Object.entries(entry).map(([name, schema]) => [name, rewriteRefs(schema)]))
+      continue
+    }
     if (key === "$ref" && isJsonString(entry)) {
       result["$ref"] = entry.startsWith("#/") ? entry : `#/components/schemas/${entry}`
       continue

@@ -79,12 +79,19 @@ export interface CompiledSpec {
   readonly document: Json
 }
 
+/** Schema keywords that hold schemas by names of the author's choosing, which may be those of keywords. */
+const namedSchemas = new Set(["properties", "patternProperties", "$defs", "definitions"])
+
 const normalizeSchema = (value: Json): Json => {
   if (Array.isArray(value)) return value.map(normalizeSchema)
   if (!isJsonObject(value)) return value
 
   const result: Record<string, Json> = {}
   for (const [key, entry] of Object.entries(value)) {
+    if (namedSchemas.has(key) && isJsonObject(entry)) {
+      result[key] = Object.fromEntries(Object.entries(entry).map(([name, schema]) => [name, normalizeSchema(schema)]))
+      continue
+    }
     if (key === "$schema" || key === "example" || key === "examples") continue
     if (key === "nullable") continue
     if ((key === "exclusiveMinimum" || key === "exclusiveMaximum") && isJsonBoolean(entry)) {
