@@ -44,14 +44,51 @@ describe("provisioning surface", () => {
     Effect.gen(function* () {
       const { call, removed } = yield* setup({
         capabilities: ["provision_connections", "administer_gateway"],
-        connections: [{ integration: "gmail", name: "docs_demo" }]
+        connections: [{ integration: "gmail", owner: "org", name: "docs_demo" }]
       })
 
       const response = yield* call("DELETE", "/v1/connections/gmail/docs-demo")
 
       expect(response.status).toBe(200)
       expect(response.body["connection"]).toBe("docs_demo")
-      expect(removed).toEqual([{ integration: "gmail", name: "docs_demo" }])
+      expect(removed).toEqual([{ owner: "org", integration: "gmail", name: "docs_demo" }])
+    }).pipe(Effect.provide(testServices))
+  )
+
+  it.effect("removes the connection of the owner it was asked for, and the organization's when none is named", () =>
+    Effect.gen(function* () {
+      const { call, removed } = yield* setup({
+        connections: [
+          { owner: "org", integration: "gmail", name: "default" },
+          { owner: "user:alice", integration: "gmail", name: "default" }
+        ]
+      })
+
+      const alices = yield* call("DELETE", "/v1/connections/gmail/default?owner=user:alice")
+      const shared = yield* call("DELETE", "/v1/connections/gmail/default")
+      const missing = yield* call("DELETE", "/v1/connections/gmail/default?owner=user:bob")
+
+      expect(alices.body).toMatchObject({ owner: "user:alice", connection: "default" })
+      expect(shared.body).toMatchObject({ owner: "org", connection: "default" })
+      expect(removed.map(({ owner }) => owner)).toEqual(["user:alice", "org"])
+      expect(missing.status).toBe(404)
+      expect(missing.body["known"]).toEqual(["default", "default (user:alice)"])
+    }).pipe(Effect.provide(testServices))
+  )
+
+  it.effect("removes the connection of exactly that name before one spelled like it", () =>
+    Effect.gen(function* () {
+      const { call, removed } = yield* setup({
+        connections: [
+          { owner: "org", integration: "gmail", name: "my-work" },
+          { owner: "org", integration: "gmail", name: "my_work" },
+          { owner: "org", integration: "gmail", name: "mywork" }
+        ]
+      })
+
+      expect((yield* call("DELETE", "/v1/connections/gmail/mywork")).status).toBe(200)
+      expect((yield* call("DELETE", "/v1/connections/gmail/MyWork")).status).toBe(404)
+      expect(removed.map(({ name }) => name)).toEqual(["mywork"])
     }).pipe(Effect.provide(testServices))
   )
 
@@ -113,7 +150,7 @@ describe("provisioning surface", () => {
     Effect.gen(function* () {
       const { call } = yield* setup({
         capabilities: ["provision_connections", "administer_gateway"],
-        connections: [{ integration: "gmail", name: "work" }]
+        connections: [{ owner: "org", integration: "gmail", name: "work" }]
       })
 
       const response = yield* call("DELETE", "/v1/connections/gmail/personal")
@@ -138,6 +175,30 @@ describe("provisioning surface", () => {
       expect(revoked.status).toBe(200)
       const after = yield* store.listApiKeys(profile.id)
       expect(after[0]?.revokedAt).not.toBeNull()
+    }).pipe(Effect.provide(testServices))
+  )
+
+  it.effect("revokes only a key of the caller's own tenant, and says when there is no such key", () =>
+    Effect.gen(function* () {
+      const { call, store } = yield* setup({ capabilities: ["administer_gateway"] })
+      const elsewhere = TenantId.make("elsewhere")
+      yield* store.createTenant({ id: elsewhere, name: "Elsewhere" })
+      const foreign = yield* store.createProfile({
+        id: yield* newProfileId,
+        tenantId: elsewhere,
+        name: "agent",
+        capabilities: [],
+        tools: []
+      })
+      const key = yield* generateApiKey
+      yield* store.addApiKey({ id: key.id, profileId: foreign.id, name: "agent", hash: key.hash })
+
+      for (const id of [key.id, "no-such-key"]) {
+        const refused = yield* call("POST", `/v1/keys/${id}/revoke`)
+        expect(refused.status).toBe(404)
+        expect(refused.body).toMatchObject({ _tag: "NotFound", resource: "api-key", id })
+      }
+      expect((yield* store.listApiKeys(foreign.id))[0]?.revokedAt).toBeNull()
     }).pipe(Effect.provide(testServices))
   )
 
@@ -178,30 +239,6 @@ describe("provisioning surface", () => {
       expect(Schema.decodeUnknownSync(Schema.Array(Schema.Json))(denied.body["records"])).toHaveLength(1)
 
       const windowed = yield* call("GET", `/v1/audit?profileId=${profile.id}&limit=1&offset=1`)
-  it.effect("revokes only a key of the caller's own tenant, and says when there is no such key", () =>
-    Effect.gen(function* () {
-      const { call, store } = yield* setup({ capabilities: ["administer_gateway"] })
-      const elsewhere = TenantId.make("elsewhere")
-      yield* store.createTenant({ id: elsewhere, name: "Elsewhere" })
-      const foreign = yield* store.createProfile({
-        id: yield* newProfileId,
-        tenantId: elsewhere,
-        name: "agent",
-        capabilities: [],
-        tools: []
-      })
-      const key = yield* generateApiKey
-      yield* store.addApiKey({ id: key.id, profileId: foreign.id, name: "agent", hash: key.hash })
-
-      for (const id of [key.id, "no-such-key"]) {
-        const refused = yield* call("POST", `/v1/keys/${id}/revoke`)
-        expect(refused.status).toBe(404)
-        expect(refused.body).toMatchObject({ _tag: "NotFound", resource: "api-key", id })
-      }
-      expect((yield* store.listApiKeys(foreign.id))[0]?.revokedAt).toBeNull()
-    }).pipe(Effect.provide(testServices))
-  )
-
       expect(windowed.body["total"]).toBe(2)
       expect(windowed.body["offset"]).toBe(1)
       expect(Schema.decodeUnknownSync(Schema.Array(Schema.Json))(windowed.body["records"])).toHaveLength(1)

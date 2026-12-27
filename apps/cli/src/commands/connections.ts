@@ -3,7 +3,16 @@ import { HttpApiClient } from "effect/http-api"
 import { Duration, Effect, Option, Schedule, Schema } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { cliError, openBrowser } from "../connection.ts"
-import { Connection, InvalidInput, NotFound, whenPresent, whenPresentMap, whenTrue } from "@integragents/contracts"
+import {
+  Connection,
+  InvalidInput,
+  NotFound,
+  SubjectId,
+  userOwner,
+  whenPresent,
+  whenPresentMap,
+  whenTrue
+} from "@integragents/contracts"
 import type { JsonEncodable, Page, Window } from "../output.ts"
 import { jsonOutput, page, pageFields, withNext, writeStdoutLine } from "../output.ts"
 import type { GatewayTask } from "../tasks.ts"
@@ -285,16 +294,30 @@ export const connectionsCommand = (runGateway: GatewayTask) =>
 export const disconnectCommand = (runGateway: GatewayTask) =>
   Command.make(
     "disconnect",
-    { integration: Argument.String("integration"), connection: connectionFlag() },
-    ({ integration, connection }) =>
+    {
+      integration: Argument.String("integration"),
+      connection: connectionFlag(),
+      subject: Flag.String("subject").pipe(
+        Flag.withSchema(SubjectId),
+        Flag.optional,
+        Flag.withDescription("Delete this person's own connection instead of the one everybody shares")
+      )
+    },
+    ({ integration, connection, subject }) =>
       runGateway((client) =>
         Effect.flatMap(
           HttpApiClient.endpoint(AgentApi, { ...client, group: "provisioning", endpoint: "removeConnection" }),
-          (removeConnection) => removeConnection({ params: { integration, name: connection } })
+          (removeConnection) =>
+            removeConnection({
+              params: { integration, name: connection },
+              query: { owner: Option.match(subject, { onNone: () => "org" as const, onSome: userOwner }) }
+            })
         )
       ).pipe(
         Effect.flatMap((removed) =>
-          writeStdoutLine(jsonOutput({ disconnected: true, integration, connection: removed.connection }, false))
+          writeStdoutLine(
+            jsonOutput({ disconnected: true, integration, owner: removed.owner, connection: removed.connection }, false)
+          )
         )
       )
   ).pipe(Command.withDescription("Delete a connection"))
