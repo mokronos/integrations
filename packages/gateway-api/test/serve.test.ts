@@ -21,17 +21,21 @@ import {
 } from "@integragents/gateway-core"
 import { localAgentProfileName, localProfileName, serveGateway } from "../src/index.ts"
 import { nativeConnect } from "@integragents/integrations/native-egress"
-import { temporaryDirectory, testServices } from "./fixtures.ts"
+import { temporaryDirectory, testEncryption, testServices } from "./fixtures.ts"
 
 const services = Layer.merge(testServices, FetchHttpClient.layer)
 
 /** A gateway on a loopback port, stopped when the test's scope ends. */
-const gateway = Effect.flatMap(temporaryDirectory("gateway-serve-"), (home) =>
-  Effect.acquireRelease(
-    Effect.promise(() => serveGateway({ home, port: 0, connect: nativeConnect })),
-    (running) => Effect.promise(() => running.stop())
+const gatewayOn = (hostname: string) =>
+  Effect.flatMap(temporaryDirectory("gateway-serve-"), (home) =>
+    Effect.acquireRelease(
+      Effect.promise(() =>
+        serveGateway({ home, hostname, port: 0, connect: nativeConnect, encryption: testEncryption })
+      ),
+      (running) => Effect.promise(() => running.stop())
+    )
   )
-)
+const gateway = gatewayOn("127.0.0.1")
 
 describe("gateway service", { concurrent: true }, () => {
   it.live("binds to loopback and answers health", () =>
@@ -74,6 +78,40 @@ describe("gateway service", { concurrent: true }, () => {
         headers: { authorization: `Bearer ${operatorConfig?.apiKey ?? ""}` }
       })
       expect(allowed.status).toBe(200)
+    }).pipe(Effect.provide(services))
+  )
+
+  it.live("tells clients on this machine the address it answers at, whichever it is bound to", () =>
+    Effect.gen(function* () {
+      for (const [hostname, address] of [
+        ["127.0.0.2", "127.0.0.2"],
+        ["::1", "[::1]"],
+        ["0.0.0.0", "127.0.0.1"]
+      ] as const) {
+        const running = yield* gatewayOn(hostname)
+        const config = yield* Effect.promise(() => readGatewayConfig(running.service.home))
+        const operator = yield* Effect.promise(() => readOperatorGatewayConfig(running.service.home))
+        const url = `http://${address}:${running.port}`
+        expect([running.url, config?.url, operator?.url]).toEqual([url, url, url])
+        expect((yield* HttpClient.get(`${url}/v1/health`)).status).toBe(200)
+      }
+    }).pipe(Effect.provide(services))
+  )
+
+  it.live("refuses to revoke the profiles it signs in with itself", () =>
+    Effect.gen(function* () {
+      const running = yield* gateway
+      const config = yield* Effect.promise(() => readOperatorGatewayConfig(running.service.home))
+      for (const name of [localProfileName, localAgentProfileName]) {
+        const profile = yield* running.service.store.findProfileByName(defaultTenantId, name)
+        const refused = yield* HttpClient.post(`${running.url}/v1/profiles/${profile?.id ?? ""}/revoke`, {
+          headers: { authorization: `Bearer ${config?.apiKey ?? ""}` }
+        })
+        expect(refused.status).toBe(400)
+        expect(yield* refused.json).toMatchObject({ _tag: "InvalidInput", field: "profile" })
+        const kept = yield* running.service.store.findProfileByName(defaultTenantId, name)
+        expect(kept?.revokedAt).toBeNull()
+      }
     }).pipe(Effect.provide(services))
   )
 

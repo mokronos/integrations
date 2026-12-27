@@ -18,6 +18,7 @@ import {
 import type { Encryption, GatewayCoreServices, GatewayStore } from "@integragents/gateway-core"
 import type { GoogleIdentityOAuth } from "@integragents/gateway-core"
 import { whenPresent, type CryptoServices } from "@integragents/contracts"
+import { gatewayOrigin } from "@integragents/contracts/gateway-config"
 import { webCryptoLayer } from "@integragents/contracts"
 import { BlobStore, Egress, Integrations } from "@integragents/integrations"
 import type { Connect, StorageError, UrlPolicy } from "@integragents/integrations"
@@ -265,7 +266,7 @@ export const serveGateway = async (options: ServeOptions): Promise<RunningGatewa
     masterKeyFile: boundToLoopback,
     ...whenPresent(
       "localCallbackOrigin",
-      boundToLoopback && requestedPort !== 0 ? `http://${hostname}:${requestedPort}` : undefined
+      boundToLoopback && requestedPort !== 0 ? gatewayOrigin(hostname, requestedPort) : undefined
     )
   })
 
@@ -284,8 +285,8 @@ export const serveGateway = async (options: ServeOptions): Promise<RunningGatewa
     const handle: GatewayHandle = createGatewayHandler({
       ...core.handlerOptions,
       compressJson: true,
-      ...whenPresent("webAssets", web)
       signInProfiles: [localProfileName, localAgentProfileName],
+      ...whenPresent("webAssets", web)
     })
 
     let server: ReturnType<typeof Bun.serve> | undefined
@@ -330,16 +331,20 @@ export const serveGateway = async (options: ServeOptions): Promise<RunningGatewa
     })
 
     const boundPort = Number(server.port)
+    const url = gatewayOrigin(hostname, boundPort)
     localSecret = await Effect.runPromise(
       Effect.provide(
-        ensureLocalCredential(core.store, Context.get(core.services, Integrations), core.home, boundPort),
+        ensureLocalCredential(core.store, Context.get(core.services, Integrations), core.home, {
+          port: boundPort,
+          url
+        }),
         webCryptoLayer
       )
     )
 
     return {
       port: boundPort,
-      url: `http://${hostname}:${boundPort}`,
+      url,
       service,
       web: web?.directory,
       stop: () => service.close()
@@ -354,7 +359,7 @@ export const ensureLocalCredential = Effect.fn("Gateway.ensureLocalCredential")(
   store: GatewayStore,
   integrations: Integrations["Service"],
   home: string,
-  port: number
+  address: { readonly port: number; readonly url: string }
 ): Effect.fn.Return<string, GatewayStoreError | StorageError, CryptoServices> {
   const credentialFor = (name: string, capabilities: ReadonlyArray<"provision_connections" | "administer_gateway">) =>
     Effect.gen(function* () {
@@ -381,16 +386,14 @@ export const ensureLocalCredential = Effect.fn("Gateway.ensureLocalCredential")(
   const agentSecret = yield* credentialFor(localAgentProfileName, ["provision_connections"])
   yield* Effect.promise(() =>
     writeGatewayConfig(home, {
-      port,
-      url: `http://127.0.0.1:${port}`,
+      ...address,
       apiKey: agentSecret,
       pid: process.pid
     })
   )
   yield* Effect.promise(() =>
     writeOperatorGatewayConfig(home, {
-      port,
-      url: `http://127.0.0.1:${port}`,
+      ...address,
       apiKey: operatorSecret,
       pid: process.pid
     })

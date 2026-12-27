@@ -6,6 +6,7 @@ import { Data, Duration, Effect, Result, Schedule } from "effect"
 import { HttpClient, HttpClientResponse } from "effect/http"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { CredentialIdentity } from "@integragents/contracts"
+import { gatewayOrigin } from "@integragents/contracts/gateway-config"
 import { defaultGatewayPort, gatewayConfigPath, integrationsHome, readGatewayConfig } from "@integragents/client"
 
 export class ServiceError extends Data.TaggedError("ServiceError")<{
@@ -105,7 +106,7 @@ const installedAndReady = Effect.fn("Service.installedAndReady")(function* (
 ): Effect.fn.Return<ServiceDescriptor, ServiceError, ChildProcessSpawner.ChildProcessSpawner | HttpClient.HttpClient> {
   const ready = yield* waitUntilReady({
     home: descriptor.home,
-    base: probeBase("127.0.0.1", descriptor.port),
+    base: gatewayOrigin("127.0.0.1", descriptor.port),
     previousKey
   })
   if (ready) return descriptor
@@ -252,9 +253,6 @@ export const uninstall = Effect.fn("Service.uninstallProgram")(function* (option
   return { deregistered, gateway, removed, home, purged: options.purge }
 })
 
-const probeBase = (host: string, port: number): string =>
-  `http://${host === "0.0.0.0" || host === "::" ? "127.0.0.1" : host}:${port}`
-
 const responds = Effect.fn("Service.responds")((base: string) =>
   HttpClient.get(base).pipe(Effect.timeout(1_000), Effect.match({ onFailure: () => false, onSuccess: () => true }))
 )
@@ -347,7 +345,7 @@ export const startDetachedGateway = Effect.fn("Service.startDetached")(function*
   options: DetachOptions
 ): Effect.fn.Return<DetachedGateway, ServiceError, HttpClient.HttpClient> {
   const home = integrationsHome()
-  const base = probeBase(options.host, options.port)
+  const base = gatewayOrigin(options.host, options.port)
   if (yield* responds(base)) {
     return yield* new ServiceError({
       message: `Something is already listening at ${base}. Stop it, or pass a different --port.`
