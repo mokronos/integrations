@@ -282,7 +282,11 @@ export const ProvisioningLayer = HttpApiBuilder.group(GatewayApi, "provisioning"
       .handle("removeConnection", (request) =>
         Effect.gen(function* () {
           const tenantId = yield* requireTenant
-          return yield* removeConnectionByName(tenantId, request.params["integration"], request.params["name"])
+          return yield* removeConnectionByName(tenantId, {
+            owner: request.query["owner"],
+            integration: request.params["integration"],
+            name: request.params["name"]
+          })
         })
       )
   })

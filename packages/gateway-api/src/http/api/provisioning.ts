@@ -204,8 +204,12 @@ export const ProvisioningGroup = HttpApiGroup.make("provisioning")
   .add(
     HttpApiEndpoint.delete("removeConnection", "/v1/connections/:integration/:name", {
       params: { integration: Schema.String, name: Schema.String },
+      query: {
+        owner: ConnectionOwner.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed("org" as const)))
+      },
       success: Schema.Struct({
         removed: Schema.Literal(true),
+        owner: ConnectionOwner,
         integration: Schema.String,
         connection: Schema.String
       }),

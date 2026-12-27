@@ -21,6 +21,7 @@ import {
   type ApprovalVerdict,
   type ArgumentPattern,
   type AuditOutcome,
+  type Connection,
   type IntegrationSearchKind,
   type ToolSummary,
   type McpSurface,
@@ -138,8 +139,8 @@ export const describeTool = async (tool: Pick<ToolSummary, "integration" | "owne
 export const removeIntegration = async (slug: string) =>
   await run(endpoints.provisioning.removeIntegration({ params: { slug } }))
 
-export const removeConnection = async (input: { readonly integration: string; readonly name: string }) =>
-  await run(endpoints.provisioning.removeConnection({ params: input }))
+export const removeConnection = async ({ owner, integration, name }: Connection) =>
+  await run(endpoints.provisioning.removeConnection({ params: { integration, name }, query: { owner } }))
 
 export const listProfiles = async () => {
   const response = await run(endpoints.administrative.listProfiles())

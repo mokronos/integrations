@@ -47,12 +47,15 @@ interface ExecutedCall {
   readonly input: typeof Schema.Json.Type
 }
 
-const stubConnection = (reference: {
+interface StubConnection {
   readonly integration: string
   readonly name: string
+  readonly owner?: ConnectionOwner
   readonly scope?: string
-}): Connection => ({
-  owner: "user:sebastian",
+}
+
+const stubConnection = (reference: StubConnection): Connection => ({
+  owner: reference.owner ?? "user:sebastian",
   name: ConnectionName.make(reference.name),
   integration: IntegrationSlug.make(reference.integration),
   template: reference.integration,
@@ -87,11 +90,7 @@ const stubIntegrations = (
     readonly fail?: boolean
     /** The catalog's storage breaks under every connection listing. */
     readonly storageFails?: boolean
-    readonly connections?: ReadonlyArray<{
-      readonly integration: string
-      readonly name: string
-      readonly scope?: string
-    }>
+    readonly connections?: ReadonlyArray<StubConnection>
     /** Integrations known to the catalog that offer OAuth, connected or not. */
     readonly oauthIntegrations?: ReadonlyArray<string>
     readonly tools?: ReadonlyArray<{
@@ -135,7 +134,7 @@ const stubIntegrations = (
       catalogReads.push(...tools.map((tool) => tool.address))
       return tools
     })
-  const removed: Array<{ readonly integration: string; readonly name: string }> = []
+  const removed: Array<ConnectionReference> = []
   const forgotten: Array<string> = []
   const renamed: Array<{ readonly slug: string; readonly name: string }> = []
   const polls: Array<{ readonly connection: ConnectionReference; readonly poll: EventPoll }> = []
@@ -197,7 +196,7 @@ const stubIntegrations = (
           : Effect.succeed((behaviour.connections ?? []).map(stubConnection)),
       removeConnection: (reference) =>
         Effect.sync(() => {
-          removed.push({ integration: reference.integration, name: reference.name })
+          removed.push(reference)
         }),
       findIntegration: (slug) =>
         Effect.sync(() =>
@@ -249,11 +248,7 @@ export const setup = Effect.fnUntraced(function* (
     readonly fail?: boolean
     /** The catalog's storage breaks under every connection listing. */
     readonly storageFails?: boolean
-    readonly connections?: ReadonlyArray<{
-      readonly integration: string
-      readonly name: string
-      readonly scope?: string
-    }>
+    readonly connections?: ReadonlyArray<StubConnection>
     readonly tools?: ReadonlyArray<{
       readonly address: string
       readonly name: string

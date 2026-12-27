@@ -15,6 +15,7 @@ import {
 } from "@integragents/contracts"
 import type {
   ApprovalId,
+  ConnectionOwner,
   IntegrationError,
   Json,
   PendingApproval,
@@ -290,22 +291,24 @@ export const startOAuthConnection = Effect.fn("Gateway.startOAuth")(function* (
 
 export const removeConnectionByName = Effect.fn("Gateway.removeConnection")(function* (
   tenantId: TenantId,
-  integration: string,
-  requested: string
+  requested: { readonly owner: ConnectionOwner; readonly integration: string; readonly name: string }
 ) {
   const store = yield* GatewayStoreService
   const integrations = yield* Integrations
-  const connections = yield* capture(integrations.listConnections())
-  const match = connections.find(
-    (connection) =>
-      connection.integration === integration &&
-      (connection.name === requested || normalizeName(connection.name) === normalizeName(requested))
+  const { owner, integration, name } = requested
+  const connections = (yield* capture(integrations.listConnections())).filter(
+    (connection) => connection.integration === integration
   )
+  const owned = connections.filter((connection) => connection.owner === owner)
+  const alike = owned.filter((connection) => normalizeName(connection.name) === normalizeName(name))
+  const match = owned.find((connection) => connection.name === name) ?? (alike.length === 1 ? alike[0] : undefined)
   if (match === undefined) {
-    const known = connections
-      .filter((connection) => connection.integration === integration)
-      .map((connection) => connection.name)
-    return yield* new NotFound({ resource: "connection", id: `${integration}/${requested}`, known })
+    const labelled = (label: string, of: ConnectionOwner) => (of === "org" ? label : `${label} (${of})`)
+    return yield* new NotFound({
+      resource: "connection",
+      id: labelled(`${integration}/${name}`, owner),
+      known: connections.map((connection) => labelled(connection.name, connection.owner))
+    })
   }
   yield* capture(
     integrations.removeConnection({
@@ -321,7 +324,7 @@ export const removeConnectionByName = Effect.fn("Gateway.removeConnection")(func
       connection: connectionRefOf(match.owner, match.integration, match.name)
     })
   )
-  return { removed: true as const, integration, connection: match.name }
+  return { removed: true as const, owner, integration, connection: match.name }
 })
 
 const GatewayNodeSource = Schema.Struct({

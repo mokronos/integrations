@@ -153,8 +153,7 @@ export function IntegrationDetail({ integration }: { readonly integration: Integ
   const invalidate = useInvalidate()
 
   const disconnect = useMutation({
-    mutationFn: (connection: Connection) =>
-      gateway.removeConnection({ integration: integration.slug, name: connection.name }),
+    mutationFn: gateway.removeConnection,
     onSuccess: () => {
       invalidate(keys.integrations, keys.connections, keys.profiles)
       toast.success("Connection removed")
