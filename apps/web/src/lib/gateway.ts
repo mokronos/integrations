@@ -128,11 +128,11 @@ export const provideOAuthClient = async (
 export const listIntegrationSkills = async (slug: string) =>
   await run(endpoints.provisioning.integrationSkills({ params: { slug } }))
 
-export const describeTool = async (tool: Pick<ToolSummary, "integration" | "connection" | "name">) =>
+export const describeTool = async (tool: Pick<ToolSummary, "integration" | "owner" | "connection" | "name">) =>
   await run(
     endpoints.provisioning.describeTool({
       params: { slug: tool.integration, tool: tool.name },
-      query: { connection: tool.connection }
+      query: { owner: tool.owner, connection: tool.connection }
     })
   )
 

@@ -4,6 +4,7 @@ import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api"
 import { IntegrationError, NotImplemented, OAuthClientSubmission, OAuthSessionView } from "@integragents/contracts"
 import {
   Connection,
+  ConnectionOwner,
   Integration,
   IntegrationDiscovery,
   IntegrationSearchKind,
@@ -102,7 +103,7 @@ export const ProvisioningGroup = HttpApiGroup.make("provisioning")
   .add(
     HttpApiEndpoint.get("describeTool", "/v1/integrations/:slug/tools/:tool", {
       params: { slug: Schema.String, tool: Schema.String },
-      query: { connection: Schema.optional(Schema.String) },
+      query: { owner: Schema.optional(ConnectionOwner), connection: Schema.optional(Schema.String) },
       success: Tool,
       error: IntegrationError.members
     }).annotate(RequiredAccess, "provisioning")

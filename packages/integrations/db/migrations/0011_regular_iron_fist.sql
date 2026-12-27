@@ -6,3 +6,5 @@ CREATE TABLE `output_definition` (
 	`schema` text NOT NULL,
 	PRIMARY KEY(`integration`, `owner`, `connection`, `name`)
 );
+--> statement-breakpoint
+ALTER TABLE `tool` ADD `output_shares` integer DEFAULT 0 NOT NULL;

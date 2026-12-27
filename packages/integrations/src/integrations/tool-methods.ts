@@ -47,6 +47,7 @@ export interface ToolFilter {
 export interface ToolTarget {
   readonly integration: IntegrationSlug
   readonly name: string
+  readonly owner?: ConnectionOwner
   readonly connection?: ConnectionName
 }
 
@@ -166,6 +167,7 @@ export const toolMethods = (access: ConnectionAccess) =>
     const addressOf = Effect.fnUntraced(function* (target: ToolTarget) {
       const candidates = yield* store.listToolListings({
         integration: target.integration,
+        ...whenPresent("owner", target.owner),
         ...whenPresent("connection", target.connection)
       })
       const match = candidates.find((candidate) => candidate.name === target.name)

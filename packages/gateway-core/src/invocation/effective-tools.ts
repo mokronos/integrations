@@ -143,8 +143,10 @@ export const listEffectiveTools = Effect.fn("Invocation.listEffectiveTools")(fun
           Effect.catch(() => Effect.succeed(Option.none<ToolAddress>()))
         )
       : Effect.succeed(Option.some(boundToolAddress(entry.connection, entry.tool)))
-  const addressed = yield* Effect.forEach(base, (entry) =>
-    Effect.map(addressOf(entry), (address) => ({ entry, address: Option.getOrUndefined(address) }))
+  const addressed = yield* Effect.forEach(
+    base,
+    (entry) => Effect.map(addressOf(entry), (address) => ({ entry, address: Option.getOrUndefined(address) })),
+    { concurrency: "unbounded" }
   )
   const described = yield* host
     .describeTools(addressed.flatMap(({ address }) => address ?? []))

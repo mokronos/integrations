@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "4ae26f35-0a16-4ea5-86c3-0a80aa3928ef",
+  "id": "a4d4d129-a384-48ed-87ef-66e581738ef5",
   "prevId": "88feffc4-b9a7-440c-8267-d50313a7861b",
   "tables": {
     "connection": {
@@ -869,6 +869,14 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
+        },
+        "output_shares": {
+          "name": "output_shares",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
         },
         "call": {
           "name": "call",

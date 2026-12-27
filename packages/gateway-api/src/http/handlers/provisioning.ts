@@ -99,6 +99,7 @@ export const ProvisioningLayer = HttpApiBuilder.group(GatewayApi, "provisioning"
             integrations.describeTool({
               integration: slug,
               name: request.params["tool"],
+              ...whenPresent("owner", request.query["owner"]),
               ...whenPresentMap("connection", request.query["connection"], (c) => ConnectionName.make(c))
             })
           )

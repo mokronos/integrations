@@ -169,7 +169,13 @@ describe("tools", () => {
         tool("b_note", { ...ref("Note"), $defs: { Author, Note } }),
         tool("c_other_author", { ...ref("Note"), $defs: { Author: otherAuthor, Note } }),
         tool("d_unreferenced", { ...ref("Note"), $defs: { Author, Note, Unused: { type: "null" } } }),
-        tool("e_plain", { type: "string" })
+        tool("e_plain", { type: "string" }),
+        tool("f_undefined", { ...ref("Note") }),
+        tool("g_partly_undefined", { ...ref("Note"), $defs: { Note } }),
+        tool(
+          "h_hostile_name",
+          JSON.parse('{"$ref":"#/$defs/__proto__","$defs":{"__proto__":{"$ref":"#/$defs/__proto__"}}}')
+        )
       ]
       const reference = { owner: "org" as const, integration: notes, name }
       yield* store.replaceTools(reference, tools)
@@ -178,7 +184,8 @@ describe("tools", () => {
       expect(yield* store.findTools(tools.slice(0, 1).map(({ address }) => address))).toEqual(tools.slice(0, 1))
       expect(yield* database.query({ sql: "SELECT name FROM output_definition ORDER BY name" })).toEqual([
         { name: "Author" },
-        { name: "Note" }
+        { name: "Note" },
+        { name: "__proto__" }
       ])
 
       const renamed = [tool("a_author", { ...ref("Author"), $defs: { Author: otherAuthor } })]

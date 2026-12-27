@@ -17,7 +17,7 @@ import {
   whenPresent
 } from "@integragents/contracts"
 import type { Json } from "@integragents/contracts"
-import { completeWith, definitionPointer, shareDefinitions } from "../definitions.ts"
+import { completeWith, shareDefinitions } from "../definitions.ts"
 import { ToolListing } from "../tool.ts"
 import type { Tool as IntegrationTool } from "../tool.ts"
 
@@ -789,13 +789,13 @@ export class CatalogStore extends Context.Service<
         const listing = yield* decodeListingRow(row)
         const inputSchema = yield* parsedColumn(row, "input_schema", listing.address)
         const outputSchema = yield* parsedColumn(row, "output_schema", listing.address)
-        const refers = optionalText(row, "output_schema")?.includes(definitionPointer) === true
+        const shares = number(row, "output_shares") === 1
         return {
           ...listing,
           ...whenPresent("inputSchema", inputSchema),
           ...whenPresent(
             "outputSchema",
-            outputSchema !== undefined && refers ? (yield* completionFor(listing))(outputSchema) : outputSchema
+            outputSchema !== undefined && shares ? (yield* completionFor(listing))(outputSchema) : outputSchema
           )
         }
       })
@@ -861,6 +861,7 @@ export class CatalogStore extends Context.Service<
         tools: ReadonlyArray<IntegrationTool>
       ) => {
         const outputs = shareDefinitions(tools.map((tool) => tool.outputSchema))
+        const output = (index: number) => outputs.schemas[index]
         const params = [connection.owner, connection.integration, connection.name]
         return batch([
           { sql: "DELETE FROM tool WHERE owner = ? AND integration = ? AND connection = ?", params },
@@ -878,7 +879,7 @@ export class CatalogStore extends Context.Service<
           ...insertStatements(
             `tool (address, owner, integration, connection, name, title, description,
                      read_only, destructive, idempotent, open_world, icons, meta,
-                     input_schema, output_schema, call, captured_at)`,
+                     input_schema, output_schema, output_shares, call, captured_at)`,
             tools.map((tool, index) => [
               tool.address,
               tool.owner,
@@ -894,7 +895,8 @@ export class CatalogStore extends Context.Service<
               nullable(tool.icons === undefined ? undefined : JSON.stringify(tool.icons)),
               nullable(tool.meta === undefined ? undefined : JSON.stringify(tool.meta)),
               nullable(tool.inputSchema === undefined ? undefined : JSON.stringify(tool.inputSchema)),
-              nullable(outputs.schemas[index] === undefined ? undefined : JSON.stringify(outputs.schemas[index])),
+              nullable(output(index)?.schema === undefined ? undefined : JSON.stringify(output(index)?.schema)),
+              output(index)?.shares === true ? 1 : 0,
               JSON.stringify(tool.call),
               tool.capturedAt
             ])
