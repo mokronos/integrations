@@ -17,6 +17,7 @@ import {
   newAuditId,
   newProfileId,
   newSubjectId,
+  newTenantId,
   SubjectId,
   ToolName,
   unattributedOrigin
@@ -390,7 +391,7 @@ describe("gateway store", () => {
   it.effect("completes and consumes login handoffs and OAuth state once", () =>
     Effect.gen(function* () {
       const gateway = yield* store
-      const tenant = yield* gateway.createTenant({ name: "OAuth workspace" })
+      const tenant = yield* gateway.createTenant({ id: yield* newTenantId, name: "OAuth workspace" })
       const subject = yield* gateway.createSubject({
         id: yield* newSubjectId,
         tenantId: tenant.id
@@ -570,7 +571,7 @@ describe("gateway store", () => {
   it.effect("keeps tenants blind to each other", () =>
     Effect.gen(function* () {
       const gateway = yield* store
-      const other = yield* gateway.createTenant({ name: "Acme" })
+      const other = yield* gateway.createTenant({ id: yield* newTenantId, name: "Acme" })
       const otherSubject = yield* gateway.createSubject({
         id: yield* newSubjectId,
         tenantId: other.id

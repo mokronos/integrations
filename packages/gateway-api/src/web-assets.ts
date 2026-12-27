@@ -35,14 +35,11 @@ const notBuiltMessage = (directory: string): string =>
   `  ${directory}\n\n` +
   `Build it with: bun run --cwd apps/web build\n`
 
-export interface WebAssetsOptions {
-  readonly directories?: ReadonlyArray<string>
-}
-
-export const createWebAssets = (options: WebAssetsOptions = {}): Effect.Effect<WebAssets> =>
+/** Serves the build in `webDirectory`; without one, that of `INTEGRATIONS_WEB_DIR` or of this checkout. */
+export const createWebAssets = (webDirectory?: string): Effect.Effect<WebAssets> =>
   Effect.gen(function* () {
     const configured = yield* Config.option(Config.String("INTEGRATIONS_WEB_DIR"))
-    const directory = options.directories?.[0] ?? Option.getOrUndefined(configured) ?? webAssetsDirectory()
+    const directory = webDirectory ?? Option.getOrUndefined(configured) ?? webAssetsDirectory()
 
     const fileSystem = yield* FileSystem.FileSystem
     const built = yield* Effect.result(fileSystem.stat(directory))

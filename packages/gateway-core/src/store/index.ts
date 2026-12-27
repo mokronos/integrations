@@ -20,7 +20,7 @@ import { oauthStore } from "./authorization-server.ts"
 import type { OAuthStore } from "./authorization-server.ts"
 import { profileStore } from "./profiles.ts"
 import type { ProfileStore } from "./profiles.ts"
-import { operation, StoreSql } from "./sql.ts"
+import { StoreSql } from "./sql.ts"
 import type { GatewayStoreError, GatewayStoreOptions } from "./sql.ts"
 import { toolSnapshotStore } from "./tool-snapshots.ts"
 import type { ToolSnapshotStore } from "./tool-snapshots.ts"
@@ -63,9 +63,7 @@ export interface GatewayStore
     InvocationKeyStore,
     AuditStore,
     ToolSnapshotStore,
-    AppSessionStore {
-  close(): Effect.Effect<void, GatewayStoreError>
-}
+    AppSessionStore {}
 
 /**
  * The whole store as one service. Its parts stay private to this module, so
@@ -93,9 +91,7 @@ export class GatewayStoreService extends Context.Service<GatewayStoreService, Ga
           ...invocationKeyStore(db),
           ...auditStore(db),
           ...toolSnapshotStore(db),
-          ...appSessionStore(db),
-          // The SqlClient owns the connection; closing it is the scope's business.
-          close: () => operation("close", Effect.void)
+          ...appSessionStore(db)
         }
       })
     ).pipe(Layer.provide(StoreSql.layer(options)))
@@ -119,11 +115,3 @@ const applyPragmas = Effect.fn("GatewayStore.pragmas")(function* () {
   yield* sql.unsafe("PRAGMA journal_mode = WAL")
   yield* sql.unsafe("PRAGMA foreign_keys = ON")
 })
-
-/** The gateway's store on whatever `SqlClient` is in context. */
-export const createGatewayStore = (
-  options: GatewayStoreOptions
-): Effect.Effect<GatewayStore, GatewayStoreError, SqlClient.SqlClient> =>
-  Effect.gen(function* () {
-    return yield* GatewayStoreService
-  }).pipe(Effect.provide(GatewayStoreService.layer(options)))

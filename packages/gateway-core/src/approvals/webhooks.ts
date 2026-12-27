@@ -1,9 +1,9 @@
-import { createHmac, timingSafeEqual } from "node:crypto"
+import { createHmac } from "node:crypto"
 import { DateTime, Duration, Effect, Random, Schema } from "effect"
 import type { Cause } from "effect"
 import { FetchHttpClient, HttpBody, HttpClient, HttpClientResponse } from "effect/http"
 import type { HttpClientError } from "effect/http"
-import { utf8Bytes, whenPresent, whenPresentMap } from "@integragents/contracts"
+import { whenPresent, whenPresentMap } from "@integragents/contracts"
 import type { ApprovalDeliveryId } from "../domain.ts"
 import type { ApprovalDeliveryStore } from "../store/index.ts"
 
@@ -52,23 +52,14 @@ export type ApprovalWebhookEvent = typeof ApprovalWebhookEvent.Type
 export const approvalWebhookSignature = (secret: string, timestamp: string, body: string): string =>
   `v1=${createHmac("sha256", secret).update(`${timestamp}.${body}`).digest("hex")}`
 
-export const verifyApprovalWebhookSignature = (input: {
-  readonly secret: string
-  readonly timestamp: string
-  readonly body: string
-  readonly signature: string
-}): boolean => {
-  const expected = utf8Bytes(approvalWebhookSignature(input.secret, input.timestamp, input.body))
-  const presented = utf8Bytes(input.signature)
-  return expected.length === presented.length && timingSafeEqual(expected, presented)
-}
-
 const deliveryProblem = (error: HttpClientError.HttpClientError | Cause.TimeoutError): string => {
   if (error._tag === "TimeoutError") return "timed out"
   return error.reason._tag === "StatusCodeError"
     ? `answered HTTP ${error.reason.response.status}`
     : "could not be reached"
 }
+
+const deliveriesPerSweep = 25
 
 /** A delivery that has failed this many times is given up on. */
 const deliveryAttemptLimit = 8
@@ -102,11 +93,8 @@ const untraced = Effect.withTracerEnabled(false)
 export const deliverDueApprovalNotifications = Effect.fn("Approval.deliverDueNotifications")(function* (input: {
   readonly store: ApprovalDeliveryStore
   readonly dashboardUrl?: string
-  readonly limit?: number
-  readonly now?: Date
 }) {
-  const at = input.now ?? (yield* DateTime.nowAsDate)
-  const limit = input.limit ?? 25
+  const at = yield* DateTime.nowAsDate
   const client = yield* HttpClient.HttpClient
   const timestamp = Math.floor(at.getTime() / 1_000).toString()
 
@@ -159,7 +147,7 @@ export const deliverDueApprovalNotifications = Effect.fn("Approval.deliverDueNot
       })
     )
 
-  const pending = yield* untraced(input.store.claimDueApprovalDeliveries(at, limit))
+  const pending = yield* untraced(input.store.claimDueApprovalDeliveries(at, deliveriesPerSweep))
   yield* Effect.forEach(
     pending,
     (job) => {
@@ -185,7 +173,7 @@ export const deliverDueApprovalNotifications = Effect.fn("Approval.deliverDueNot
     { concurrency: 5, discard: true }
   )
 
-  const decided = yield* untraced(input.store.claimDueApprovalDecisionDeliveries(at, limit))
+  const decided = yield* untraced(input.store.claimDueApprovalDecisionDeliveries(at, deliveriesPerSweep))
   yield* Effect.forEach(
     decided,
     (job) => {

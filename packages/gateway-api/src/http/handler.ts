@@ -77,7 +77,6 @@ export interface GatewayHandlerOptions extends GatewaySettings {
   readonly sessions?: SignInPolicy
   readonly rateLimits?: RateLimits
   readonly maxBodyBytes?: number
-  readonly maxUploadBytes?: number
   readonly webAssets?: WebAssets
   /** Gzips the JSON answers to reads. Leave it off behind an edge that compresses by itself. */
   readonly compressJson?: boolean
@@ -175,7 +174,7 @@ export const gatewayAppLayer = (options: GatewayHandlerOptions) => {
     services,
     Layer.succeed(GatewayConfig, options),
     options.sessions === undefined ? SessionPolicy.closed : Layer.succeed(SessionPolicy, options.sessions),
-    ControlPlaneAssets.layerOf(options.webAssets)
+    Layer.succeed(ControlPlaneAssets, { assets: options.webAssets })
   )
 
   const groups = Layer.mergeAll(
@@ -198,7 +197,7 @@ export const gatewayAppLayer = (options: GatewayHandlerOptions) => {
   )
   const limits = {
     request: options.maxBodyBytes ?? defaultMaxBodyBytes,
-    upload: options.maxUploadBytes ?? defaultMaxUploadBytes
+    upload: defaultMaxUploadBytes
   }
   const base = failureLayer(limits).pipe(
     Layer.provideMerge(bodyLimitLayer(limits)),

@@ -2,14 +2,15 @@ import { randomBytes } from "node:crypto"
 import path from "node:path"
 import { Clock, Context, Effect, FileSystem, Layer, Scope } from "effect"
 import { SqlClient } from "effect/sql"
-import { temporaryDirectory } from "@integragents/contracts/test-fixtures"
+import { temporaryDirectory, testServices } from "@integragents/contracts/test-fixtures"
 import {
   Alias,
   createEncryption,
-  createGatewayStore,
   defaultTenantId,
+  GatewayStoreService,
   libsqlLayer,
   newApprovalId,
+  sqlOAuthSessionStore,
   ToolName,
   unattributedOrigin
 } from "../src/index.ts"
@@ -30,13 +31,24 @@ export const openStore = (directory: string): Effect.Effect<GatewayStore, never,
 
 /** A store on a database already open, as a host reopening its own tables. */
 export const storeOn = (sql: SqlClient.SqlClient): Effect.Effect<GatewayStore> =>
-  Effect.orDie(createGatewayStore({ encryption: testEncryption }).pipe(Effect.provideService(SqlClient.SqlClient, sql)))
+  GatewayStoreService.pipe(
+    Effect.provide(GatewayStoreService.layer({ encryption: testEncryption })),
+    Effect.provideService(SqlClient.SqlClient, sql),
+    Effect.orDie
+  )
 
 /** A store on its own database, closed when the test's scope ends. */
 export const gatewayStore = (
   prefix = "gateway-"
 ): Effect.Effect<GatewayStore, never, FileSystem.FileSystem | Scope.Scope> =>
   Effect.flatMap(temporaryDirectory(prefix), openStore)
+
+/** Where OAuth sessions are kept, in a database of its own. */
+export const oauthSessionStore = Effect.gen(function* () {
+  const sql = yield* openDatabase(yield* temporaryDirectory("gateway-oauth-"))
+  yield* storeOn(sql)
+  return sqlOAuthSessionStore(sql)
+}).pipe(Effect.provide(testServices))
 
 /** A held call, waiting for a day unless the test says otherwise. */
 export const freezeCall = Effect.fnUntraced(function* (

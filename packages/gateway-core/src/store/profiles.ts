@@ -109,7 +109,7 @@ export interface ProfileStore {
     readonly name: string
     readonly hash: ApiKeyHash
     readonly subjectId?: SubjectId
-  }): Effect.Effect<ApiKey, GatewayStoreError>
+  }): Effect.Effect<void, GatewayStoreError>
   listApiKeys(profileId: ProfileId): Effect.Effect<ReadonlyArray<ApiKey>, GatewayStoreError>
   findApiKeyByHash(
     hash: ApiKeyHash
@@ -444,10 +444,6 @@ export const profileStore = (db: StoreQueries): ProfileStore => {
             `INSERT INTO gateway_api_key (id, profile_id, name, hash, subject_id, created_at, last_used_at, revoked_at)
          VALUES (?, ?, ?, ?, ?, ?, NULL, NULL)`,
             [input.id, input.profileId, input.name, input.hash, input.subjectId ?? null, yield* now]
-          )
-          return yield* stored(
-            db.one(ApiKeyRow, "SELECT * FROM gateway_api_key WHERE id = ?", [input.id]),
-            `API key ${input.id}`
           )
         })
       ),

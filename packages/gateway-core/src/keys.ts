@@ -7,7 +7,6 @@ import {
   AppSessionId,
   ApiKeyId,
   ApprovalId,
-  ApprovalDeliveryId,
   ApprovalDestinationId,
   AuditId,
   ProfileId,
@@ -81,10 +80,6 @@ export const newApprovalId: Effect.Effect<ApprovalId, never, CryptoServices> = E
 export const newApprovalDestinationId: Effect.Effect<ApprovalDestinationId, never, CryptoServices> = Effect.map(
   uuid,
   ApprovalDestinationId.make
-)
-export const newApprovalDeliveryId: Effect.Effect<ApprovalDeliveryId, never, CryptoServices> = Effect.map(
-  uuid,
-  ApprovalDeliveryId.make
 )
 export const newAuditId: Effect.Effect<AuditId, never, CryptoServices> = Effect.map(uuid, AuditId.make)
 /** Unguessable, since the link a person opens names it. */

@@ -17,8 +17,6 @@ export const idleOAuthSessions: OAuthSessions = {
   provideClient: () => Effect.sync((): undefined => undefined),
   get: () => Effect.sync((): undefined => undefined),
   latest: () => Effect.succeed(undefined),
-  authorizeByState: () => Effect.sync((): undefined => undefined),
-  captureTools: (session) => Effect.succeed(session),
   completeByState: () => Effect.sync((): undefined => undefined),
   stop: () => Effect.void
 }

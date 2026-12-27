@@ -1,6 +1,5 @@
 import {
   defaultArgumentRetentionDays,
-  defaultGatewayPort,
   defaultTenantId,
   gatewayCoreLayer,
   GatewayStoreError,
@@ -11,14 +10,19 @@ import {
   GatewayEvents,
   OAuthFlowSessions,
   catalogProfileTools,
-  resolveEncryption,
-  writeGatewayConfig,
-  writeOperatorGatewayConfig
+  resolveEncryption
 } from "@integragents/gateway-core"
 import type { Encryption, GatewayCoreServices, GatewayStore } from "@integragents/gateway-core"
 import type { GoogleIdentityOAuth } from "@integragents/gateway-core"
 import { whenPresent, type CryptoServices } from "@integragents/contracts"
-import { gatewayOrigin } from "@integragents/contracts/gateway-config"
+import {
+  defaultGatewayPort,
+  gatewayOrigin,
+  integrationsHome,
+  traceFilePath,
+  writeGatewayConfig,
+  writeOperatorGatewayConfig
+} from "@integragents/contracts/gateway-config"
 import { webCryptoLayer } from "@integragents/contracts"
 import { BlobStore, Egress, Integrations } from "@integragents/integrations"
 import type { Connect, StorageError, UrlPolicy } from "@integragents/integrations"
@@ -31,7 +35,6 @@ import { createGatewayHandler } from "./http/handler.ts"
 import type { GatewayHandle, GatewayHandlerOptions, GatewayRequestContext } from "./http/handler.ts"
 import type { RateLimits } from "./http/authority.ts"
 import { authorizeInBrowser } from "./connection-oauth-browser.ts"
-import { integrationsHome, traceFilePath } from "./paths.ts"
 import { createWebAssets } from "./web-assets.ts"
 import { defaultRateLimitPerMinute, gatewayEnvironment } from "./config.ts"
 import { makeTelemetry } from "@integragents/observability"
@@ -68,17 +71,9 @@ export interface GatewayServiceOptions {
   /** Where uploaded and oversized response bodies live. Defaults to files under `home`. */
   readonly blobs?: Layer.Layer<BlobStore, never, SqlClient.SqlClient>
   readonly home?: string
-  readonly migrate?: boolean
   readonly maintenance?: boolean
-  readonly retentionDays?: number
-  readonly registryUrl?: string
-  readonly publicUrl?: string
-  readonly googleIdentity?: Pick<GoogleIdentityOAuth, "clientId" | "clientSecret">
   readonly localCallbackOrigin?: string
   readonly secureCookies?: boolean
-  readonly allowSignup?: boolean
-  readonly rateLimitPerMinute?: number
-  readonly maxBodyBytes?: number
   /** Where finished spans are appended. Without one they only leave over OTLP, when configured. */
   readonly traceFile?: string
   /** Names this build of the host, so a start by the same build keeps the OpenAPI tools it compiled before. */
@@ -138,7 +133,7 @@ const buildCoreWith = async (options: GatewayServiceOptions, telemetry: Telemetr
       ...whenPresent("keyFile", options.masterKeyFile === false ? undefined : `${home}/gateway.key`)
     }))
   const resolvePublicUrl = (): string | undefined =>
-    options.publicUrl ?? Option.getOrUndefined(environment.publicUrl) ?? options.localCallbackOrigin
+    Option.getOrUndefined(environment.publicUrl) ?? options.localCallbackOrigin
   const egress = Egress.layer(environment.urlPolicy, options.connect(environment.urlPolicy))
 
   const runtime = ManagedRuntime.make(
@@ -147,7 +142,6 @@ const buildCoreWith = async (options: GatewayServiceOptions, telemetry: Telemetr
       blobs: options.blobs ?? BlobStore.fileLayer(home),
       publicUrlOf: resolvePublicUrl,
       authorizeLocally: authorizeInBrowser,
-      ...whenPresent("migrate", options.migrate),
       ...whenPresent("maintenance", options.maintenance),
       ...whenPresent("build", options.build)
     }).pipe(
@@ -163,16 +157,14 @@ const buildCoreWith = async (options: GatewayServiceOptions, telemetry: Telemetr
   }
   const store = Context.get(services, GatewayStoreService)
 
-  const googleClientId = options.googleIdentity?.clientId ?? Option.getOrUndefined(environment.googleClientId)
-  const googleClientSecret =
-    options.googleIdentity?.clientSecret ?? Option.getOrUndefined(environment.googleClientSecret)
+  const googleClientId = Option.getOrUndefined(environment.googleClientId)
+  const googleClientSecret = Option.getOrUndefined(environment.googleClientSecret)
   const googleIdentity: GoogleIdentityOAuth | undefined =
     googleClientId === undefined || googleClientSecret === undefined
       ? undefined
       : { clientId: googleClientId, clientSecret: googleClientSecret, publicUrlOf: resolvePublicUrl }
 
-  const perMinute =
-    options.rateLimitPerMinute ?? Option.getOrElse(environment.rateLimitPerMinute, () => defaultRateLimitPerMinute)
+  const perMinute = Option.getOrElse(environment.rateLimitPerMinute, () => defaultRateLimitPerMinute)
   const rateLimits: RateLimits = {
     principalPerMinute: perMinute,
     addressPerMinute: Math.max(20, Math.floor(perMinute / 5))
@@ -195,19 +187,18 @@ const buildCoreWith = async (options: GatewayServiceOptions, telemetry: Telemetr
       oauth: Context.get(services, OAuthFlowSessions),
       events: Context.get(services, GatewayEvents),
       httpClient: egress,
-      retentionDays: options.retentionDays ?? defaultArgumentRetentionDays,
+      retentionDays: defaultArgumentRetentionDays,
       oauthCallbackUrl: withOrigin("/v1/oauth/callback"),
       mcpUrl: withOrigin("/mcp"),
       dashboardUrl: resolvePublicUrl,
       rateLimits,
       telemetry: telemetry.layer,
-      ...whenPresent("maxBodyBytes", options.maxBodyBytes),
       sessions: {
-        signupOpen: () => signupOpen(store, options.allowSignup ?? environment.allowSignup),
+        signupOpen: () => signupOpen(store, environment.allowSignup),
         secureCookies: options.secureCookies ?? false,
         ...whenPresent("google", googleIdentity)
       },
-      ...whenPresent("registryUrl", options.registryUrl ?? Option.getOrUndefined(environment.registryUrl))
+      ...whenPresent("registryUrl", Option.getOrUndefined(environment.registryUrl))
     }
   }
 }
@@ -247,8 +238,6 @@ export interface ServeOptions {
   readonly port?: number
   readonly hostname?: string
   readonly home?: string
-  readonly registryUrl?: string
-  readonly publicUrl?: string
   readonly web?: boolean
   readonly webDirectory?: string
   readonly build?: string
@@ -278,14 +267,7 @@ export const serveGateway = async (options: ServeOptions): Promise<RunningGatewa
   })
 
   try {
-    const web =
-      options.web === false
-        ? undefined
-        : await Effect.runPromise(
-            createWebAssets({
-              ...whenPresent("directories", options.webDirectory === undefined ? undefined : [options.webDirectory])
-            })
-          )
+    const web = options.web === false ? undefined : await Effect.runPromise(createWebAssets(options.webDirectory))
 
     let localSecret: string | undefined
 

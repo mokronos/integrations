@@ -9,9 +9,9 @@ import {
   OAuthSecretHash,
   sha256Hex
 } from "@integragents/gateway-core"
-import { InvalidInput, NotFound, NotImplemented, profileActsFor } from "@integragents/contracts"
+import { Forbidden, InvalidInput, NotFound, NotImplemented, profileActsFor } from "@integragents/contracts"
 import { GatewayApi } from "../api.ts"
-import { Forbidden, Identity } from "../identity.ts"
+import { Identity } from "../identity.ts"
 import { mcpOAuthIssuer } from "../authorization-server.ts"
 import { capture } from "../observability.ts"
 import { GatewayConfig } from "../services.ts"

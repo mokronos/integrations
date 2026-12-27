@@ -86,12 +86,11 @@ export const runMaintenance = Effect.fn("Maintenance.run")(function* (
   return swept
 })
 
-/** Sweeps forever on the interval; a failed sweep is logged and the next one still runs. */
+/** Sweeps every minute, forever; a failed sweep is logged and the next one still runs. */
 export const maintenanceLoop = <E, R>(
   store: GatewayStore,
   blobs: BlobStore["Service"],
   options: MaintenanceOptions & {
-    readonly interval?: Schedule.Schedule<unknown>
     readonly afterSweep: Effect.Effect<void, E, R>
   }
 ): Effect.Effect<never, never, R | CryptoServices> =>
@@ -102,6 +101,6 @@ export const maintenanceLoop = <E, R>(
         Effect.annotateLogs({ operation: "Maintenance.sweep" })
       )
     ),
-    Effect.repeat(options.interval ?? Schedule.spaced("1 minute")),
+    Effect.repeat(Schedule.spaced("1 minute")),
     Effect.andThen(Effect.never)
   )

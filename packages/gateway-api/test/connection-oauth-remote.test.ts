@@ -5,7 +5,7 @@ import type { Context } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { ConnectionName, IntegrationSlug, whenPresent } from "@integragents/contracts"
 import { idleOAuthSessions, stubIntegrationsContext } from "./stubs.ts"
-import { gatewayStore, testServices } from "./fixtures.ts"
+import { gatewayStore, oauthSessionStore, testServices } from "./fixtures.ts"
 import { AuthTemplateSlug, OAuthClientSlug, OAuthError, OAuthState } from "@integragents/integrations"
 import type { OAuthClientRecord } from "@integragents/integrations"
 import type { OAuthOperations, OAuthSession } from "@integragents/gateway-core"
@@ -123,10 +123,13 @@ describe("remote oauth flows", () => {
       readonly onConnected?: (session: OAuthSession) => Effect.Effect<void>
     } = {}
   ) =>
-    createOAuthSessions(fake.host, {
-      publicUrl: "https://gw.example.com",
-      ...whenPresent("onConnected", options.onConnected)
-    })
+    Effect.map(oauthSessionStore, (store) =>
+      createOAuthSessions(fake.host, {
+        store,
+        publicUrlOf: () => "https://gw.example.com",
+        ...whenPresent("onConnected", options.onConnected)
+      })
+    )
 
   const startGoogle = { integration: "google", connection: "default", authMethod: oauthMethod }
 
@@ -155,7 +158,7 @@ describe("remote oauth flows", () => {
     Effect.gen(function* () {
       const fake = fakeAuth()
 
-      const session = yield* remote(fake).start(startManual)
+      const session = yield* (yield* remote(fake)).start(startManual)
 
       expect(session.state.status).toBe("needs-client")
       if (session.state.status !== "needs-client") return
@@ -168,7 +171,7 @@ describe("remote oauth flows", () => {
   it.effect("resumes a parked session once a human supplies the client", () =>
     Effect.gen(function* () {
       const fake = fakeAuth()
-      const sessions = remote(fake)
+      const sessions = yield* remote(fake)
       const parked = yield* sessions.start(startManual)
 
       const resumed = yield* sessions.provideClient(parked.id, {
@@ -185,7 +188,7 @@ describe("remote oauth flows", () => {
   it.effect("keeps the client secret out of the stored session", () =>
     Effect.gen(function* () {
       const fake = fakeAuth()
-      const sessions = remote(fake)
+      const sessions = yield* remote(fake)
       const parked = yield* sessions.start(startManual)
 
       yield* sessions.provideClient(parked.id, {
@@ -201,7 +204,7 @@ describe("remote oauth flows", () => {
   it.effect("ignores a client for a session that is not waiting for one", () =>
     Effect.gen(function* () {
       const fake = fakeAuth()
-      const sessions = remote(fake)
+      const sessions = yield* remote(fake)
       const pending = yield* sessions.start(startGoogle)
 
       const resumed = yield* sessions.provideClient(pending.id, { clientId: "too-late" })
@@ -214,7 +217,7 @@ describe("remote oauth flows", () => {
     Effect.gen(function* () {
       const fake = fakeAuth({ storedClient })
 
-      const session = yield* remote(fake).start(startManual)
+      const session = yield* (yield* remote(fake)).start(startManual)
 
       expect(session.state.status).toBe("pending")
       expect(fake.record.createdClientId).toBeUndefined()
@@ -225,7 +228,7 @@ describe("remote oauth flows", () => {
     Effect.gen(function* () {
       const fake = fakeAuth()
 
-      const session = yield* remote(fake).start(startGoogle)
+      const session = yield* (yield* remote(fake)).start(startGoogle)
 
       expect(fake.record.redirectUri).toBe("https://gw.example.com/v1/oauth/callback")
       expect(session.state.status).toBe("pending")
@@ -238,7 +241,7 @@ describe("remote oauth flows", () => {
     Effect.gen(function* () {
       const fake = fakeAuth()
       const completed: Array<string> = []
-      const sessions = remote(fake, {
+      const sessions = yield* remote(fake, {
         onConnected: (session) => Effect.sync(() => void completed.push(session.id))
       })
       yield* sessions.start(startGoogle)
@@ -270,7 +273,7 @@ describe("remote oauth flows", () => {
   it.effect("tells the host that a completed connection is new, so its tools can join the profiles", () =>
     Effect.gen(function* () {
       const announced: Array<boolean | undefined> = []
-      const sessions = remote(fakeAuth(), {
+      const sessions = yield* remote(fakeAuth(), {
         onConnected: (session) => Effect.sync(() => void announced.push(session.request.newConnection))
       })
       yield* sessions.start({
@@ -289,7 +292,7 @@ describe("remote oauth flows", () => {
 
   it.effect("records the failure on the session when the exchange is refused", () =>
     Effect.gen(function* () {
-      const sessions = remote(fakeAuth({ completeFails: true }))
+      const sessions = yield* remote(fakeAuth({ completeFails: true }))
       yield* sessions.start(startGoogle)
 
       const failed = yield* sessions.completeByState(
@@ -306,7 +309,10 @@ describe("remote oauth flows", () => {
   it.effect("local mode still owns an ephemeral listener and needs no public URL", () =>
     Effect.gen(function* () {
       const fake = fakeAuth()
-      const sessions = createOAuthSessions(fake.host, { authorizeLocally: authorizeInBrowser })
+      const sessions = createOAuthSessions(fake.host, {
+        store: yield* oauthSessionStore,
+        authorizeLocally: authorizeInBrowser
+      })
 
       const session = yield* sessions.start(startGoogle)
 

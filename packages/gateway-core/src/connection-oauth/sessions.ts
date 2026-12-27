@@ -41,8 +41,6 @@ export type OAuthSession = {
   readonly id: string
   readonly integration: string
   readonly connection: string
-  readonly bindingTenant?: TenantId
-  readonly subject?: SubjectId
   readonly request: OAuthSessionRequest
   readonly state: OAuthSessionState
 }
@@ -113,8 +111,6 @@ const sessionOf = (row: typeof StoredSessionRow.Type): OAuthSession => ({
   integration: row.integration,
   connection: row.connection_name,
   request: row.request_json,
-  ...whenPresent("bindingTenant", row.request_json.bindingTenant),
-  ...whenPresent("subject", row.request_json.subject),
   state: row.status_json
 })
 
@@ -233,24 +229,19 @@ export interface OAuthSessions {
   get(id: string): Effect.Effect<OAuthSession | undefined, OAuthSessionError>
   latest(wanted: RequestedConnection): Effect.Effect<OAuthSession | undefined, OAuthSessionError>
   /**
-   * Authorizes the connection `state` belongs to with every parameter its callback carried. A session that comes back
-   * `connected` has no tools yet: `captureTools` reads them, for which nobody has to wait.
+   * Authorizes the connection `state` belongs to with every parameter its callback carried, then reads its tools and
+   * gives them to the profiles that take new ones.
    */
-  authorizeByState(state: string, callback: URLSearchParams): Effect.Effect<OAuthSession | undefined, OAuthSessionError>
-  /** Reads the tools of a session's connection and gives them to the profiles that take new ones. */
-  captureTools(session: OAuthSession): Effect.Effect<OAuthSession, OAuthSessionError>
-  /** `authorizeByState` and `captureTools` together. */
   completeByState(state: string, callback: URLSearchParams): Effect.Effect<OAuthSession | undefined, OAuthSessionError>
   stop(): Effect.Effect<void>
 }
 
 export interface OAuthSessionsOptions {
-  readonly publicUrl?: string
   readonly publicUrlOf?: () => string | undefined
   /** Whether authorization servers can fetch the client metadata document at the public URL; on when absent. */
   readonly clientMetadataDocument?: boolean
   readonly authorizeLocally?: LocalAuthorizer
-  readonly store?: OAuthSessionStore
+  readonly store: OAuthSessionStore
   readonly onConnected?: (session: OAuthSession) => Effect.Effect<void, OAuthSessionError>
 }
 
@@ -260,38 +251,11 @@ const setupUrl = (publicUrl: string, session: string): string => {
   return url.toString()
 }
 
-const inMemoryStore = (): OAuthSessionStore & { clear(): void } => {
-  const sessions = new Map<string, OAuthSession>()
-  const flowsByState = new Map<string, string>()
-  return {
-    put: (session) =>
-      Effect.sync(() => {
-        sessions.set(session.id, session)
-      }),
-    get: (id) => Effect.sync(() => sessions.get(id)),
-    latest: (wanted) => Effect.sync(() => [...sessions.values()].findLast(asksFor(wanted))),
-    putState: (state, sessionId) =>
-      Effect.sync(() => {
-        flowsByState.set(state, sessionId)
-      }),
-    findState: (state) => Effect.sync(() => flowsByState.get(state)),
-    deleteState: (state) =>
-      Effect.sync(() => {
-        flowsByState.delete(state)
-      }),
-    clear: () => {
-      sessions.clear()
-      flowsByState.clear()
-    }
-  }
-}
-
 export const createOAuthSessions = (
   host: Context.Context<OAuthOperations>,
-  options: OAuthSessionsOptions = {}
+  options: OAuthSessionsOptions
 ): OAuthSessions => {
-  const memory = inMemoryStore()
-  const store: OAuthSessionStore = options.store ?? memory
+  const store = options.store
   let stopped = false
 
   let flowScopeCell: Scope.Closeable | undefined
@@ -318,14 +282,12 @@ export const createOAuthSessions = (
     input: OAuthSessionRequest,
     client: { readonly clientId?: string; readonly clientSecret?: string }
   ): Effect.fn.Return<OAuthSession, OAuthSessionError | OAuthFlowError> {
-    const publicUrl = options.publicUrlOf?.() ?? options.publicUrl
+    const publicUrl = options.publicUrlOf?.()
     const base = {
       id,
       integration: input.integration,
       connection: input.connection,
-      request: input,
-      ...whenPresent("bindingTenant", input.bindingTenant),
-      ...whenPresent("subject", input.subject)
+      request: input
     }
     const owner = input.subject === undefined ? {} : { owner: userOwner(input.subject) }
 
@@ -423,7 +385,7 @@ export const createOAuthSessions = (
     return session
   })
 
-  const authorizeByState = Effect.fn("OAuthSession.authorizeByState")(function* (
+  const completeByState = Effect.fn("OAuthSession.completeByState")(function* (
     state: string,
     callback: URLSearchParams
   ): Effect.fn.Return<OAuthSession | undefined, OAuthSessionError> {
@@ -440,16 +402,11 @@ export const createOAuthSessions = (
         ? { status: "connected", connection: result.success }
         : yield* failedState(result.failure, session.integration)
     )
-    return yield* store.get(id)
-  })
-
-  const captureTools = Effect.fn("OAuthSession.captureTools")(function* (
-    session: OAuthSession
-  ): Effect.fn.Return<OAuthSession, OAuthSessionError> {
-    if (session.state.status !== "connected") return session
-    const connection = yield* captureConnectedTools(session.state.connection).pipe(Effect.provide(host))
-    const captured: OAuthSession = { ...session, state: { status: "connected", connection } }
-    if (connection !== session.state.connection) yield* store.put(captured)
+    const settled = yield* store.get(id)
+    if (settled?.state.status !== "connected") return settled
+    const connection = yield* captureConnectedTools(settled.state.connection).pipe(Effect.provide(host))
+    const captured: OAuthSession = { ...settled, state: { status: "connected", connection } }
+    if (connection !== settled.state.connection) yield* store.put(captured)
     if (options.onConnected !== undefined) yield* options.onConnected(captured)
     return captured
   })
@@ -494,13 +451,7 @@ export const createOAuthSessions = (
     get: (id) => store.get(id),
     latest: (wanted) => store.latest(wanted),
 
-    authorizeByState,
-    captureTools,
-
-    completeByState: Effect.fn("OAuthSession.completeByState")(function* (state, callback) {
-      const session = yield* authorizeByState(state, callback)
-      return session === undefined ? undefined : yield* captureTools(session)
-    }),
+    completeByState,
 
     stop: () =>
       Effect.gen(function* () {
@@ -510,7 +461,6 @@ export const createOAuthSessions = (
           flowScopeCell = undefined
           yield* Scope.close(closing, Exit.void)
         }
-        if (options.store === undefined) memory.clear()
       })
   }
 }

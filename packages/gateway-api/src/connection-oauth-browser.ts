@@ -28,7 +28,6 @@ const callbackRefusal = (params: URLSearchParams) =>
 
 export const authorizeInBrowser = Effect.fn("OAuth.authorizeInBrowser")(function* (
   input: AuthorizationRequest & {
-    readonly open?: (url: string) => void | Promise<void>
     readonly onAuthorizationUrl?: (url: string) => void
   }
 ): Effect.fn.Return<Connection, OAuthFlowError, Scope.Scope | OAuthOperations> {
@@ -92,21 +91,6 @@ export const authorizeInBrowser = Effect.fn("OAuth.authorizeInBrowser")(function
 
   expectedState = prepared.state
   input.onAuthorizationUrl?.(prepared.authorizationUrl)
-  if (input.open !== undefined) {
-    const open = input.open
-    yield* oauthStep(
-      "start",
-      "Could not open the authorization URL",
-      Effect.tryPromise({
-        try: async () => {
-          await open(prepared.authorizationUrl)
-        },
-        catch: (cause) => ({
-          message: cause instanceof Error ? cause.message : String(cause)
-        })
-      })
-    )
-  }
 
   const callback = yield* Deferred.await(arrived).pipe(
     Effect.timeoutOrElse({

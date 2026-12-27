@@ -1,6 +1,6 @@
 import { Context, Duration, Effect, Layer, Option, Result } from "effect"
 import { RateLimiter } from "effect/persistence"
-import { HttpEffect, HttpServerRequest, HttpServerResponse } from "effect/http"
+import { Cookies, HttpEffect, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { Authority } from "./middleware.ts"
 import {
   authenticateKey,
@@ -12,23 +12,16 @@ import {
 import { SessionTokenHash } from "@integragents/gateway-core"
 import { hashSessionToken } from "@integragents/gateway-core"
 import {
+  Forbidden,
   GatewayIncompatible,
   gatewayProtocolVersion,
   protocolVersionHeader,
+  Unauthorized,
   webCryptoLayer,
   type CryptoServices
 } from "@integragents/contracts"
 import type { GatewayStore } from "@integragents/gateway-core"
-import {
-  Identity,
-  Forbidden,
-  RequiredAccess,
-  Unauthorized,
-  Unmetered,
-  rateLimitedResponse,
-  refusedKey,
-  requiredCapability
-} from "./identity.ts"
+import { Identity, RequiredAccess, Unmetered, rateLimitedResponse, refusedKey, requiredCapability } from "./identity.ts"
 import type { Access, Principal } from "./identity.ts"
 
 import { capture } from "./observability.ts"
@@ -37,18 +30,11 @@ import { GatewayConfig } from "./services.ts"
 
 const sessionCookieName = "integrations_session"
 
-export const readSessionCookieValue = (header: string | undefined): Option.Option<string> => {
-  if (header === undefined) return Option.none()
-  for (const part of header.split(";")) {
-    const equals = part.indexOf("=")
-    if (equals === -1) continue
-    if (part.slice(0, equals).trim() === sessionCookieName) {
-      const value = part.slice(equals + 1).trim()
-      return value.length === 0 ? Option.none() : Option.some(value)
-    }
-  }
-  return Option.none()
-}
+/** What the session cookie holds; a cookie cleared to an empty value is none at all. */
+const presentedSession = (headers: Readonly<Record<string, string>>): Option.Option<string> =>
+  Option.fromNullishOr(Cookies.parseHeader(headers["cookie"] ?? "")[sessionCookieName]).pipe(
+    Option.filter((token) => token.length > 0)
+  )
 
 const sessionCookieOptions = (options: { readonly maxAgeSeconds: number; readonly secure: boolean }) =>
   ({
@@ -166,7 +152,7 @@ const resolvePrincipal = Effect.fn("Authority.resolvePrincipal")(function* (
     } satisfies Principal
   }
 
-  const token = readSessionCookieValue(headers["cookie"])
+  const token = presentedSession(headers)
   if (Option.isSome(token)) {
     const session = yield* capture(
       options.store.findLiveSession(SessionTokenHash.make(yield* hashSessionToken(token.value)))

@@ -15,6 +15,7 @@ import type { GatewayStore, PasswordHash } from "@integragents/gateway-core"
 import { GatewayStoreService } from "@integragents/gateway-core"
 import {
   AlreadyExists,
+  Forbidden,
   InvalidCredentials,
   LoginHandoffFailed,
   NotImplemented,
@@ -26,7 +27,7 @@ import {
 import { GatewayApi } from "../api.ts"
 import { browserPageResponse } from "../browser-page.ts"
 import { clearSessionCookie, setSessionCookie } from "../authority.ts"
-import { Forbidden, Identity } from "../identity.ts"
+import { Identity } from "../identity.ts"
 import type { SignInPolicy } from "../services.ts"
 import { SessionPolicy } from "../services.ts"
 import { capture, currentTraceId } from "../observability.ts"
@@ -86,19 +87,18 @@ export const AuthLayer = HttpApiBuilder.group(GatewayApi, "auth", (handlers) =>
   Effect.gen(function* () {
     const store = yield* GatewayStoreService
     const sessions = yield* SessionPolicy
-    const ttlHours = sessions.sessionTtlHours ?? defaultSessionTtlHours
     const secureCookies = sessions.secureCookies
 
     const issueSession = Effect.fnUntraced(function* (subjectId: SubjectId, tenantId: TenantId) {
       const token = yield* generateSessionToken
-      const expiresAt = DateTime.toDateUtc(DateTime.addDuration(yield* DateTime.now, Duration.hours(ttlHours)))
+      const expiresAt = DateTime.toDateUtc(DateTime.addDuration(yield* DateTime.now, sessionTtl))
       yield* capture(store.createSession({ tokenHash: token.hash, subjectId, tenantId, expiresAt }))
       return { token: token.secret }
     })
 
     const startSession = (token: string) =>
       setSessionCookie(token, {
-        maxAgeSeconds: Math.round(ttlHours * 60 * 60),
+        maxAgeSeconds: Duration.toSeconds(sessionTtl),
         secure: secureCookies
       })
 
@@ -409,7 +409,7 @@ export const AuthLayer = HttpApiBuilder.group(GatewayApi, "auth", (handlers) =>
   })
 )
 
-const defaultSessionTtlHours = 24 * 30
+const sessionTtl = Duration.days(30)
 
 const handoffTtl = Duration.minutes(10)
 

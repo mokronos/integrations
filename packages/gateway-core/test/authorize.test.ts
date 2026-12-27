@@ -3,7 +3,7 @@ import { Effect } from "effect"
 import {
   Alias,
   aliasForConnection,
-  authorizeInvocation,
+  authenticateKey,
   authorizeProfileCapability,
   authorizeProfileInvocation,
   ConnectionName,
@@ -63,12 +63,20 @@ const seed = Effect.fnUntraced(function* (
   return { profile, key }
 })
 
-const invoke = (store: GatewayStore, secret: string, alias = "org___sharepoint___default", tool = "getDocument") =>
-  authorizeInvocation(store, {
-    secret,
-    alias: Alias.make(alias),
-    tool: ToolName.make(tool)
-  })
+const invoke = Effect.fnUntraced(function* (
+  store: GatewayStore,
+  secret: string,
+  alias = "org___sharepoint___default",
+  tool = "getDocument"
+) {
+  const authentication = yield* authenticateKey(store, secret)
+  return authentication.status === "authenticated"
+    ? yield* authorizeProfileInvocation(store, authentication.profile, {
+        alias: Alias.make(alias),
+        tool: ToolName.make(tool)
+      })
+    : authentication
+})
 
 describe("gateway authorization", () => {
   it.effect("authorizes an enabled tool and names the connection it resolves to", () =>

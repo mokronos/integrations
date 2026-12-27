@@ -164,8 +164,8 @@ describe("signup", () => {
 
       const logins = yield* setup_.store.countLogins()
       expect(logins).toBe(1)
-      const tenant = yield* setup_.store.findTenantById(TenantId.make(human.tenantId))
-      expect(tenant).toBeDefined()
+      const tenants = yield* setup_.store.listTenants()
+      expect(tenants.map(({ id }) => id)).toContain(human.tenantId)
       const subjects = yield* setup_.store.listSubjects(TenantId.make(human.tenantId))
       expect(subjects).toHaveLength(1)
       expect(human.cookie).toMatch(/^igs_/)
@@ -570,12 +570,14 @@ describe("credential precedence", () => {
       })
 
       const lapsed = yield* setup_.call("GET", "/v1/profiles", { cookie: human.cookie })
+      const cleared = yield* setup_.call("GET", "/v1/profiles", { cookie: "" })
       const anonymous = yield* setup_.call("GET", "/v1/profiles")
 
       expect([lapsed.status, lapsed.body]).toEqual([
         401,
         expect.objectContaining({ code: "session-expired", hint: "Sign in again" })
       ])
+      expect([cleared.status, cleared.body]).toEqual([401, expect.objectContaining({ code: "missing-credential" })])
       expect([anonymous.status, anonymous.body]).toEqual([401, expect.objectContaining({ code: "missing-credential" })])
     }).pipe(Effect.provide(testServices))
   )
