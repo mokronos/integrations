@@ -45,14 +45,14 @@ const rowOf = (row: Readonly<Record<string, Cell>>): SqlRow => {
   return read
 }
 
-/** A statement with fewer values than the 999 parameters older SQLite builds take. */
-const valuesPerStatement = 900
+/** The most values a statement may bind in a Durable Object's SQLite. */
+const valuesPerStatement = 100
 
 /** One INSERT per `valuesPerStatement` values: rows written together cost a fraction of one statement each. */
 export const insertStatements = (
   insertInto: string,
   rows: ReadonlyArray<ReadonlyArray<SqlValue>>
-): ReadonlyArray<SqlStatement> => {
+): ReadonlyArray<Required<SqlStatement>> => {
   const width = rows[0]?.length ?? 1
   const row = `(${Arr.replicate("?", width).join(", ")})`
   return Arr.chunksOf(rows, Math.max(1, Math.floor(valuesPerStatement / width))).map((chunk) => ({

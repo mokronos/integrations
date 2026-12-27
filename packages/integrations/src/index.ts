@@ -48,7 +48,7 @@ export {
 
 export { BlobStore } from "./storage/blobs.ts"
 export type { BlobMetadata, StoredBlob } from "./storage/blobs.ts"
-export { Database, SqlValue } from "./storage/database.ts"
+export { Database, insertStatements, SqlValue } from "./storage/database.ts"
 export type { SqlRow, SqlStatement } from "./storage/database.ts"
 export {
   connectionCredentialKey,

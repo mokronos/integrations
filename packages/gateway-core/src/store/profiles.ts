@@ -1,4 +1,5 @@
-import { Array as Arr, Context, Effect, Layer, Schema, SchemaTransformation } from "effect"
+import { insertStatements } from "@integragents/integrations"
+import { Context, Effect, Layer, Schema, SchemaTransformation } from "effect"
 import {
   ApiKeyHash,
   ApiKeyId,
@@ -185,16 +186,11 @@ const OverviewRow = Schema.Struct({
 export const requireProfile = (db: StoreQueries, id: ProfileId) =>
   stored(db.one(ProfileRow, "SELECT * FROM gateway_profile WHERE id = ?", [id]), `profile ${id}`)
 
-/** Rows of one INSERT; seven values each keeps a statement under the 999 parameters older SQLite builds take. */
-const profileToolsPerStatement = 100
-
 const profileToolStatements = (id: ProfileId, tools: ReadonlyArray<ProfileToolInput>): ReadonlyArray<Statement> =>
-  Arr.chunksOf(tools, profileToolsPerStatement).map((chunk) => ({
-    sql: `INSERT INTO gateway_profile_tool
-            (profile_id, owner, subject, integration, connection_name, tool, decision)
-          VALUES ${chunk.map(() => "(?, ?, ?, ?, ?, ?, ?)").join(", ")}`,
-    args: chunk.flatMap((tool) => [id, ...connectionArgs(tool.connection), tool.tool, tool.decision])
-  }))
+  insertStatements(
+    "gateway_profile_tool (profile_id, owner, subject, integration, connection_name, tool, decision)",
+    tools.map((tool) => [id, ...connectionArgs(tool.connection), tool.tool, tool.decision])
+  ).map(({ sql, params }) => ({ sql, args: params }))
 
 export class ProfileStoreService extends Context.Service<ProfileStoreService, ProfileStore>()(
   "@integragents/gateway-core/ProfileStore"

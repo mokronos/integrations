@@ -33,7 +33,7 @@ import {
   Millis,
   NullableMillis
 } from "./columns.ts"
-import { now, operation, placeholders, stored, StoreSql } from "./sql.ts"
+import { now, operation, stored, StoreSql } from "./sql.ts"
 import type { GatewayStoreError, SqlValue } from "./sql.ts"
 
 export interface CreateApprovalInput {
@@ -276,10 +276,10 @@ export class ApprovalStoreService extends Context.Service<ApprovalStoreService, 
              FROM gateway_pending_approval AS approval
              JOIN gateway_profile_approval_destination AS assignment ON assignment.profile_id = approval.profile_id
              JOIN gateway_approval_destination AS destination ON destination.id = assignment.destination_id
-            WHERE approval.id IN (${placeholders(ids)}) AND destination.deleted_at IS NULL
+            WHERE approval.id IN (SELECT value FROM json_each(?)) AND destination.deleted_at IS NULL
               AND approval.status IN ('approved', 'denied', 'expired')
            ON CONFLICT DO NOTHING`,
-              [at, at, ...ids]
+              [at, at, JSON.stringify(ids)]
             )
 
       /** Rows an UPDATE … RETURNING * settled, with their notifications queued in the same transaction. */
