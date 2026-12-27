@@ -84,17 +84,7 @@ export const includeConnectionTools = Effect.fn("Profiles.includeConnection")(fu
     integration: input.integration,
     connection: input.connection
   })
-  yield* Effect.forEach(
-    profiles,
-    (profile) =>
-      Effect.gen(function* () {
-        const tools = yield* store.listProfileTools(profile.id)
-        const held = new Set(tools.map((tool) => routeKey(tool.connection, tool.tool)))
-        const missing = added.filter((tool) => !held.has(routeKey(tool.connection, tool.tool)))
-        if (missing.length > 0) yield* store.replaceProfileTools(profile.id, [...tools, ...missing])
-      }),
-    { discard: true }
-  )
+  yield* Effect.forEach(profiles, (profile) => store.addProfileTools(profile.id, added), { discard: true })
 })
 
 /** Drops the tools that named exactly this connection. A user's connection leaving keeps the template. */

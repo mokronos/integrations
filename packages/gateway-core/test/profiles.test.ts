@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect } from "effect"
+import { Array as Arr, Effect, Stream } from "effect"
 import { ToolAddress } from "@integragents/contracts"
 import type { Integrations } from "@integragents/integrations"
 import {
@@ -12,10 +12,12 @@ import {
   forgetConnection,
   includeConnectionTools,
   listEffectiveTools,
+  makeGatewayEvents,
   newProfileId,
-  pruneProfileTools
+  pruneProfileTools,
+  publishingStore
 } from "../src/index.ts"
-import type { GatewayStore, ProfileToolInput } from "../src/index.ts"
+import type { GatewayStore, ProfileId, ProfileToolInput } from "../src/index.ts"
 import { gatewayStore, testServices } from "./fixtures.ts"
 
 const connection = (integration: string, name: string) => ({
@@ -76,13 +78,14 @@ const createProfile = Effect.fnUntraced(function* (
   })
 })
 
-const connect = (store: GatewayStore, integration: string, name: string) =>
+const connect = (store: GatewayStore, integration: string, name: string, requestedBy?: ProfileId) =>
   includeConnectionTools({
     store,
     integrations: mailAndCalendar,
     tenantId: defaultTenantId,
     integration: IntegrationSlug.make(integration),
-    connection: ConnectionName.make(name)
+    connection: ConnectionName.make(name),
+    requestedBy
   })
 
 const decisions = (store: GatewayStore, profileId: Parameters<GatewayStore["listProfileTools"]>[0]) =>
@@ -135,6 +138,87 @@ describe("profiles", () => {
           "mail.readEmail=require_approval"
         ])
       }).pipe(Effect.provide(testServices))
+  )
+
+  it.effect("tools taken out of a profile while a service connects stay out, however the two interleave", () =>
+    Effect.gen(function* () {
+      const gateway = yield* store
+      const calendar = connection("calendar", "primary")
+      const left = yield* Effect.forEach(Arr.range(0, 40), (turns) =>
+        Effect.gen(function* () {
+          const profile = yield* createProfile(gateway, `agent ${turns}`, {
+            tools: [{ connection: calendar, tool: ToolName.make("createEvent"), decision: "allow" }]
+          })
+          const remove = Effect.andThen(
+            Effect.replicateEffect(
+              Effect.promise(() => Promise.resolve()),
+              turns,
+              { discard: true }
+            ),
+            gateway.removeProfileConnection(defaultTenantId, calendar)
+          )
+          yield* Effect.all([connect(gateway, "mail", "primary", profile.id), remove], { concurrency: 2 })
+          return yield* decisions(gateway, profile.id)
+        })
+      )
+
+      expect(left).toEqual(left.map(() => ["mail.readEmail=allow", "mail.sendEmail=require_approval"]))
+    }).pipe(Effect.provide(testServices))
+  )
+
+  it.effect("a connection's tools join beside delegated namesakes, and one already decided keeps its decision", () =>
+    Effect.gen(function* () {
+      const gateway = yield* store
+      const readEmail = ToolName.make("readEmail")
+      const template = { ...connection("mail", "primary"), owner: "user" as const }
+      const ada = { ...template, subject: SubjectId.make("ada") }
+      const profile = yield* createProfile(gateway, "agent", {
+        includeNewTools: true,
+        tools: [connection("mail", "primary"), template, ada].map((held) => ({
+          connection: held,
+          tool: readEmail,
+          decision: "require_approval" as const
+        }))
+      })
+
+      yield* Effect.all([connect(gateway, "mail", "primary"), connect(gateway, "mail", "primary")], { concurrency: 2 })
+
+      const tools = yield* gateway.listProfileTools(profile.id)
+      expect(tools).toHaveLength(4)
+      expect(tools.map(({ connection, tool, decision }) => ({ connection, tool, decision }))).toEqual(
+        expect.arrayContaining([
+          { connection: connection("mail", "primary"), tool: readEmail, decision: "require_approval" },
+          { connection: connection("mail", "primary"), tool: ToolName.make("sendEmail"), decision: "require_approval" },
+          { connection: template, tool: readEmail, decision: "require_approval" },
+          { connection: ada, tool: readEmail, decision: "require_approval" }
+        ])
+      )
+    }).pipe(Effect.provide(testServices))
+  )
+
+  it.effect("tools joining a profile are announced once, and nothing joins a revoked profile", () =>
+    Effect.gen(function* () {
+      const events = yield* makeGatewayEvents
+      const gateway = publishingStore(yield* store, events)
+      const live = yield* createProfile(gateway, "live")
+      const revoked = yield* createProfile(gateway, "revoked")
+      yield* gateway.revokeProfile(defaultTenantId, revoked.id)
+      const tools = [
+        { connection: connection("mail", "primary"), tool: ToolName.make("readEmail"), decision: "allow" as const }
+      ]
+      const changes = yield* events.subscribe(defaultTenantId)
+
+      expect(yield* gateway.addProfileTools(live.id, tools)).toBe(1)
+      expect(yield* gateway.addProfileTools(live.id, tools)).toBe(0)
+      expect(yield* gateway.addProfileTools(revoked.id, tools)).toBe(0)
+      yield* events.publish({ tenantId: defaultTenantId, resource: "audit" })
+
+      expect(yield* Stream.runCollect(Stream.take(changes, 2))).toEqual([
+        { resource: "profiles" },
+        { resource: "audit" }
+      ])
+      expect(yield* gateway.listProfileTools(revoked.id)).toEqual([])
+    }).pipe(Effect.provide(testServices))
   )
 
   it.effect("pruning drops tools on org connections the catalog no longer has, and keeps delegated ones", () =>

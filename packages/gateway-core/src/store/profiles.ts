@@ -72,6 +72,8 @@ export interface ProfileStore {
   revokeProfile(tenantId: TenantId, id: ProfileId): Effect.Effect<void, GatewayStoreError>
   /** The profile's tools; only those called `tool` when it is given. */
   listProfileTools(id: ProfileId, tool?: ToolName): Effect.Effect<ReadonlyArray<ProfileTool>, GatewayStoreError>
+  /** Tools a live profile lacks join it, those it holds keep their decision; how many joined. */
+  addProfileTools(id: ProfileId, tools: ReadonlyArray<ProfileToolInput>): Effect.Effect<number, GatewayStoreError>
   replaceProfileTools(
     id: ProfileId,
     tools: ReadonlyArray<ProfileToolInput>
@@ -341,6 +343,22 @@ export class ProfileStoreService extends Context.Service<ProfileStoreService, Pr
           ),
 
         listProfileTools: (id, tool) => operation("listProfileTools", listProfileTools(id, tool)),
+
+        addProfileTools: (id, tools) =>
+          operation(
+            "addProfileTools",
+            db.changed(
+              `INSERT INTO gateway_profile_tool
+                 (profile_id, owner, subject, integration, connection_name, tool, decision)
+               SELECT profile.id, added.value ->> 0, added.value ->> 1, added.value ->> 2, added.value ->> 3,
+                      added.value ->> 4, added.value ->> 5
+                 FROM gateway_profile AS profile, json_each(?) AS added
+                WHERE profile.id = ? AND profile.revoked_at IS NULL
+               ON CONFLICT DO NOTHING
+               RETURNING tool`,
+              [JSON.stringify(tools.map((tool) => [...connectionArgs(tool.connection), tool.tool, tool.decision])), id]
+            )
+          ),
 
         replaceProfileTools: (id, tools) =>
           operation(
