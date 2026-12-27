@@ -1,16 +1,29 @@
 import { createHash } from "node:crypto"
 import { once } from "node:events"
 import { createServer } from "node:http"
-import { expect } from "@effect/vitest"
+import { expect, vi } from "@effect/vitest"
 import * as Cloudflare from "@alchemy.run/cloudflare"
 import * as Test from "@alchemy.run/test/Vitest"
-import { Effect, Schema } from "effect"
+import { Effect, Option, Schema } from "effect"
 import { blobHandleKey, IntegrationDiscovery } from "@integragents/contracts"
 import Stack from "../alchemy.run.ts"
 
 // Local development never calls Cloudflare, but Alchemy still resolves an account before planning.
 process.env["CLOUDFLARE_ACCOUNT_ID"] ??= "0".repeat(32)
 process.env["CLOUDFLARE_API_TOKEN"] ??= "local"
+
+const exported: Array<string> = []
+let collectorAnswers = true
+const collector = Bun.serve({
+  port: 0,
+  hostname: "127.0.0.1",
+  fetch: async (request) => {
+    exported.push(await request.text())
+    return collectorAnswers ? new Response() : new Promise<Response>(() => {})
+  }
+})
+process.env["OTEL_EXPORTER_OTLP_ENDPOINT"] = `http://127.0.0.1:${collector.port}`
+process.env["OTEL_TRACES_EXPORTER"] = "otlp"
 
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
   providers: Cloudflare.providers(),
@@ -21,7 +34,7 @@ const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
 const stack = beforeAll(deploy(Stack), { timeout: 180_000 }).pipe(
   Effect.flatMap(Schema.decodeUnknownEffect(Schema.Struct({ url: Schema.String })))
 )
-afterAll(destroy(Stack), { timeout: 60_000 })
+afterAll(destroy(Stack).pipe(Effect.andThen(Effect.sync(() => void collector.stop(true)))), { timeout: 60_000 })
 
 const Signup = Schema.Struct({ tenant: Schema.Struct({ id: Schema.String }) })
 const Created = Schema.Struct({ id: Schema.String })
@@ -241,6 +254,26 @@ test(
       fetch(`${url}/oauth/consent?request=x`, { headers: { accept: "text/html", "sec-fetch-mode": "navigate" } })
     )
     expect(yield* Effect.promise(() => consent.text())).toContain('<div id="root">')
+  }),
+  { timeout: 30_000 }
+)
+
+test(
+  "a request is answered without waiting for the collector its spans are sent to",
+  Effect.gen(function* () {
+    const { url } = yield* stack
+    collectorAnswers = false
+    const providers = yield* Effect.promise((signal) => fetch(`${url}/v1/auth/providers`, { signal })).pipe(
+      Effect.timeoutOption("5 seconds")
+    )
+    expect(Option.map(providers, (response) => response.status)).toEqual(Option.some(200))
+    yield* Effect.promise(() =>
+      vi.waitFor(
+        () =>
+          expect(exported.filter((spans) => spans.includes("caller.kind")).join("")).toContain("/v1/auth/providers"),
+        { timeout: 10_000 }
+      )
+    )
   }),
   { timeout: 30_000 }
 )

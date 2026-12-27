@@ -3,8 +3,9 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "@effect/vitest"
 import * as BunFileSystem from "@effect/platform-bun/BunFileSystem"
-import { ConfigProvider, Effect, Layer, Schema } from "effect"
+import { ConfigProvider, Effect, Fiber, Layer, Option, Schema } from "effect"
 import { FetchHttpClient, HttpClient } from "effect/http"
+import { TestClock } from "effect/testing"
 import { makeTelemetry, TraceRecord } from "@integragents/observability"
 
 const decodeRecord = Schema.decodeUnknownSync(Schema.fromJsonString(TraceRecord))
@@ -119,6 +120,64 @@ describe("telemetry", () => {
           .join("")
       expect(bodyAt("/v1/traces")).toContain("Test.exported")
       expect(bodyAt("/v1/logs")).toContain("exported warning")
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect.each([
+    { collector: "never answers", answer: () => new Promise<Response>(() => {}) },
+    {
+      collector: "never finishes its answer",
+      answer: () => Promise.resolve(new Response(new ReadableStream({ start: (body) => body.enqueue("{") })))
+    }
+  ])("gives up on a collector that $collector, and exports again once it recovers", ({ answer }) =>
+    Effect.gen(function* () {
+      const accepted: Array<string> = []
+      let recovered = false
+      const collector = Bun.serve({
+        port: 0,
+        idleTimeout: 0,
+        fetch: async (request) => {
+          const body = await request.text()
+          if (!recovered) return answer()
+          accepted.push(body)
+          return new Response(null, { status: 200 })
+        }
+      })
+      yield* Effect.addFinalizer(() => Effect.promise(() => collector.stop(true)))
+
+      const telemetry = yield* makeTelemetry({
+        serviceName: "telemetry-test",
+        serviceVersion: "0.0.0",
+        console: "stderr"
+      }).pipe(
+        Effect.provide(
+          Layer.merge(
+            BunFileSystem.layer,
+            ConfigProvider.layer(
+              ConfigProvider.fromEnv({
+                env: {
+                  OTEL_EXPORTER_OTLP_ENDPOINT: `http://127.0.0.1:${collector.port}`,
+                  OTEL_EXPORTER_OTLP_PROTOCOL: "http/json",
+                  OTEL_BSP_EXPORT_TIMEOUT: "0",
+                  OTEL_TRACES_EXPORTER: "otlp"
+                }
+              })
+            )
+          )
+        )
+      )
+      const span = (name: string) => Effect.void.pipe(Effect.withSpan(name), Effect.provide(telemetry.layer))
+
+      yield* span("Test.unanswered")
+      const flushing = yield* telemetry.flush.pipe(Effect.timeoutOption("1 minute"), Effect.forkChild)
+      yield* TestClock.adjust("1 minute")
+      expect(Option.isSome(yield* Fiber.join(flushing))).toBe(true)
+
+      recovered = true
+      yield* TestClock.adjust("1 minute")
+      yield* span("Test.recovered")
+      yield* telemetry.flush
+      expect(accepted.join("")).toContain("Test.recovered")
     }).pipe(Effect.scoped)
   )
 })
