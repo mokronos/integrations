@@ -3,13 +3,13 @@
 
 ARG BUN_VERSION
 FROM --platform=$BUILDPLATFORM oven/bun:${BUN_VERSION} AS build
-ARG TARGETARCH
 ARG VERSION
 WORKDIR /app
 COPY . .
 RUN bun install --frozen-lockfile --os linux --cpu '*'
 RUN if [ -n "$VERSION" ]; then bun run scripts/release-version.ts apply --version "$VERSION"; fi
 RUN bun run build:control-plane
+ARG TARGETARCH
 RUN case "$TARGETARCH" in \
       amd64) target=bun-linux-x64-baseline ;; \
       arm64) target=bun-linux-arm64 ;; \

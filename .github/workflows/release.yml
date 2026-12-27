@@ -303,5 +303,3 @@ jobs:
             BUN_VERSION=${{ steps.tags.outputs.bun }}
           tags: ${{ steps.tags.outputs.tags }}
           push: true
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
