@@ -51,7 +51,7 @@ const toolUiFor = (profile: Profile, alias: string, tool: ToolName) =>
   Effect.gen(function* () {
     const store = yield* GatewayStoreService
     const integrations = yield* Integrations
-    const enabled = yield* capture(listEffectiveTools(store, profile.id))
+    const enabled = yield* capture(listEffectiveTools(store, profile.id, { tool }))
     const entry = enabled.find((candidate) => candidate.alias === alias && candidate.tool === tool)
     if (entry === undefined || isDelegationTemplate(entry.connection)) return undefined
     const described = yield* integrations.describeTool(boundToolAddress(entry.connection, tool)).pipe(Effect.option)

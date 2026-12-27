@@ -111,14 +111,12 @@ export const authorizeProfileInvocation = Effect.fn("Authorization.authorizeProf
     (candidate) => aliasForConnection(candidate.connection) === input.alias
   )
   if (profileTool === undefined) {
-    const held = new Set(
-      (yield* store.listProfileTools(profile.id)).map((entry) => aliasForConnection(entry.connection))
-    )
+    const held = (yield* store.listHeldConnections(profile.id)).map(aliasForConnection)
     return {
       status: "not-authorized",
       alias: input.alias,
       tool: input.tool,
-      message: notEnabled(input, [...held])
+      message: notEnabled(input, held)
     }
   }
 
