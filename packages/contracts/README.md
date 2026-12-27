@@ -8,7 +8,7 @@ decode a gateway response without acquiring the host's dependency graph.
 | ------------------------ | ---------------------------------------------------------------------------------------------------- |
 | `vocabulary.ts`          | The branded identifiers: `IntegrationSlug`, `ConnectionName`, `ToolName`, `ConnectionOwner`, `Alias` |
 | `address.ts`             | `ToolAddress`, `ConnectionAddress`, and the functions that build and parse them                      |
-| `integration.ts`         | `Integration`, `AuthMethod`, `AuthPlacement`, `McpProbe`, `OpenApiPreview`                           |
+| `integration.ts`         | `Integration`, `AuthMethod`, `AuthPlacement`, `McpProbe`                                             |
 | `connection.ts`          | `Connection`                                                                                         |
 | `tool.ts`                | `Tool`, `ToolSummary`                                                                                |
 | `oauth.ts`               | `OAuthSessionView`                                                                                   |

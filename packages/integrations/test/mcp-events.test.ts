@@ -190,9 +190,8 @@ describe("MCP Events client", () => {
     Effect.gen(function* () {
       const { endpoint } = yield* serve(true)
       const mcp = yield* McpClient
-      const listed = yield* mcp.listEvents(server(endpoint), Option.none())
-      const withTools = yield* mcp.listTools(server(endpoint), Option.none())
-      expect(listed).toEqual([
+      const listed = yield* mcp.listTools(server(endpoint), Option.none())
+      expect(Option.getOrNull(listed.eventTypes)).toEqual([
         {
           name: "ticket.created",
           description: "A ticket was opened",
@@ -202,12 +201,11 @@ describe("MCP Events client", () => {
         },
         { name: "ticket.closed", description: "", delivery: ["push"] }
       ])
-      expect(withTools.eventTypes).toEqual(Option.some(listed))
-      // A listing that never ends fails rather than pass off its first pages as the whole, which would replace the
-      // stored listing with a partial one.
+      // A listing that never ends counts as failed rather than pass off its first pages as the whole, which would
+      // replace the stored listing with a partial one.
       const endless = yield* serve(true, true)
-      const cutShort = yield* Effect.flip(mcp.listEvents(server(endless.endpoint), Option.none()))
-      expect(cutShort).toMatchObject({ _tag: "McpError", reason: "protocol" })
+      const cutShort = yield* mcp.listTools(server(endless.endpoint), Option.none())
+      expect(cutShort.eventTypes).toEqual(Option.none())
     }).pipe(Effect.provide(services))
   )
 
@@ -349,8 +347,7 @@ describe("MCP Events client", () => {
       const offering = yield* serve(true)
       const plain = yield* serve(false)
       const mcp = yield* McpClient
-      yield* mcp.listEvents(server(offering.endpoint), Option.none())
-      const listed = yield* mcp.listEvents(server(plain.endpoint), Option.none())
+      yield* mcp.listTools(server(offering.endpoint), Option.none())
       const listing = yield* mcp.listTools(server(plain.endpoint), Option.none())
       const polled = yield* Effect.flip(
         mcp.pollEvents(server(plain.endpoint), Option.none(), { name: "ticket.created", cursor: null })
@@ -360,8 +357,7 @@ describe("MCP Events client", () => {
         "extensions"
       )
       expect(property(declared, mcpEventsExtension)).toEqual({})
-      expect({ listed, eventTypes: listing.eventTypes, sent: plain.seen }).toEqual({
-        listed: [],
+      expect({ eventTypes: listing.eventTypes, sent: plain.seen }).toEqual({
         eventTypes: Option.some([]),
         sent: []
       })

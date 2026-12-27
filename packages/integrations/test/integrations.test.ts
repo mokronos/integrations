@@ -114,7 +114,6 @@ const stubMcp = (
       listSkills: () => Effect.succeed(options.skills ?? []),
       getSkill: (_server, _credential, uri) =>
         Effect.succeed(Option.fromNullishOr((options.skills ?? []).find((skill) => skill.uri === uri))),
-      listEvents: () => Effect.die("unused"),
       pollEvents: () => Effect.succeed({ events: [], cursor: "after-1", truncated: false, hasMore: false }),
       subscribeEvents: () => Effect.die("unused"),
       unsubscribeEvents: () => Effect.die("unused"),
@@ -166,7 +165,7 @@ const mcpAccepting = (token: string): Layer.Layer<McpClient> =>
   )
 
 const testIntegrations = (mcp: Layer.Layer<McpClient> = stubMcp()) =>
-  stubbedLayer(Layer.mergeAll(mcp, OpenApiInvoker.unavailableTestLayer))
+  stubbedLayer(Layer.mergeAll(mcp, Layer.mock(OpenApiInvoker)({})))
 
 /** Names the services a program under test needs, without running it. */
 const withIntegrations = <A, E>(
@@ -756,7 +755,6 @@ describe("tools", () => {
           readResource: () => Effect.die("unused"),
           listSkills: () => Effect.die("unused"),
           getSkill: () => Effect.die("unused"),
-          listEvents: () => Effect.die("unused"),
           pollEvents: () => Effect.die("unused"),
           subscribeEvents: () => Effect.die("unused"),
           unsubscribeEvents: () => Effect.die("unused"),
@@ -816,7 +814,6 @@ describe("tools", () => {
             readResource: () => Effect.die("unused"),
             listSkills: () => Effect.die("unused"),
             getSkill: () => Effect.die("unused"),
-            listEvents: () => Effect.die("unused"),
             pollEvents: () => Effect.die("unused"),
             subscribeEvents: () => Effect.die("unused"),
             unsubscribeEvents: () => Effect.die("unused"),
@@ -1165,7 +1162,6 @@ describe("tools", () => {
           readResource: () => Effect.die("unused"),
           listSkills: () => Effect.die("unused"),
           getSkill: () => Effect.die("unused"),
-          listEvents: () => Effect.die("unused"),
           pollEvents: () => Effect.die("unused"),
           subscribeEvents: () => Effect.die("unused"),
           unsubscribeEvents: () => Effect.die("unused"),

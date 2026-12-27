@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -12,6 +13,7 @@ import { defaultUrlPolicy } from "./egress/url-policy.ts"
 import { CredentialStore } from "./storage/credentials.ts"
 import { BlobStore } from "./storage/blobs.ts"
 import { Database } from "./storage/database.ts"
+import { createEncryption } from "./storage/encryption.ts"
 import type { Encryption } from "./storage/encryption.ts"
 import { applyMigrations } from "./storage/migrate.ts"
 import { integrationMigrations } from "./storage/migrations.gen.ts"
@@ -116,6 +118,8 @@ export const stubbedLayer = (
       Layer.mergeAll(clients, unavailableHttpClientLayer, unavailableEgressLayer, BlobStore.temporaryLayer)
     ),
     Layer.provideMerge(
-      Layer.mergeAll(Database.layer.pipe(Layer.provide(temporarySqlLayer)), CredentialStore.memoryLayer)
+      Layer.mergeAll(Database.layer, CredentialStore.sqlLayer(createEncryption(randomBytes(32)))).pipe(
+        Layer.provide(temporarySqlLayer)
+      )
     )
   )

@@ -6,7 +6,6 @@ import { Effect, Option, Schema } from "effect"
 import { describeCause, SpecError } from "../errors.ts"
 import { HttpMethod } from "@integragents/contracts"
 import type { HttpMethod as HttpMethodType, ParameterLocation as ParameterLocationType } from "@integragents/contracts"
-import { OpenApiPreview } from "@integragents/contracts"
 import { completeWith, definitionPointer, referenceReader } from "../definitions.ts"
 import type { CallParameter, FieldEncoding } from "../tool.ts"
 import { adaptInputs, type AdaptationContext } from "./adaptations/index.ts"
@@ -33,8 +32,6 @@ interface CompiledOperation {
   readonly path: string
   readonly summary: Option.Option<string>
   readonly description: Option.Option<string>
-  readonly tags: ReadonlyArray<string>
-  readonly deprecated: boolean
   readonly readOnly: boolean
   readonly inputSchema: Json
   readonly outputSchema: Option.Option<Json>
@@ -55,10 +52,8 @@ export interface CompiledSecurityScheme {
   readonly name: string
   readonly type: "http" | "apiKey" | "oauth2" | "openIdConnect"
   readonly scheme: Option.Option<string>
-  readonly bearerFormat: Option.Option<string>
   readonly in: Option.Option<"header" | "query" | "cookie">
   readonly headerName: Option.Option<string>
-  readonly description: Option.Option<string>
   readonly openIdConnectUrl: Option.Option<string>
   readonly scopes: ReadonlyArray<string>
   readonly authorizationUrl: Option.Option<string>
@@ -68,15 +63,10 @@ export interface CompiledSecurityScheme {
 export interface CompiledSpec {
   readonly title: Option.Option<string>
   readonly description: Option.Option<string>
-  readonly version: Option.Option<string>
-  readonly servers: ReadonlyArray<{
-    readonly url: string
-    readonly description: Option.Option<string>
-    readonly variables: Readonly<Record<string, string>>
-  }>
+  /** The base URLs it declares, their variables filled in with the defaults. */
+  readonly servers: ReadonlyArray<string>
   readonly securitySchemes: ReadonlyArray<CompiledSecurityScheme>
   readonly operations: ReadonlyArray<CompiledOperation>
-  readonly document: Json
 }
 
 /** Schema keywords that hold schemas by names of the author's choosing, which may be those of keywords. */
@@ -346,8 +336,6 @@ const compileOperation = (
     path,
     summary: Option.fromNullishOr(operation.getSummary()),
     description: Option.fromNullishOr(operation.getDescription()),
-    tags: operation.getTags().map((tag) => tag.name),
-    deprecated: operation.isDeprecated(),
     readOnly: safeMethods.has(method),
     inputSchema: completeWith(schemaDefinitions)(inputSchemaOf(assembled)),
     outputSchema,
@@ -388,7 +376,6 @@ const declaredServer = (value: Json): Option.Option<string> =>
 const DeclaredSecurityScheme = Schema.Struct({
   type: Schema.Literals(["http", "apiKey", "oauth2", "openIdConnect"]),
   scheme: Schema.optional(Schema.String),
-  bearerFormat: Schema.optional(Schema.String),
   in: Schema.optional(Schema.Literals(["header", "query", "cookie"])),
   name: Schema.optional(Schema.String),
   description: Schema.optional(Schema.String),
@@ -421,10 +408,8 @@ const compileSecuritySchemes = (document: Json): ReadonlyArray<CompiledSecurityS
             name,
             type: scheme.type,
             scheme: Option.fromNullishOr(scheme.scheme),
-            bearerFormat: Option.fromNullishOr(scheme.bearerFormat),
             in: Option.fromNullishOr(scheme.in),
             headerName: Option.fromNullishOr(scheme.name),
-            description: Option.fromNullishOr(scheme.description),
             openIdConnectUrl: Option.fromNullishOr(scheme.openIdConnectUrl),
             scopes,
             authorizationUrl: Option.fromNullishOr(
@@ -464,8 +449,11 @@ export const compileSpec = (source: string, text: string): Effect.Effect<Compile
           const oas = Oas.init({ ...documentObject })
           const definition = oas.getDefinition()
           const securitySchemes = compileSecuritySchemes(documentJson)
+          const servers = (definition.servers ?? []).map((server) =>
+            expandServerUrl(server.url, server.variables ?? {})
+          )
           const context: AdaptationContext = {
-            servers: (definition.servers ?? []).map((server) => server.url),
+            servers,
             securitySchemes
           }
 
@@ -504,19 +492,9 @@ export const compileSpec = (source: string, text: string): Effect.Effect<Compile
           return {
             title: Option.fromNullishOr(definition.info?.title),
             description: Option.fromNullishOr(definition.info?.description),
-            version: Option.fromNullishOr(definition.info?.version),
-            servers: (definition.servers ?? []).map((server) => ({
-              url: server.url,
-              description: Option.fromNullishOr(server.description),
-              variables: Object.fromEntries(
-                Object.entries(server.variables ?? {}).flatMap(([name, variable]) =>
-                  variable.default === undefined ? [] : [[name, String(variable.default)]]
-                )
-              )
-            })),
+            servers,
             securitySchemes,
-            operations: withUniqueNames(operations).toSorted((left, right) => left.name.localeCompare(right.name)),
-            document: documentJson
+            operations: withUniqueNames(operations).toSorted((left, right) => left.name.localeCompare(right.name))
           }
         },
         catch: (cause) =>
@@ -529,56 +507,8 @@ export const compileSpec = (source: string, text: string): Effect.Effect<Compile
     )
   )
 
-export const previewOf = (compiled: CompiledSpec): Effect.Effect<OpenApiPreview, SpecError> =>
-  Schema.decodeUnknownEffect(OpenApiPreview)({
-    title: Option.getOrNull(compiled.title),
-    description: Option.getOrNull(compiled.description),
-    version: Option.getOrNull(compiled.version),
-    operationCount: compiled.operations.length,
-    operations: compiled.operations.map((operation) => ({
-      operationId: operation.name,
-      method: operation.method,
-      path: operation.path,
-      summary: Option.getOrNull(operation.summary),
-      tags: operation.tags,
-      deprecated: operation.deprecated
-    })),
-    tags: [...new Set(compiled.operations.flatMap((operation) => operation.tags))],
-    servers: compiled.servers.map((server) => ({
-      url: server.url,
-      description: Option.getOrNull(server.description)
-    })),
-    securitySchemes: compiled.securitySchemes.map((scheme) => ({
-      name: scheme.name,
-      type: scheme.type,
-      scheme: Option.getOrNull(scheme.scheme),
-      bearerFormat: Option.getOrNull(scheme.bearerFormat),
-      in: Option.getOrNull(scheme.in),
-      headerName: Option.getOrNull(scheme.headerName),
-      description: Option.getOrNull(scheme.description),
-      openIdConnectUrl: Option.getOrNull(scheme.openIdConnectUrl)
-    }))
-  }).pipe(
-    Effect.mapError(
-      (cause) =>
-        new SpecError({
-          source: Option.getOrElse(compiled.title, () => "specification"),
-          detail: "Could not describe the document",
-          cause
-        })
-    )
-  )
-
-export const resolveServer = (
-  compiled: CompiledSpec,
-  options: {
-    readonly baseUrl: Option.Option<string>
-    readonly specSource: Option.Option<string>
-  }
-): Option.Option<string> => {
-  if (Option.isSome(options.baseUrl)) return options.baseUrl
-  const server = compiled.servers[0]
-  const declared = server?.url.replace(/\{([^{}]+)\}/g, (whole, name: string) => server.variables[name] ?? whole) ?? "/"
-  if (/^https?:\/\//.test(declared)) return Option.some(declared)
-  return Option.map(options.specSource, (source) => new URL(declared, source).toString())
+/** Where the document's operations are called: its first server, resolved against the URL it was read from. */
+export const resolveServer = (compiled: CompiledSpec, source: string): string => {
+  const declared = compiled.servers[0] ?? "/"
+  return /^https?:\/\//.test(declared) ? declared : new URL(declared, source).toString()
 }

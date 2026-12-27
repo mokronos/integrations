@@ -1,4 +1,4 @@
-import { Effect, Predicate, Schema } from "effect"
+import { Effect, Schema } from "effect"
 import { OAuthFailed, OAuthFailureReason, serverHost, UpstreamFailure } from "@integragents/contracts"
 
 export class StorageError extends Schema.TaggedError<StorageError>()("StorageError", {
@@ -50,21 +50,18 @@ export class SpecError extends Schema.TaggedError<SpecError>()("SpecError", {
   cause: Schema.optional(Schema.Defect())
 }) {
   override get message(): string {
-    return `Could not load specification ${withoutUrlCredentials(this.source)}: ${this.detail}`
+    return `Could not load specification ${withoutTypedCredentials(this.source)}: ${this.detail}`
   }
 }
 
-/**
- * Why an MCP server could not be used. `refused` carries the server's own
- * answer to the request; every other reason is decided from status codes,
- * headers and error types, never from response text.
- */
-export const McpFailureReason = UpstreamFailure
-export type McpFailureReason = UpstreamFailure
-
 export class McpError extends Schema.TaggedError<McpError>()("McpError", {
   endpoint: Schema.String,
-  reason: McpFailureReason,
+  /**
+   * `refused` carries the server's own answer to the request; every other
+   * reason is decided from status codes, headers and error types, never from
+   * response text.
+   */
+  reason: UpstreamFailure,
   detail: Schema.String,
   status: Schema.optional(Schema.Number),
   /** The scopes an `insufficient_scope` challenge said the call needs. */
@@ -144,26 +141,11 @@ export const describeCause = (cause: unknown): string => {
     : `${message.slice(0, detailLimit)}… (${message.length} characters, truncated)`
 }
 
-/** Names of fields a failure report never shows the value of, wherever they sit in it. */
+/** Names of query parameters whose value no failure shows. */
 const credentialName = /secret|token|password|authorization|credential|cookie|api[-_]?key/i
-/** What every error has, reported on its first line or followed as the next cause. */
-const reportedElsewhere = new Set(["_tag", "name", "message", "hint", "stack", "cause"])
-const reportedCauses = 8
-const redacted = "(redacted)"
 
 const secretParametersOf = (url: URL): ReadonlyArray<string> =>
   [...url.searchParams.keys()].filter((name) => credentialName.test(name))
-
-/** A URL with its password and credential-named query parameters replaced; any other text as it is. */
-const withoutUrlCredentials = (text: string): string => {
-  const url = URL.parse(text)
-  if (url === null || (url.protocol !== "http:" && url.protocol !== "https:")) return text
-  const secretParameters = secretParametersOf(url)
-  if (url.password === "" && secretParameters.length === 0) return text
-  if (url.password !== "") url.password = "redacted"
-  for (const name of secretParameters) url.searchParams.set(name, "redacted")
-  return url.href
-}
 
 /**
  * A URL as a person typed it, its scheme possibly left out, without its user
@@ -181,48 +163,3 @@ export const withoutTypedCredentials = (typed: string): string => {
   for (const name of secretParameters) url.searchParams.set(name, "redacted")
   return complete ? url.href : url.href.slice("https://".length)
 }
-
-/** A field's value as JSON encodes it, with credential-named members and URL credentials left out at any depth. */
-const fieldText = <A>(value: A): string => {
-  if (Predicate.isString(value)) return withoutUrlCredentials(value)
-  try {
-    return (
-      JSON.stringify(value, (name, member) =>
-        name !== "" && credentialName.test(name)
-          ? redacted
-          : Predicate.isString(member)
-            ? withoutUrlCredentials(member)
-            : member
-      ) ?? String(value)
-    )
-  } catch {
-    return String(value)
-  }
-}
-
-const errorLines = (error: Error): ReadonlyArray<string> => {
-  const tag = Predicate.hasProperty(error, "_tag") && Predicate.isString(error._tag) ? error._tag : error.name
-  const hint = Predicate.hasProperty(error, "hint") && Predicate.isString(error.hint) ? [`  hint: ${error.hint}`] : []
-  const fields = Object.entries(error)
-    .filter(([name]) => !reportedElsewhere.has(name))
-    .map(([name, value]) => `  ${name}: ${credentialName.test(name) ? redacted : fieldText(value)}`)
-  return [error.message.length > 0 ? `${tag}: ${error.message}` : tag, ...hint, ...fields]
-}
-
-const causeLines = (cause: unknown, depth: number): ReadonlyArray<string> => {
-  if (cause === undefined || depth >= reportedCauses) return []
-  if (!(cause instanceof Error)) return [`caused by ${fieldText(cause)}`]
-  const [head = "", ...fields] = errorLines(cause)
-  return [`caused by ${head}`, ...fields, ...causeLines(cause.cause, depth + 1)]
-}
-
-/**
- * Every field of a failure and of each cause under it, one per line, for an
- * agent or an operator to read in full: the failure's own message and hint
- * first, then its fields, then each cause the same way. Values of fields named
- * like credentials (secret, token, password, authorization, credential, cookie,
- * API key) are left out at any depth, and so are a URL's password and
- * credential-named query parameters.
- */
-export const failureDetails = (failure: Error): string =>
-  [...errorLines(failure), ...causeLines(failure.cause, 1)].join("\n")

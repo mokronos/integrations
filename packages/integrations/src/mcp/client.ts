@@ -165,11 +165,6 @@ export class McpClient extends Context.Service<
       credential: Option.Option<McpCredential>,
       uri: string
     ) => Effect.Effect<Option.Option<SkillEntry>, McpError>
-    /** The event types the server lists (MCP Events); none from a server without the extension. */
-    readonly listEvents: (
-      server: McpServer,
-      credential: Option.Option<McpCredential>
-    ) => Effect.Effect<ReadonlyArray<EventTypeDescriptor>, McpError | EventsRefused>
     /** One `events/poll`: what happened since `cursor`, and the cursor to poll from next. */
     readonly pollEvents: (
       server: McpServer,
@@ -356,11 +351,6 @@ export class McpClient extends Context.Service<
           )
       )
 
-      const listEvents = Effect.fn("McpClient.listEvents")(
-        (server: McpServer, credential: Option.Option<McpCredential>) =>
-          sessions.withClient(server, credential, (session) => listEventTypes(session, server.endpoint))
-      )
-
       const pollEventsFn = Effect.fn("McpClient.pollEvents")(
         (server: McpServer, credential: Option.Option<McpCredential>, poll: EventPoll) =>
           sessions.withClient(server, credential, (session) => pollEvents(session, server.endpoint, poll))
@@ -383,7 +373,6 @@ export class McpClient extends Context.Service<
         readResource,
         listSkills,
         getSkill,
-        listEvents,
         pollEvents: pollEventsFn,
         subscribeEvents: subscribeEventsFn,
         unsubscribeEvents: unsubscribeEventsFn,

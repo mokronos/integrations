@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Option } from "effect"
-import { compileSpec, previewOf, resolveServer } from "../src/openapi/compile.ts"
+import { compileSpec, resolveServer } from "../src/openapi/compile.ts"
 import {
   convertGoogleDiscovery,
   googleDiscoveryFetchUrl,
@@ -237,14 +237,7 @@ describe("resolving the server", () => {
   it.effect("resolves a relative server against where the document was fetched", () =>
     Effect.gen(function* () {
       const compiled = yield* compileSpec("https://example.com/openapi.json", spec)
-      expect(
-        Option.getOrNull(
-          resolveServer(compiled, {
-            baseUrl: Option.none(),
-            specSource: Option.some("https://example.com/openapi.json")
-          })
-        )
-      ).toBe("https://example.com/api/v2")
+      expect(resolveServer(compiled, "https://example.com/openapi.json")).toBe("https://example.com/api/v2")
     })
   )
 
@@ -255,23 +248,7 @@ describe("resolving the server", () => {
         source,
         JSON.stringify({ openapi: "3.1.0", info: { title: "Bare", version: "1" }, paths: {} })
       )
-      expect(
-        Option.getOrNull(resolveServer(compiled, { baseUrl: Option.none(), specSource: Option.some(source) }))
-      ).toBe("https://example.com/")
-    })
-  )
-
-  it.effect("prefers an operator's override over the document", () =>
-    Effect.gen(function* () {
-      const compiled = yield* compileSpec("https://example.com/openapi.json", spec)
-      expect(
-        Option.getOrNull(
-          resolveServer(compiled, {
-            baseUrl: Option.some("https://staging.example.com"),
-            specSource: Option.some("https://example.com/openapi.json")
-          })
-        )
-      ).toBe("https://staging.example.com")
+      expect(resolveServer(compiled, source)).toBe("https://example.com/")
     })
   )
 })
@@ -326,18 +303,6 @@ describe("an operation that declares its own server", () => {
     Effect.gen(function* () {
       const compiled = yield* compileSpec("https://example.com/drive.json", perOperation)
       expect(operationNamed(compiled, "drive.files.createMedia")).toBeNull()
-    })
-  )
-})
-
-describe("previewing a specification", () => {
-  it.effect("summarises without installing anything", () =>
-    Effect.gen(function* () {
-      const compiled = yield* compileSpec("https://example.com/openapi.json", spec)
-      const preview = yield* previewOf(compiled)
-      expect(preview.operationCount).toBe(2)
-      expect(preview.servers).toEqual([{ url: "/api/v2", description: null }])
-      expect(preview.securitySchemes[0]?.type).toBe("http")
     })
   )
 })
@@ -420,13 +385,7 @@ describe("Google Discovery", () => {
       const converted = yield* convertGoogleDiscovery("gmail", discovery)
       const compiled = yield* compileSpec("gmail", converted)
       expect(Option.getOrNull(compiled.title)).toBe("Gmail API")
-      expect(compiled.servers).toEqual([
-        {
-          url: "https://gmail.googleapis.com/gmail/v1",
-          description: Option.none(),
-          variables: {}
-        }
-      ])
+      expect(compiled.servers).toEqual(["https://gmail.googleapis.com/gmail/v1"])
       const send = compiled.operations.find((operation) => operation.name === "gmail.users.messages.send")
       expect(send).toBeDefined()
       expect(send?.readOnly).toBe(false)

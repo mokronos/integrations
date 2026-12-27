@@ -556,9 +556,6 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
   return {
     destination,
 
-    /** The endpoint's protected resource metadata and challenge, when it publishes them. */
-    discoverResource: describeResource,
-
     /**
      * The authorization server behind `discoveryUrl`: a well-known metadata
      * URL is read as is; anything else is a protected resource whose metadata

@@ -11,7 +11,6 @@ import {
 import type { FetchLike, VersionNegotiationMode } from "@modelcontextprotocol/client"
 import { Clock, Context, Data, Duration, Effect, Exit, Option, Predicate, Schema, Scope } from "effect"
 import { McpError } from "../errors.ts"
-import type { McpFailureReason } from "../errors.ts"
 import { gatewayUserAgent } from "../egress/egress.ts"
 import { hostOf, refusedDestination, transportCode } from "../unreachable.ts"
 import { Base64 } from "effect/encoding"
@@ -25,7 +24,7 @@ import {
   whenPresent,
   whenTrue
 } from "@integragents/contracts"
-import type { Json, McpEra } from "@integragents/contracts"
+import type { Json, McpEra, UpstreamFailure } from "@integragents/contracts"
 import { legacyElicitationAnswer } from "./unrelayable-input.ts"
 import { tracedFetch } from "@integragents/observability"
 
@@ -178,7 +177,7 @@ interface RpcRefusal {
 }
 
 export class SessionFailure extends Data.TaggedError("SessionFailure")<{
-  readonly reason: McpFailureReason
+  readonly reason: UpstreamFailure
   readonly detail: string
   readonly status: Option.Option<number>
   /** The server's own answer, which the caller can act on. */
@@ -192,7 +191,7 @@ export class SessionFailure extends Data.TaggedError("SessionFailure")<{
 }> {}
 
 export const failure = (
-  reason: McpFailureReason,
+  reason: UpstreamFailure,
   detail: string,
   fields: {
     readonly status?: number

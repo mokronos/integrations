@@ -142,11 +142,11 @@ interface OpenApiCall {
   readonly server: string
   readonly input: Json
   readonly credential: Option.Option<ResolvedCredential>
-  readonly timeoutMillis?: number
   readonly maxInlineBytes?: number
 }
 
-const defaultTimeoutMillis = 60_000
+/** How long a server may take to start answering. */
+const answerLimit = "60 seconds"
 
 /** How long an answer may pause; a slow one that keeps moving is never cut off. */
 const bodyIdleLimit = "5 minutes"
@@ -275,7 +275,7 @@ export class OpenApiInvoker extends Context.Service<
             .pipe(
               Effect.catch((cause) => unreachable(call, built.url, cause)),
               Effect.timeoutOrElse({
-                duration: call.timeoutMillis ?? defaultTimeoutMillis,
+                duration: answerLimit,
                 orElse: () =>
                   Effect.fail(
                     new InvocationError({
@@ -367,8 +367,4 @@ export class OpenApiInvoker extends Context.Service<
       }
     })
   )
-
-  static readonly unavailableTestLayer: Layer.Layer<OpenApiInvoker> = Layer.succeed(OpenApiInvoker, {
-    call: () => Effect.die("Unexpected OpenAPI invocation")
-  })
 }

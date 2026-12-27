@@ -6,7 +6,7 @@ export type { AddMcpOptions, AddOpenApiOptions } from "./integrations/integratio
 export type { ToolExecution, ToolTarget } from "./integrations/tool-methods.ts"
 export { HostIntegrationDefinition, HostToolDefinition, HostToolError, HostTools } from "./host-tools.ts"
 export type { HostToolInvocation, ToolCallContext } from "./host-tools.ts"
-export { CatalogStore, ClientAuthMethod } from "./catalog/store.ts"
+export { CatalogStore } from "./catalog/store.ts"
 export type {
   ConnectionRecord,
   ConnectionReference,
@@ -31,18 +31,13 @@ export { relayableInput, unrelayableInputMessage } from "./mcp/unrelayable-input
 export { OAuthFlows } from "./oauth/flows.ts"
 export { OpenApiInvoker } from "./openapi/invoke.ts"
 export { SpecCache } from "./openapi/cache.ts"
-export { classify } from "./classify.ts"
-export { checkedFetch, DestinationRefused, Egress, gatewayUserAgent, platformConnect } from "./egress/egress.ts"
-export type { Connect, FetchLike } from "./egress/egress.ts"
+export { Egress, platformConnect } from "./egress/egress.ts"
+export type { Connect } from "./egress/egress.ts"
 export {
-  AllowedOrigin,
   defaultUrlPolicy,
   httpsOnlyUrlPolicy,
   isLoopbackHostname,
-  isPrivateHostname,
-  isPublicAddress,
   parseDestination,
-  parseEndpoint,
   UrlPolicy,
   urlPolicyConfig
 } from "./egress/url-policy.ts"
@@ -51,12 +46,7 @@ export { BlobStore } from "./storage/blobs.ts"
 export type { BlobMetadata, StoredBlob } from "./storage/blobs.ts"
 export { Database, insertStatements, SqlValue } from "./storage/database.ts"
 export type { SqlRow, SqlStatement } from "./storage/database.ts"
-export {
-  connectionCredentialKey,
-  CredentialStore,
-  oauthClientCredentialKey,
-  StoredTokens
-} from "./storage/credentials.ts"
+export { connectionCredentialKey, CredentialStore } from "./storage/credentials.ts"
 export { createEncryption, isSealed } from "./storage/encryption.ts"
 export type { Encryption } from "./storage/encryption.ts"
 export { applyMigrations } from "./storage/migrate.ts"
@@ -72,7 +62,7 @@ export {
 } from "./runtime.ts"
 export type { IntegrationLayerOptions, IntegrationServices } from "./runtime.ts"
 export { listIntegrationOverviews } from "./overview.ts"
-export { installClassified, provisionIntegration } from "./provision.ts"
+export { provisionIntegration } from "./provision.ts"
 export { validateIntegrationNode } from "./validate.ts"
 export {
   authorizeOAuthFlow,
@@ -81,7 +71,6 @@ export {
   discoverOAuth,
   findOAuthClient,
   registerOAuthClient,
-  removeOAuthClient,
   saveOAuthClient,
   startOAuthFlow
 } from "./oauth/connect.ts"
@@ -89,14 +78,10 @@ export type { ConnectionGrant, OAuthMethodSettings, OAuthSetup } from "./oauth/f
 export type { StartedOAuthFlow } from "./oauth/connect.ts"
 
 export {
-  EventsRefusal,
   EventsRefused,
-  failureDetails,
   fromOAuthError,
   InvocationError,
-  InvocationFailure,
   McpError,
-  McpFailureReason,
   OAuthError,
   SpecError,
   StorageError
@@ -104,16 +89,9 @@ export {
 
 export { AuthTemplateSlug, gatewayOAuthClientSlug, OAuthClientSlug, OAuthState } from "./catalog/ids.ts"
 
-export { findAuthMethod, mcpAuthMethods, openApiAuthMethods, requiresAuthentication } from "./catalog/auth-methods.ts"
+export { requiresAuthentication } from "./catalog/auth-methods.ts"
 
-export { compileSpec, previewOf, resolveServer } from "./openapi/compile.ts"
-export type { CompiledSpec } from "./openapi/compile.ts"
-export { splitArguments } from "./openapi/arguments.ts"
-export { ToolCall } from "./tool.ts"
 export type { Tool } from "./tool.ts"
-export { buildRequest } from "./openapi/request.ts"
-export { convertGoogleDiscovery, isGoogleDiscoveryUrl } from "./openapi/google-discovery.ts"
-export { normalizeOutputSchema, normalizeToolResult } from "./mcp/result.ts"
 export { jsonSchemaIssues } from "./json-schema.ts"
 
 export { searchIntegrations } from "./registry.ts"
