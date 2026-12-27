@@ -171,7 +171,7 @@ jobs:
           path: ${{ runner.temp }}/integrations-*.tar.gz
           if-no-files-found: error
 
-  smoke:
+  smoke-linux:
     needs: build
     strategy:
       fail-fast: false
@@ -181,35 +181,41 @@ jobs:
             runner: ubuntu-24.04
           - asset: integrations-linux-arm64
             runner: ubuntu-24.04-arm
-          - asset: integrations-darwin-x64
-            runner: macos-15-intel
     uses: ./.github/workflows/smoke-executable.yml
     with:
       asset: ${{ matrix.asset }}
       runner: ${{ matrix.runner }}
 
   # GitHub cancels a job no runner picks up within 15 minutes, which happens for
-  # Apple silicon. `release` accepts that cancellation, and only that.
-  smoke-darwin-arm64:
+  # macOS. `release` accepts that cancellation, and only that.
+  smoke-macos:
     needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - asset: integrations-darwin-x64
+            runner: macos-15-intel
+          - asset: integrations-darwin-arm64
+            runner: macos-15
     uses: ./.github/workflows/smoke-executable.yml
     with:
-      asset: integrations-darwin-arm64
-      runner: macos-15
+      asset: ${{ matrix.asset }}
+      runner: ${{ matrix.runner }}
 
   release:
-    needs: [preflight, packages, smoke, smoke-darwin-arm64]
+    needs: [preflight, packages, smoke-linux, smoke-macos]
     if: >-
       !cancelled() &&
       needs.packages.result == 'success' &&
-      needs.smoke.result == 'success' &&
-      contains(fromJSON('["success", "cancelled"]'), needs.smoke-darwin-arm64.result)
+      needs.smoke-linux.result == 'success' &&
+      contains(fromJSON('["success", "cancelled"]'), needs.smoke-macos.result)
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - if: needs.smoke-darwin-arm64.result == 'cancelled'
-        run: echo "::warning::No macOS arm64 runner was available, so integrations-darwin-arm64 ships without a smoke test."
+      - if: needs.smoke-macos.result == 'cancelled'
+        run: echo "::warning::A macOS runner was not available, so a macOS executable ships without a smoke test."
       - uses: actions/checkout@v6
         with:
           ref: ${{ needs.preflight.outputs.ref }}
