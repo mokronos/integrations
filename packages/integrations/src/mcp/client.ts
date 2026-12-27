@@ -1,6 +1,6 @@
 import type { Client } from "@modelcontextprotocol/client"
 import { SkillsClient } from "@modelcontextprotocol/client/ext/skills"
-import { Context, Effect, Layer, Option, Schema } from "effect"
+import { Context, Duration, Effect, Layer, Option, Schema } from "effect"
 import { HttpClient, HttpClientRequest } from "effect/http"
 import { McpError } from "../errors.ts"
 import type { EventsRefused } from "../errors.ts"
@@ -156,6 +156,20 @@ const decodeEra = (endpoint: string, client: Client) =>
     )
   )
 
+/** How long a server may take, connecting included, to say what it serves: a profile's listing waits for the slowest. */
+const listTimeout = Duration.seconds(10)
+
+const withinListTimeout =
+  (method: string) =>
+  <A>(listing: Effect.Effect<A, McpError>, { endpoint }: McpServer): Effect.Effect<A, McpError> =>
+    Effect.timeoutOrElse(listing, {
+      duration: listTimeout,
+      orElse: () =>
+        Effect.fail(
+          new McpError({ endpoint, reason: "timeout", detail: `${method}: the server did not answer in time` })
+        )
+    })
+
 export class McpClient extends Context.Service<
   McpClient,
   {
@@ -283,7 +297,8 @@ export class McpClient extends Context.Service<
                 ),
                 Effect.map((resources) => resources.map(resourceOf))
               )
-          )
+          ),
+        withinListTimeout("resources/list")
       )
 
       const readResource = Effect.fn("McpClient.readResource")(
@@ -366,7 +381,8 @@ export class McpClient extends Context.Service<
                 ),
                 Effect.map((skills) => skills.map(skillOf))
               )
-          )
+          ),
+        withinListTimeout("skills/list")
       )
 
       const getSkill = Effect.fn("McpClient.getSkill")(
