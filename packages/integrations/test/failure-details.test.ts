@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { OAuthFailed } from "@integragents/contracts"
-import { failureDetails, McpError } from "../src/errors.ts"
+import { EventsRefused, failureDetails, McpError, SpecError } from "../src/errors.ts"
 
 class RequestFailed extends Error {
   readonly code = "ECONNREFUSED"
@@ -31,6 +31,20 @@ describe("failure details", () => {
       '  request: {"url":"https://mcp.example.com/mcp","headers":{"authorization":"(redacted)","accept":"application/json"}}',
       "  apiKey: (redacted)"
     ])
+  })
+
+  it("leave a URL's credentials out of the message too", () => {
+    const failures = [
+      new SpecError({ source: "https://api.example.com/openapi.json?api_key=sk-live", detail: "HTTP 500" }),
+      new EventsRefused({
+        endpoint: "https://user:hunter2@mcp.example.com/mcp",
+        method: "events/poll",
+        refusal: "forbidden",
+        code: -32024,
+        detail: "no"
+      })
+    ]
+    expect(failures.map((failure) => failureDetails(failure).match(/sk-live|hunter2/g))).toEqual([null, null])
   })
 
   it("give a presented failure's hint, and stop following a cause that loops", () => {
