@@ -150,6 +150,19 @@ const rejectingMcp: Layer.Layer<McpClient> = Layer.effect(
   }))
 )
 
+/** A server that lists its tools only to `token`. */
+const mcpAccepting = (token: string): Layer.Layer<McpClient> =>
+  Layer.effect(
+    McpClient,
+    Effect.map(Effect.service(McpClient).pipe(Effect.provide(stubMcp())), (stub) => ({
+      ...stub,
+      listTools: (server: McpServer, credential: Option.Option<McpCredential>) =>
+        Option.exists(credential, ({ headerValue }) => headerValue === `Bearer ${token}`)
+          ? stub.listTools(server, credential)
+          : Effect.fail(new McpError({ endpoint: server.endpoint, reason: "unauthorized", detail: "401" }))
+    }))
+  )
+
 const testIntegrations = (mcp: Layer.Layer<McpClient> = stubMcp()) =>
   stubbedLayer(Layer.mergeAll(mcp, OpenApiInvoker.unavailableTestLayer))
 
@@ -575,6 +588,40 @@ describe("connections", () => {
         expect(outcome.failure._tag).toBe("InvalidInput")
       }
     })
+  )
+
+  it.effect("keeps nothing of an attempt the server refused, nor replaces what worked", () =>
+    withIntegrations(
+      Effect.gen(function* () {
+        const host = yield* Integrations
+        const credentials = yield* CredentialStore
+        yield* host.addMcp({
+          endpoint: "https://notes.example.com/mcp",
+          name: "Notes",
+          slug: notes,
+          probe: { ...notesProbe, connected: false, requiresAuthentication: true }
+        })
+        const template = AuthTemplateSlug.make(
+          Option.getOrThrow(yield* host.findIntegration(notes)).authMethods[0]?.template ?? ""
+        )
+        const connectWith = (value: string) =>
+          Effect.result(host.createConnection({ owner: "org", integration: notes, name: primary, template, value }))
+        const held = Effect.gen(function* () {
+          const address = connectionAddress({ owner: "org", integration: notes, connection: primary })
+          return {
+            connections: (yield* host.listConnections({ integration: notes })).length,
+            secret: Option.getOrNull(yield* credentials.get(connectionCredentialKey(address)))
+          }
+        })
+
+        expect((yield* connectWith("mistyped"))._tag).toBe("Failure")
+        expect(yield* held).toEqual({ connections: 0, secret: null })
+        expect((yield* connectWith("right"))._tag).toBe("Success")
+        expect((yield* connectWith("mistyped"))._tag).toBe("Failure")
+        expect(yield* held).toEqual({ connections: 1, secret: "right" })
+      }),
+      mcpAccepting("right")
+    )
   )
 
   it.effect("drops the credential with the connection", () =>
