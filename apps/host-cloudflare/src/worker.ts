@@ -14,7 +14,7 @@ import { Gateway } from "./gateway.ts"
 const dashboard = Effect.suspend(() =>
   Command.Build("Dashboard", {
     cwd: fileURLToPath(new URL("../../web", import.meta.url)),
-    command: "bun run --cwd ../.. build:control-plane",
+    command: "bun run build",
     outdir: "dist",
     memo: { include: ["**/*", "../../packages/*/src/**"], lockfile: true }
   })

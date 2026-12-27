@@ -26,6 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup
+      - run: bun run typecheck
       - name: Deploy ${{ inputs.stage || 'staging' }}
         working-directory: apps/host-cloudflare
         env:
