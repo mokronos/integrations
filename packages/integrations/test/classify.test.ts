@@ -51,6 +51,40 @@ describe("detecting an integration", () => {
     }).pipe(Effect.provide(services))
   )
 
+  it.live("leaves a URL's credentials out of the failure", () =>
+    Effect.gen(function* () {
+      const server = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("no", { status: 404 }) })
+        ),
+        (running) => Effect.sync(() => void running.stop(true))
+      )
+      const host = `127.0.0.1:${server.port}`
+      const typed = [
+        `http://${host}/mcp?api_key=hunter2`,
+        "http://alice:hunter2@127.0.0.1:1/mcp",
+        "https:/alice:hunter2@127.0.0.1:1/mcp",
+        "alice:hunter2@tasks.example.com/@team/mcp",
+        "https://alice:hunt/hunter2@tasks.example.com/mcp",
+        "ftp://alice:hunter2@tasks.example.com/mcp"
+      ]
+      const failures = yield* Effect.forEach(typed, (url) => Effect.flip(classify(url)))
+
+      expect(failures.map(({ reason, url }) => [reason, url])).toEqual([
+        ["not-recognized", `http://${host}/mcp?api_key=redacted`],
+        ["unreachable", "http://127.0.0.1:1/mcp"],
+        ["unreachable", "https://127.0.0.1:1/mcp"],
+        ["no-scheme", "tasks.example.com/@team/mcp"],
+        ["unsupported-scheme", "https://tasks.example.com/mcp"],
+        ["unsupported-scheme", "ftp://tasks.example.com/mcp"]
+      ])
+      const reported = failures.map((failure) =>
+        [failure.message, failure.hint, failure.mcp, failure.openapi].join("\n")
+      )
+      expect(reported.filter((text) => /alice|hunter2/.test(text))).toEqual([])
+    }).pipe(Effect.provide(services))
+  )
+
   it.effect("gives up on a server that never answers once the connect timeout passes, without trying OpenAPI too", () =>
     Effect.gen(function* () {
       const silent = yield* silentServer("POST")
