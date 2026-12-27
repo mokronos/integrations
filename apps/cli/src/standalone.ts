@@ -4,6 +4,7 @@ import path from "node:path"
 import { integrationsHome } from "@integragents/client"
 import { embeddedWebAssets } from "integrations:embedded-web"
 import packageMetadata from "../package.json" with { type: "json" }
+import { reportFailure } from "./failure.ts"
 
 const webDirectory = async (): Promise<string> => {
   const directory = path.join(integrationsHome(), "runtime", packageMetadata.version, "web")
@@ -43,7 +44,6 @@ if (import.meta.main) {
   try {
     await standaloneMain(process.argv.slice(2))
   } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error))
-    process.exitCode = 1
+    process.exitCode = reportFailure(error)
   }
 }
