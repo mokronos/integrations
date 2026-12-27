@@ -156,6 +156,21 @@ export function Origin({
   )
 }
 
+/** The longest delay a browser's timer keeps; it fires at once for a longer one. */
+const longestTimer = 2 ** 31 - 1
+
+const useExpired = (expiresAt: Date | null): boolean => {
+  const [now, setNow] = useState(() => Date.now())
+  const expired = expiresAt !== null && expiresAt.getTime() <= now
+  useEffect(() => {
+    if (expiresAt === null || expired) return
+    const remaining = Math.max(0, expiresAt.getTime() - Date.now())
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.min(remaining, longestTimer))
+    return () => window.clearTimeout(timer)
+  }, [expiresAt, expired, now])
+  return expired
+}
+
 function ApprovalCard({
   approval,
   selected,
@@ -165,16 +180,8 @@ function ApprovalCard({
   readonly selected: boolean
   readonly integrations: ReadonlyArray<IntegrationOverview>
 }) {
-  const [expired, setExpired] = useState(false)
+  const expired = useExpired(approval.status === "pending" ? approval.expiresAt : null)
   const asked = askedBy(approval)
-
-  useEffect(() => {
-    if (approval.status !== "pending" || approval.expiresAt === null) return
-    const remaining = approval.expiresAt.getTime() - Date.now()
-    const timer = window.setTimeout(() => setExpired(true), Math.max(0, remaining))
-    return () => window.clearTimeout(timer)
-  }, [approval.expiresAt, approval.status])
-
   const decide = useDecision()
 
   return (
@@ -193,11 +200,7 @@ function ApprovalCard({
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-muted-foreground text-xs">asked {when(approval.createdAt)}</span>
           {approval.status === "pending" || approval.expiresAt !== null ? (
-            <span
-              className={
-                expired && approval.status === "pending" ? "text-destructive text-xs" : "text-muted-foreground text-xs"
-              }
-            >
+            <span className={expired ? "text-destructive text-xs" : "text-muted-foreground text-xs"}>
               ·{" "}
               {approval.expiresAt === null
                 ? "waits until decided"
