@@ -139,15 +139,35 @@ const reportedElsewhere = new Set(["_tag", "name", "message", "hint", "stack", "
 const reportedCauses = 8
 const redacted = "(redacted)"
 
+const secretParametersOf = (url: URL): ReadonlyArray<string> =>
+  [...url.searchParams.keys()].filter((name) => credentialName.test(name))
+
 /** A URL with its password and credential-named query parameters replaced; any other text as it is. */
 const withoutUrlCredentials = (text: string): string => {
   const url = URL.parse(text)
   if (url === null || (url.protocol !== "http:" && url.protocol !== "https:")) return text
-  const secretParameters = [...url.searchParams.keys()].filter((name) => credentialName.test(name))
+  const secretParameters = secretParametersOf(url)
   if (url.password === "" && secretParameters.length === 0) return text
   if (url.password !== "") url.password = "redacted"
   for (const name of secretParameters) url.searchParams.set(name, "redacted")
   return url.href
+}
+
+/**
+ * A URL as a person typed it, its scheme possibly left out, without its user
+ * information and with credential-named query parameters replaced.
+ */
+export const withoutTypedCredentials = (typed: string): string => {
+  const parsed = URL.parse(typed)
+  const complete = /^[a-z][a-z0-9+.-]*:\/\//i.test(typed) || (parsed !== null && parsed.host !== "")
+  const url = complete ? parsed : URL.parse(`https://${typed}`)
+  if (url === null) return typed.replace(/^([a-z][a-z0-9+.-]*:\/\/)?.*@/is, "$1")
+  const secretParameters = secretParametersOf(url)
+  if (url.username === "" && url.password === "" && secretParameters.length === 0) return typed
+  url.username = ""
+  url.password = ""
+  for (const name of secretParameters) url.searchParams.set(name, "redacted")
+  return complete ? url.href : url.href.slice("https://".length)
 }
 
 /** A field's value as JSON encodes it, with credential-named members and URL credentials left out at any depth. */

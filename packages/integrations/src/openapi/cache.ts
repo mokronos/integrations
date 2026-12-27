@@ -2,7 +2,7 @@ import { Cache, Context, Duration, Effect, Layer, Option } from "effect"
 import { HttpClient, HttpClientResponse } from "effect/http"
 import { CatalogStore } from "../catalog/store.ts"
 import type { IntegrationRecord } from "../catalog/store.ts"
-import { describeCause, SpecError } from "../errors.ts"
+import { describeCause, SpecError, withoutTypedCredentials } from "../errors.ts"
 import type { StorageError } from "../errors.ts"
 import { refusedDestination } from "../unreachable.ts"
 import { convertGoogleDiscovery, googleDiscoveryFetchUrl, isGoogleDiscoveryUrl } from "./google-discovery.ts"
@@ -44,7 +44,7 @@ export class SpecCache extends Context.Service<
                   source: url,
                   detail: Option.match(refusedDestination(cause), {
                     onSome: (refused) => refused.message,
-                    onNone: () => describeCause(cause)
+                    onNone: () => describeCause(cause.message.replaceAll(url, withoutTypedCredentials(url)))
                   }),
                   cause
                 })

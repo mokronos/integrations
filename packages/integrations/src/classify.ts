@@ -1,6 +1,7 @@
 import { Effect, Option, Result } from "effect"
 import { DiscoveryFailed, serviceName, slugify } from "@integragents/contracts"
 import type { EndpointClassification } from "@integragents/contracts"
+import { withoutTypedCredentials } from "./errors.ts"
 import type { McpError } from "./errors.ts"
 import { McpClient } from "./mcp/client.ts"
 import { SpecCache } from "./openapi/cache.ts"
@@ -43,22 +44,26 @@ const isHttpUrl = (url: string): boolean => {
 }
 
 export const classify = Effect.fn("Discovery.classify")(function* (url: string) {
+  const reported = withoutTypedCredentials(url)
   if (!isHttpUrl(url)) {
-    return yield* new DiscoveryFailed({ url, reason: url.includes("://") ? "unsupported-scheme" : "no-scheme" })
+    return yield* new DiscoveryFailed({
+      url: reported,
+      reason: url.includes("://") ? "unsupported-scheme" : "no-scheme"
+    })
   }
 
   const mcp = yield* Effect.result(asMcp(url))
   if (Result.isSuccess(mcp)) return mcp.success
   // A host that could not be reached for MCP cannot serve an OpenAPI document either; asking it would wait again.
   if (mcp.failure.reason === "network" || mcp.failure.reason === "timeout") {
-    return yield* new DiscoveryFailed({ url, reason: "unreachable", mcp: mcp.failure.detail })
+    return yield* new DiscoveryFailed({ url: reported, reason: "unreachable", mcp: mcp.failure.detail })
   }
 
   const openapi = yield* Effect.result(asOpenApi(url))
   if (Result.isSuccess(openapi)) return openapi.success
 
   return yield* new DiscoveryFailed({
-    url,
+    url: reported,
     reason: "not-recognized",
     mcp: mcp.failure.detail,
     openapi: openapi.failure
