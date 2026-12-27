@@ -40,7 +40,7 @@ export type {
 } from "./identity.ts"
 export { RememberedOutcome } from "./invocation-keys.ts"
 export type { InvocationKeyRecord, InvocationKeyStore, KeyedCall } from "./invocation-keys.ts"
-export type { OAuthStore } from "./authorization-server.ts"
+export type { OAuthApplication, OAuthStore } from "./authorization-server.ts"
 export type { CreateProfileInput, GatewayOverviewCounts, ProfileSettings, ProfileStore } from "./profiles.ts"
 export type { ToolSnapshotStore } from "./tool-snapshots.ts"
 
