@@ -1,0 +1,1162 @@
+[
+  {
+    "task": "github-month",
+    "mode": "native",
+    "runs": 3,
+    "correct": 1,
+    "peak": 40534,
+    "totals": [
+      {
+        "dollars": 0.1125088,
+        "seconds": 19.728
+      },
+      {
+        "dollars": 0.1125196,
+        "seconds": 21.605
+      },
+      {
+        "dollars": 0.1115587,
+        "seconds": 19.383
+      }
+    ],
+    "phases": [
+      {
+        "phase": "start",
+        "dollars": 0.048988,
+        "seconds": 0,
+        "tokens": 12247,
+        "requests": 0
+      },
+      {
+        "phase": "learn",
+        "dollars": 0,
+        "seconds": 0,
+        "tokens": 0,
+        "requests": 0
+      },
+      {
+        "phase": "failed",
+        "dollars": 0,
+        "seconds": 0,
+        "tokens": 0,
+        "requests": 0
+      },
+      {
+        "phase": "work",
+        "dollars": 0.043005666666666664,
+        "seconds": 10.082333333333333,
+        "tokens": 8684.333333333334,
+        "requests": 2
+      },
+      {
+        "phase": "answer",
+        "dollars": 0.02020203333333333,
+        "seconds": 10.156333333333334,
+        "tokens": 0,
+        "requests": 1
+      }
+    ]
+  },
+  {
+    "task": "github-month",
+    "mode": "search",
+    "runs": 3,
+    "correct": 3,
+    "peak": 32921,
+    "totals": [
+      {
+        "dollars": 0.0765226,
+        "seconds": 23.025
+      },
+      {
+        "dollars": 0.10876279999999999,
+        "seconds": 45.234
+      },
+      {
+        "dollars": 0.0697141,
+        "seconds": 21.192999999999998
+      }
+    ],
+    "phases": [
+      {
+        "phase": "start",
+        "dollars": 0.004672,
+        "seconds": 0,
+        "tokens": 1168,
+        "requests": 0
+      },
+      {
+        "phase": "learn",
+        "dollars": 0.0079757,
+        "seconds": 7.932333333333335,
+        "tokens": 1566.6666666666667,
+        "requests": 1.3333333333333333
+      },
+      {
+        "phase": "failed",
+        "dollars": 0,
+        "seconds": 0,
+        "tokens": 0,
+        "requests": 0
+      },
+      {
+        "phase": "work",
+        "dollars": 0.054696066666666654,
+        "seconds": 12.237,
+        "tokens": 10583.666666666666,
+        "requests": 2.3333333333333335
+      },
+      {
+        "phase": "answer",
+        "dollars": 0.017656066666666668,
+        "seconds": 9.648000000000001,
+        "tokens": 0,
+        "requests": 1
+      }
+    ]
+  },
+  {
+    "task": "github-month",
+    "mode": "cli",
+    "runs": 3,
+    "correct": 3,
+    "peak": 20160,
+    "totals": [
+      {
+        "dollars": 0.011034600000000002,
+        "seconds": 14.629999999999999
+      },
+      {
+        "dollars": 0.013663499999999999,
+        "seconds": 13.445
+      },
+      {
+        "dollars": 0.0100746,
+        "seconds": 11.45
+      }
+    ],
+    "phases": [
+      {
+        "phase": "start",
+        "dollars": 0.0006520000000000001,
+        "seconds": 0,
+        "tokens": 163,
+        "requests": 0
+      },
+      {
+        "phase": "learn",
+        "dollars": 0,
+        "seconds": 0,
+        "tokens": 0,
+        "requests": 0
+      },
+      {
+        "phase": "failed",
+        "dollars": 0,
+        "seconds": 0,
+        "tokens": 0,
+        "requests": 0
+      },
+      {
+        "phase": "work",
+        "dollars": 0.004981533333333333,
+        "seconds": 9.593333333333332,
+        "tokens": 394,
+        "requests": 1.3333333333333333
+      },
+      {
+        "phase": "answer",
+        "dollars": 0.005957366666666668,
+        "seconds": 3.5816666666666666,
+        "tokens": 0,
+        "requests": 1
+      }
+    ]
+  },
+  {
+    "task": "github-month",
+    "mode": "code",
+    "runs": 3,
+    "correct": 3,
+    "peak": 29473,
+    "totals": [
+      {
+        "dollars": 0.0585382,
+        "seconds": 21.198
+      },
+      {
+        "dollars": 0.067314,
+        "seconds": 37.568
+      },
+      {
+        "dollars": 0.063399,
+        "seconds": 32.947
+      }
+    ],
+    "phases": [
+      {
+        "phase": "start",
+        "dollars": 0.009066666666666666,
+        "seconds": 0,
+        "tokens": 2266.6666666666665,
+        "requests": 0
+      },
+      {
+        "phase": "learn",
+        "dollars": 0.019681333333333332,
+        "seconds": 3.1910000000000003,
+        "tokens": 4760.333333333333,
+        "requests": 1
+      },
+      {
+        "phase": "failed",
+        "dollars": 0.006904333333333333,
+        "seconds": 6.079666666666667,
+        "tokens": 566,
+        "requests": 0.6666666666666666
+      },
+      {
+        "phase": "work",
+        "dollars": 0.021143166666666668,
+        "seconds": 17.31566666666667,
+        "tokens": 2277.3333333333335,
+        "requests": 2
+      },
+      {
+        "phase": "answer",
+        "dollars": 0.006288233333333333,
+        "seconds": 3.984666666666667,
+        "tokens": 0,
+        "requests": 1
+      }
+    ]
+  },
+  {
+    "task": "postgres-month",
+    "mode": "native",
+    "runs": 3,
+    "correct": 3,
+    "peak": 23181,
+    "totals": [
+      {
+        "dollars": 0.0354964,
+        "seconds": 12.899000000000001
+      },
+      {
+        "dollars": 0.0327411,
+        "seconds": 11.190000000000001
+      },
+      {
+        "dollars": 0.0363809,
+        "seconds": 11.367
+      }
+    ],
+    "phases": [
+      {
+        "phase": "start",
+        "dollars": 0.002784,
+        "seconds": 0,
+        "tokens": 696,
+        "requests": 0
+      },
+      {
+        "phase": "learn",
+        "dollars": 0.005583333333333333,
+        "seconds": 1.7026666666666668,
+        "tokens": 1096.6666666666667,
+        "requests": 1
+      },
+      {
+        "phase": "failed",
+        "dollars": 0.0051374666666666674,
+        "seconds": 2.2383333333333333,
+        "tokens": 300.3333333333333,
+        "requests": 0.6666666666666666
+      },
+      {
+        "phase": "work",
+        "dollars": 0.0157428,
+        "seconds": 4.874333333333333,
+        "tokens": 1484.6666666666667,
+        "requests": 2.3333333333333335
+      },
+      {
+        "phase": "answer",
+        "dollars": 0.0056252,
+        "seconds": 3.0033333333333334,
+        "tokens": 0,
+        "requests": 1
+      }
+    ]
+  },
+  {
+    "task": "postgres-month",
+    "mode": "search",
+    "runs": 3,
+    "correct": 3,
+    "peak": 23427,
+    "totals": [
+      {
+        "dollars": 0.039811700000000005,
+        "seconds": 14.788
+      },
+      {
+        "dollars": 0.03811540000000001,
+        "seconds": 13.261
+      },
+      {
+        "dollars": 0.038647999999999995,
+        "seconds": 13.451
+      }
+    ],
+    "phases": [
+      {
+        "phase": "start",
+        "dollars": 0.000824,
+        "seconds": 0,
+        "tokens": 206,
+        "requests": 0
+      },
+      {
+        "phase": "learn",
+        "dollars": 0.003254,
+        "seconds": 1.8563333333333334,
+        "tokens": 621,
+        "requests": 1
+      },
+      {
+        "phase": "failed",
+        "dollars": 0.007641066666666666,
+        "seconds": 3.1376666666666666,
+        "tokens": 445.3333333333333,
+        "requests": 1
+      },
+      {
+        "phase": "work",
+        "dollars": 0.022025000000000003,
+        "seconds": 5.845666666666666,
+        "tokens": 2552,
+        "requests": 3
+      },
+      {
+        "phase": "answer",
+        "dollars": 0.0051143,
+        "seconds": 2.9936666666666665,
+        "tokens": 0,
+        "requests": 1
+      }
+    ]
+  },
+  {
+    "task": "postgres-month",
+    "mode": "cli",
+    "runs": 3,
+    "correct": 3,
+    "peak": 21576,
+    "totals": [
+      {
+        "dollars": 0.0238483,
+        "seconds": 11.039
+      },
+      {
+        "dollars": 0.0235712,
+        "seconds": 11.509
+      },
+      {
+        "dollars": 0.0240341,
+        "seconds": 12.114
+      }
+    ],
+    "phases": [
+      {
+        "phase": "start",
+        "dollars": 0.000716,
+        "seconds": 0,
+        "tokens": 179,
+        "requests": 0
+      },
+      {
+        "phase": "learn",
+        "dollars": 0.009095533333333334,
+        "seconds": 3.981,
+        "tokens": 1261,
+        "requests": 2
+      },
+      {
+        "phase": "failed",
+        "dollars": 0,
+        "seconds": 0,
+        "tokens": 0,
+        "requests": 0
+      },
+      {
+        "phase": "work",
+        "dollars": 0.008272033333333333,
+        "seconds": 3.5356666666666663,
+        "tokens": 532.6666666666666,
+        "requests": 1
+      },
+      {
+        "phase": "answer",
+        "dollars": 0.0057343,
+        "seconds": 4.037333333333334,
+        "tokens": 0,
+        "requests": 1
+      }
+    ]
+  },
+  {
+    "task": "postgres-month",
+    "mode": "code",
+    "runs": 3,
+    "correct": 3,
+    "peak": 26646,
+    "totals": [
+      {
+        "dollars": 0.0428669,
+        "seconds": 10.777000000000001
+      },
+      {
+        "dollars": 0.04921269999999999,
+        "seconds": 15.038
+      },
+      {
+        "dollars": 0.0454381,
+        "seconds": 21.381
+      }
+    ],
+    "phases": [
+      {
+        "phase": "start",
+        "dollars": 0.006273333333333333,
+        "seconds": 0,
+        "tokens": 1568.3333333333333,
+        "requests": 0
+      },
+      {
+        "phase": "learn",
+        "dollars": 0.01447133333333333,
+        "seconds": 1.9939999999999998,
+        "tokens": 3460.3333333333335,
+        "requests": 1
+      },
+      {
+        "phase": "failed",
+        "dollars": 0,
+        "seconds": 0,
+        "tokens": 0,
+        "requests": 0
+      },
+      {
+        "phase": "work",
+        "dollars": 0.018680966666666667,
+        "seconds": 9.593333333333334,
+        "tokens": 2014.3333333333333,
+        "requests": 2
+      },
+      {
+        "phase": "answer",
+        "dollars": 0.006413600000000001,
+        "seconds": 4.144666666666667,
+        "tokens": 0,
+        "requests": 1
+      }
+    ]
+  },
+  {
+    "task": "kubernetes-broken",
+    "mode": "native",
+    "runs": 3,
+    "correct": 3,
+    "peak": 31917,
+    "totals": [
+      {
+        "dollars": 0.061287,
+        "seconds": 7.17
+      },
+      {
+        "dollars": 0.061527,
+        "seconds": 21.172
+      },
+      {
+        "dollars": 0.06097179999999999,
+        "seconds": 6.934
+      }
+    ],
+    "phases": [
+      {
+        "phase": "start",
+        "dollars": 0.021105333333333334,
+        "seconds": 0,
+        "tokens": 5276.333333333333,
+        "requests": 0
+      },
+      {
+        "phase": "learn",
+        "dollars": 0,
+        "seconds": 0,
+        "tokens": 0,
+        "requests": 0
+      },
+      {
+        "phase": "failed",
+        "dollars": 0,
+        "seconds": 0,
+        "tokens": 0,
+        "requests": 0
+      },
+      {
+        "phase": "work",
+        "dollars": 0.029062,
+        "seconds": 5.806666666666666,
+        "tokens": 7038,
+        "requests": 1
+      },
+      {
+        "phase": "answer",
+        "dollars": 0.011094600000000001,
+        "seconds": 5.951999999999999,
+        "tokens": 0,
+        "requests": 1
+      }
+    ]
+  },
+  {
+    "task": "kubernetes-broken",
+    "mode": "search",
+    "runs": 3,
+    "correct": 3,
+    "peak": 28040,
+    "totals": [
+      {
+        "dollars": 0.047874900000000005,
+        "seconds": 7.133
+      },
+      {
+        "dollars": 0.047804900000000004,
+        "seconds": 16.343
+      },
+      {
+        "dollars": 0.04776230000000001,
+        "seconds": 8.146
+      }
+    ],
+    "phases": [
+      {
+        "phase": "start",
+        "dollars": 0.0014759999999999999,
+        "seconds": 0,
+        "tokens": 369,
+        "requests": 0
+      },
+      {
+        "phase": "learn",
+        "dollars": 0.004768666666666667,
+        "seconds": 2.077666666666667,
+        "tokens": 1029.6666666666667,
+        "requests": 1
+      },
+      {
+        "phase": "failed",
+        "dollars": 0,
+        "seconds": 0,
+        "tokens": 0,
+        "requests": 0
+      },
+      {
+        "phase": "work",
+        "dollars": 0.0310592,
+        "seconds": 1.984333333333333,
+        "tokens": 7038,
+        "requests": 1
+      },
+      {
+        "phase": "answer",
+        "dollars": 0.010510166666666668,
+        "seconds": 6.478666666666666,
+        "tokens": 0,
+        "requests": 1
+      }
+    ]
+  },
+  {
+    "task": "kubernetes-broken",
+    "mode": "cli",
+    "runs": 3,
+    "correct": 3,
+    "peak": 20117,
+    "totals": [
+      {
+        "dollars": 0.013587400000000001,
+        "seconds": 7.843
+      },
+      {
+        "dollars": 0.013817400000000002,
+        "seconds": 8.47
+      },
+      {
+        "dollars": 0.0123294,
+        "seconds": 11.018
+      }
+    ],
+    "phases": [
+      {
+        "phase": "start",
+        "dollars": 0.0006039999999999999,
+        "seconds": 0,
+        "tokens": 151,
+        "requests": 0
+      },
+      {
+        "phase": "learn",
+        "dollars": 0,
+        "seconds": 0,
+        "tokens": 0,
+        "requests": 0
+      },
+      {
+        "phase": "failed",
+        "dollars": 0,
+        "seconds": 0,
+        "tokens": 0,
+        "requests": 0
+      },
+      {
+        "phase": "work",
+        "dollars": 0.003168666666666667,
+        "seconds": 3.877333333333333,
+        "tokens": 363,
+        "requests": 1
+      },
+      {
+        "phase": "answer",
+        "dollars": 0.009472066666666668,
+        "seconds": 5.2330000000000005,
+        "tokens": 0,
+        "requests": 1
+      }
+    ]
+  },
+  {
+    "task": "kubernetes-broken",
+    "mode": "code",
+    "runs": 3,
+    "correct": 3,
+    "peak": 31481,
+    "totals": [
+      {
+        "dollars": 0.0768452,
+        "seconds": 11.498000000000001
+      },
+      {
+        "dollars": 0.0661757,
+        "seconds": 16.995
+      },
+      {
+        "dollars": 0.0652951,
+        "seconds": 12.668
+      }
+    ],
+    "phases": [
+      {
+        "phase": "start",
+        "dollars": 0.006408,
+        "seconds": 0,
+        "tokens": 1602,
+        "requests": 0
+      },
+      {
+        "phase": "learn",
+        "dollars": 0.029470666666666662,
+        "seconds": 1.9430000000000003,
+        "tokens": 7197.666666666667,
+        "requests": 1
+      },
+      {
+        "phase": "failed",
+        "dollars": 0,
+        "seconds": 0,
+        "tokens": 0,
+        "requests": 0
+      },
+      {
+        "phase": "work",
+        "dollars": 0.0226121,
+        "seconds": 6.649,
+        "tokens": 3078.6666666666665,
+        "requests": 2
+      },
+      {
+        "phase": "answer",
+        "dollars": 0.010947900000000002,
+        "seconds": 5.128333333333334,
+        "tokens": 0,
+        "requests": 1
+      }
+    ]
+  },
+  {
+    "task": "fjel-month",
+    "mode": "native",
+    "runs": 3,
+    "correct": 2,
+    "peak": 30735,
+    "totals": [
+      {
+        "dollars": 0.07119339999999999,
+        "seconds": 13.063
+      },
+      {
+        "dollars": 0.06354069999999999,
+        "seconds": 17.645
+      },
+      {
+        "dollars": 0.0856741,
+        "seconds": 17.002
+      }
+    ],
+    "phases": [
+      {
+        "phase": "start",
+        "dollars": 0.012612,
+        "seconds": 0,
+        "tokens": 3153,
+        "requests": 0
+      },
+      {
+        "phase": "learn",
+        "dollars": 0,
+        "seconds": 0,
+        "tokens": 0,
+        "requests": 0
+      },
+      {
+        "phase": "failed",
+        "dollars": 0,
+        "seconds": 0,
+        "tokens": 0,
+        "requests": 0
+      },
+      {
+        "phase": "work",
+        "dollars": 0.03754626666666666,
+        "seconds": 3.8200000000000003,
+        "tokens": 7979.333333333333,
+        "requests": 2
+      },
+      {
+        "phase": "answer",
+        "dollars": 0.023311133333333334,
+        "seconds": 12.083333333333334,
+        "tokens": 0,
+        "requests": 1
+      }
+    ]
+  },
+  {
+    "task": "fjel-month",
+    "mode": "search",
+    "runs": 3,
+    "correct": 2,
+    "peak": 29769,
+    "totals": [
+      {
+        "dollars": 0.0611851,
+        "seconds": 18.862000000000002
+      },
+      {
+        "dollars": 0.08115960000000001,
+        "seconds": 23.564
+      },
+      {
+        "dollars": 0.0745579,
+        "seconds": 17.266
+      }
+    ],
+    "phases": [
+      {
+        "phase": "start",
+        "dollars": 0.00172,
+        "seconds": 0,
+        "tokens": 430,
+        "requests": 0
+      },
+      {
+        "phase": "learn",
+        "dollars": 0.004726,
+        "seconds": 1.647,
+        "tokens": 959,
+        "requests": 1
+      },
+      {
+        "phase": "failed",
+        "dollars": 0,
+        "seconds": 0,
+        "tokens": 0,
+        "requests": 0
+      },
+      {
+        "phase": "work",
+        "dollars": 0.05307320000000001,
+        "seconds": 10.213666666666667,
+        "tokens": 8777,
+        "requests": 2.6666666666666665
+      },
+      {
+        "phase": "answer",
+        "dollars": 0.012781666666666669,
+        "seconds": 8.036666666666667,
+        "tokens": 0,
+        "requests": 1
+      }
+    ]
+  },
+  {
+    "task": "fjel-month",
+    "mode": "cli",
+    "runs": 3,
+    "correct": 3,
+    "peak": 22098,
+    "totals": [
+      {
+        "dollars": 0.0287624,
+        "seconds": 12.068999999999999
+      },
+      {
+        "dollars": 0.0237587,
+        "seconds": 97.313
+      },
+      {
+        "dollars": 0.0279552,
+        "seconds": 13.689000000000002
+      }
+    ],
+    "phases": [
+      {
+        "phase": "start",
+        "dollars": 0.00066,
+        "seconds": 0,
+        "tokens": 165,
+        "requests": 0
+      },
+      {
+        "phase": "learn",
+        "dollars": 0.008515466666666666,
+        "seconds": 32.63233333333333,
+        "tokens": 1319.6666666666667,
+        "requests": 2
+      },
+      {
+        "phase": "failed",
+        "dollars": 0,
+        "seconds": 0,
+        "tokens": 0,
+        "requests": 0
+      },
+      {
+        "phase": "work",
+        "dollars": 0.011390266666666668,
+        "seconds": 4.707666666666666,
+        "tokens": 1010,
+        "requests": 1.6666666666666667
+      },
+      {
+        "phase": "answer",
+        "dollars": 0.0062597,
+        "seconds": 3.683666666666667,
+        "tokens": 0,
+        "requests": 1
+      }
+    ]
+  },
+  {
+    "task": "fjel-month",
+    "mode": "code",
+    "runs": 3,
+    "correct": 3,
+    "peak": 25851,
+    "totals": [
+      {
+        "dollars": 0.0467694,
+        "seconds": 13.365
+      },
+      {
+        "dollars": 0.0550851,
+        "seconds": 14.501
+      },
+      {
+        "dollars": 0.0405544,
+        "seconds": 11.087
+      }
+    ],
+    "phases": [
+      {
+        "phase": "start",
+        "dollars": 0.006469333333333333,
+        "seconds": 0,
+        "tokens": 1617.3333333333333,
+        "requests": 0
+      },
+      {
+        "phase": "learn",
+        "dollars": 0.010085333333333333,
+        "seconds": 1.805,
+        "tokens": 2366.3333333333335,
+        "requests": 1
+      },
+      {
+        "phase": "failed",
+        "dollars": 0.007183866666666666,
+        "seconds": 2.3926666666666665,
+        "tokens": 686.3333333333334,
+        "requests": 0.6666666666666666
+      },
+      {
+        "phase": "work",
+        "dollars": 0.017637766666666665,
+        "seconds": 5.489666666666667,
+        "tokens": 1577.6666666666667,
+        "requests": 2
+      },
+      {
+        "phase": "answer",
+        "dollars": 0.0060933333333333325,
+        "seconds": 3.297,
+        "tokens": 0,
+        "requests": 1
+      }
+    ]
+  },
+  {
+    "task": "fjel-brakes",
+    "mode": "native",
+    "runs": 3,
+    "correct": 3,
+    "peak": 35734,
+    "totals": [
+      {
+        "dollars": 0.1321089,
+        "seconds": 24.262999999999998
+      },
+      {
+        "dollars": 0.0684741,
+        "seconds": 15.506
+      },
+      {
+        "dollars": 0.0856104,
+        "seconds": 14.625
+      }
+    ],
+    "phases": [
+      {
+        "phase": "start",
+        "dollars": 0.01256,
+        "seconds": 0,
+        "tokens": 3140,
+        "requests": 0
+      },
+      {
+        "phase": "learn",
+        "dollars": 0,
+        "seconds": 0,
+        "tokens": 0,
+        "requests": 0
+      },
+      {
+        "phase": "failed",
+        "dollars": 0,
+        "seconds": 0,
+        "tokens": 0,
+        "requests": 0
+      },
+      {
+        "phase": "work",
+        "dollars": 0.07201216666666667,
+        "seconds": 12.602333333333334,
+        "tokens": 12991.333333333334,
+        "requests": 2.6666666666666665
+      },
+      {
+        "phase": "answer",
+        "dollars": 0.010825633333333334,
+        "seconds": 5.529,
+        "tokens": 0,
+        "requests": 1
+      }
+    ]
+  },
+  {
+    "task": "fjel-brakes",
+    "mode": "search",
+    "runs": 3,
+    "correct": 3,
+    "peak": 30318,
+    "totals": [
+      {
+        "dollars": 0.08929999999999999,
+        "seconds": 21.675
+      },
+      {
+        "dollars": 0.0662606,
+        "seconds": 16.735
+      },
+      {
+        "dollars": 0.0609826,
+        "seconds": 14.893
+      }
+    ],
+    "phases": [
+      {
+        "phase": "start",
+        "dollars": 0.001668,
+        "seconds": 0,
+        "tokens": 417,
+        "requests": 0
+      },
+      {
+        "phase": "learn",
+        "dollars": 0.00972,
+        "seconds": 2.233,
+        "tokens": 2070,
+        "requests": 1
+      },
+      {
+        "phase": "failed",
+        "dollars": 0,
+        "seconds": 0,
+        "tokens": 0,
+        "requests": 0
+      },
+      {
+        "phase": "work",
+        "dollars": 0.050885633333333326,
+        "seconds": 10.081666666666667,
+        "tokens": 8227.666666666666,
+        "requests": 2.3333333333333335
+      },
+      {
+        "phase": "answer",
+        "dollars": 0.009907433333333335,
+        "seconds": 5.453,
+        "tokens": 0,
+        "requests": 1
+      }
+    ]
+  },
+  {
+    "task": "fjel-brakes",
+    "mode": "cli",
+    "runs": 3,
+    "correct": 3,
+    "peak": 25453,
+    "totals": [
+      {
+        "dollars": 0.048741799999999995,
+        "seconds": 17.61
+      },
+      {
+        "dollars": 0.0439298,
+        "seconds": 15.333
+      },
+      {
+        "dollars": 0.0469771,
+        "seconds": 15.633999999999999
+      }
+    ],
+    "phases": [
+      {
+        "phase": "start",
+        "dollars": 0.00042933333333333327,
+        "seconds": 0,
+        "tokens": 107.33333333333333,
+        "requests": 0
+      },
+      {
+        "phase": "learn",
+        "dollars": 0.019262599999999998,
+        "seconds": 5.085333333333334,
+        "tokens": 3687.3333333333335,
+        "requests": 2.3333333333333335
+      },
+      {
+        "phase": "failed",
+        "dollars": 0,
+        "seconds": 0,
+        "tokens": 0,
+        "requests": 0
+      },
+      {
+        "phase": "work",
+        "dollars": 0.020222266666666665,
+        "seconds": 7.6209999999999996,
+        "tokens": 2055.3333333333335,
+        "requests": 2
+      },
+      {
+        "phase": "answer",
+        "dollars": 0.0066353666666666665,
+        "seconds": 3.486,
+        "tokens": 0,
+        "requests": 1
+      }
+    ]
+  },
+  {
+    "task": "fjel-brakes",
+    "mode": "code",
+    "runs": 3,
+    "correct": 3,
+    "peak": 27007,
+    "totals": [
+      {
+        "dollars": 0.055738499999999996,
+        "seconds": 14.523000000000001
+      },
+      {
+        "dollars": 0.053414500000000004,
+        "seconds": 15.257000000000001
+      },
+      {
+        "dollars": 0.0530426,
+        "seconds": 14.33
+      }
+    ],
+    "phases": [
+      {
+        "phase": "start",
+        "dollars": 0.0065186666666666665,
+        "seconds": 0,
+        "tokens": 1629.6666666666667,
+        "requests": 0
+      },
+      {
+        "phase": "learn",
+        "dollars": 0.010068666666666665,
+        "seconds": 1.5543333333333333,
+        "tokens": 2364.6666666666665,
+        "requests": 1
+      },
+      {
+        "phase": "failed",
+        "dollars": 0,
+        "seconds": 0,
+        "tokens": 0,
+        "requests": 0
+      },
+      {
+        "phase": "work",
+        "dollars": 0.03102963333333333,
+        "seconds": 9.972666666666667,
+        "tokens": 3410,
+        "requests": 3
+      },
+      {
+        "phase": "answer",
+        "dollars": 0.006448233333333333,
+        "seconds": 3.1763333333333335,
+        "tokens": 0,
+        "requests": 1
+      }
+    ]
+  }
+]

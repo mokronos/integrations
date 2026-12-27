@@ -1,0 +1,118 @@
+[
+  {
+    "task": "fjel-month",
+    "mode": "search",
+    "runs": 3,
+    "correct": 3,
+    "peak": 31208,
+    "totals": [
+      {
+        "dollars": 0.07525029999999999,
+        "seconds": 18.063000000000002
+      },
+      {
+        "dollars": 0.0904652,
+        "seconds": 30.663
+      },
+      {
+        "dollars": 0.0789443,
+        "seconds": 20.796
+      }
+    ],
+    "phases": [
+      {
+        "phase": "start",
+        "dollars": 0.0016626666666666665,
+        "seconds": 0,
+        "tokens": 415.6666666666667,
+        "requests": 0
+      },
+      {
+        "phase": "learn",
+        "dollars": 0.004927333333333333,
+        "seconds": 1.7279999999999998,
+        "tokens": 1009.3333333333334,
+        "requests": 1
+      },
+      {
+        "phase": "failed",
+        "dollars": 0,
+        "seconds": 0,
+        "tokens": 0,
+        "requests": 0
+      },
+      {
+        "phase": "work",
+        "dollars": 0.05509939999999999,
+        "seconds": 11.011666666666668,
+        "tokens": 10180,
+        "requests": 2.6666666666666665
+      },
+      {
+        "phase": "answer",
+        "dollars": 0.01986386666666667,
+        "seconds": 10.434333333333333,
+        "tokens": 0,
+        "requests": 1
+      }
+    ]
+  },
+  {
+    "task": "fjel-month",
+    "mode": "code",
+    "runs": 3,
+    "correct": 3,
+    "peak": 25314,
+    "totals": [
+      {
+        "dollars": 0.0374132,
+        "seconds": 10.024999999999999
+      },
+      {
+        "dollars": 0.0493886,
+        "seconds": 30.144000000000002
+      },
+      {
+        "dollars": 0.0356586,
+        "seconds": 8.46
+      }
+    ],
+    "phases": [
+      {
+        "phase": "start",
+        "dollars": 0.006501333333333334,
+        "seconds": 0,
+        "tokens": 1625.3333333333333,
+        "requests": 0
+      },
+      {
+        "phase": "learn",
+        "dollars": 0.01009,
+        "seconds": 1.7309999999999999,
+        "tokens": 2366.6666666666665,
+        "requests": 1
+      },
+      {
+        "phase": "failed",
+        "dollars": 0.002857433333333333,
+        "seconds": 1.688,
+        "tokens": 276,
+        "requests": 0.3333333333333333
+      },
+      {
+        "phase": "work",
+        "dollars": 0.014516933333333334,
+        "seconds": 9.035333333333334,
+        "tokens": 1443,
+        "requests": 1.3333333333333333
+      },
+      {
+        "phase": "answer",
+        "dollars": 0.006854433333333333,
+        "seconds": 3.7553333333333327,
+        "tokens": 0,
+        "requests": 1
+      }
+    ]
+  }
+]

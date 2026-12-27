@@ -4,17 +4,29 @@
  *   bun run bench/run.ts --out <dir> --gateway-home <sandbox home> [--task github-month] [--mode gateway] [--runs 3] [--concurrency 6] [--model claude-sonnet-5-5]
  *
  * GitHub allows 30 searches a minute, so run github-month with --concurrency 1.
+ * --crowd connects the servers of every task at once, as a real setup would have.
+ * --fjel-url and --fjel-cli point at another build of fjel, see variants.ts.
  * --checkout <dir> takes the `i` CLI and its skill from another checkout, to compare versions.
  *
  * Needs `gh` logged in, `psql`, `kubectl`, `tmux`, `bwrap`, `dist/fjel` (bun run build), `bun run mcp`, `bench/services.ts`, and a sandbox gateway
  * with the servers connected as `github`, `postgres`, `kubernetes` and `fjel`.
  */
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
-import { homedir } from "node:os"
+import { copyFileSync, existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { parseArgs } from "node:util"
-import { Schema } from "effect"
 import { cluster, postgresUrl, serverUrls } from "./endpoints.ts"
+import {
+  baseEnv,
+  gatewayIn,
+  headless,
+  installAgent,
+  installed,
+  interactive,
+  privateTmp,
+  transcriptOf,
+  usedCodeMode,
+  type Session
+} from "./session.ts"
 import { Mode, promptFor, TaskId, tasks } from "./tasks.ts"
 
 const { values } = parseArgs({
@@ -28,6 +40,8 @@ const { values } = parseArgs({
     model: { type: "string", default: "claude-sonnet-5-5" },
     claude: { type: "string", default: Bun.which("claude") ?? "claude" },
     checkout: { type: "string", default: path.resolve(import.meta.dirname, "../../..") },
+    crowd: { type: "boolean", default: false },
+    "fjel-cli": { type: "string", default: path.resolve(import.meta.dirname, "../dist/fjel") },
     "fjel-url": { type: "string", default: "http://127.0.0.1:47920/mcp" }
   }
 })
@@ -36,9 +50,7 @@ if (values.out === undefined || values["gateway-home"] === undefined)
 
 const out = path.resolve(values.out)
 const gatewayHome = values["gateway-home"]
-const example = path.resolve(import.meta.dirname, "..")
 const checkout = path.resolve(values.checkout)
-const skill = path.join(checkout, ".agents/skills/integrations")
 const token = Bun.spawnSync(["gh", "auth", "token"]).stdout.toString().trim()
 const servers = {
   github: {
@@ -51,9 +63,7 @@ const servers = {
   fjel: { type: "http", url: values["fjel-url"] }
 } as const
 
-const gateway = Schema.decodeUnknownSync(
-  Schema.fromJsonString(Schema.Struct({ url: Schema.String, apiKey: Schema.String }))
-)(readFileSync(path.join(gatewayHome, "gateway.json"), "utf8"))
+const gateway = gatewayIn(gatewayHome)
 const gatewayServer = {
   type: "http",
   url: `${gateway.url}/mcp`,
@@ -73,27 +83,13 @@ const serverOf = {
 
 const inCodeMode = (mode: Mode): boolean => mode === "code" || mode === "gateway-code"
 
-const installed = (name: string): string => {
-  const found = Bun.which(name)
-  if (found === null) throw new Error(`${name} is not installed`)
-  return found
-}
-
-/** Runs keep scratch files under the same obvious names, so each gets a /tmp of its own. */
-const privateTmp = (directory: string): ReadonlyArray<string> =>
-  [installed("bwrap"), "--dev-bind", "/", "/", "--tmpfs", "/tmp"].concat(
-    [directory, checkout, gatewayHome].flatMap((visible) => ["--bind", visible, visible]),
-    "--chdir",
-    directory
-  )
-
 interface Job {
   readonly id: string
   readonly task: TaskId
   readonly mode: Mode
 }
 
-const prepare = (job: Job) => {
+const prepare = (job: Job): Session => {
   const { tool } = tasks[job.task]
   const directory = path.join(out, "work", job.id)
   const bin = path.join(directory, ".bin")
@@ -105,28 +101,17 @@ const prepare = (job: Job) => {
       ? {}
       : server === "gateway"
         ? { integrations: gatewayServer }
-        : { [tool]: { ...servers[tool], alwaysLoad: job.mode === "native" } }
+        : Object.fromEntries(
+            Object.entries(servers)
+              .filter(([name]) => values.crowd || name === tool)
+              .map(([name, connected]) => [name, { ...connected, alwaysLoad: job.mode === "native" }])
+          )
   const config = path.join(directory, ".mcp-bench.json")
   writeFileSync(config, JSON.stringify({ mcpServers }))
-  if (job.mode === "cli" && tool === "fjel") symlinkSync(path.join(example, "dist/fjel"), path.join(bin, "fjel"))
-  if (job.mode === "gateway") {
-    const agent = path.join(checkout, "apps/cli/dist/i")
-    if (!existsSync(agent)) throw new Error(`${agent} is missing: run \`bun run install:local\` in ${checkout}`)
-    symlinkSync(agent, path.join(bin, "i"))
-    cpSync(skill, path.join(directory, ".claude/skills/integrations"), { recursive: true })
-  }
-  const env = new Map([
-    ["HOME", homedir()],
-    ["USER", process.env["USER"] ?? ""],
-    ["PATH", `${bin}:/usr/local/bin:/usr/bin:/bin`],
-    ["LANG", "C.UTF-8"],
-    ["TERM", "xterm-256color"],
-    ["SHELL", "/bin/bash"],
-    ["DISABLE_AUTOUPDATER", "1"],
-    ["ENABLE_TOOL_SEARCH", "true"],
-    ["FJEL_DB", path.join(directory, ".fjel.sqlite")]
-  ])
-  if (server === "tool" && tool === "github") env.set("GITHUB_TOKEN", token)
+  if (job.mode === "cli" && tool === "fjel") symlinkSync(path.resolve(values["fjel-cli"]), path.join(bin, "fjel"))
+  if (job.mode === "gateway") installAgent(checkout, directory, bin)
+  const env = new Map([...baseEnv(bin), ["FJEL_DB", path.join(directory, ".fjel.sqlite")]])
+  if (server === "tool" && (values.crowd || tool === "github")) env.set("GITHUB_TOKEN", token)
   if (server === "gateway") env.set("INTEGRATIONS_KEY", gateway.apiKey)
   if (job.mode === "cli" && tool === "postgres") {
     const { hostname, port, username, password, pathname } = new URL(postgresUrl)
@@ -161,95 +146,12 @@ const prepare = (job: Job) => {
     "--setting-sources=project",
     `--allowedTools=Bash,Read,Write,Skill,mcp__${server === "gateway" ? "integrations" : tool}__*`
   ]
-  const transcript = path.join(
-    homedir(),
-    ".claude/projects",
-    directory.replaceAll(/[^a-zA-Z0-9]/g, "-"),
-    `${session}.jsonl`
-  )
   return {
     directory,
     env: Object.fromEntries(env),
-    command: [...privateTmp(directory), values.claude, ...args],
-    transcript,
+    command: [...privateTmp(directory, [checkout, gatewayHome]), values.claude, ...args],
+    transcript: transcriptOf(directory, session),
     prompt: promptFor(tasks[job.task], job.mode)
-  }
-}
-
-type Prepared = ReturnType<typeof prepare>
-
-const until = async (what: string, seconds: number, holds: () => boolean): Promise<void> => {
-  const deadline = Date.now() + seconds * 1000
-  while (!holds()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
-    await Bun.sleep(500)
-  }
-}
-
-const headless = async ({ directory, env, command, prompt }: Prepared): Promise<void> => {
-  const child = Bun.spawn([...command, "-p", prompt], {
-    cwd: directory,
-    env,
-    stdin: "ignore",
-    stdout: "ignore",
-    stderr: "inherit",
-    timeout: 600_000
-  })
-  await child.exited
-}
-
-/** Code Mode only runs in an interactive session, so it gets a terminal of its own. */
-const interactive = async (job: Job, { directory, env, command, prompt, transcript }: Prepared): Promise<void> => {
-  const tmux = (...action: ReadonlyArray<string>): string =>
-    Bun.spawnSync(["tmux", "-L", "fjel-bench", ...action]).stdout.toString()
-  const name = job.id.replaceAll(".", "-")
-  const screen = () => tmux("capture-pane", "-p", "-t", name)
-  const launcher = path.join(directory, ".launch.json")
-  writeFileSync(launcher, JSON.stringify({ command, env }), { mode: 0o600 })
-  const start =
-    `const { command, env } = await Bun.file(${JSON.stringify(launcher)}).json();` +
-    `Bun.spawnSync(command, { env, stdin: "inherit", stdout: "inherit", stderr: "inherit" })`
-  tmux(
-    "-f",
-    "/dev/null",
-    "new-session",
-    "-d",
-    "-s",
-    name,
-    "-x",
-    "180",
-    "-y",
-    "50",
-    "-c",
-    directory,
-    installed("bun"),
-    "-e",
-    start
-  )
-  try {
-    const ready = () => /shift\+tab to cycle/.test(screen())
-    await until("Claude Code to start", 60, () => ready() || screen().includes("trust this folder"))
-    if (!ready()) {
-      await Bun.sleep(1000)
-      tmux("send-keys", "-t", name, "Down")
-      await until("the trust choice", 10, () => screen().includes("❯ Yes"))
-      tmux("send-keys", "-t", name, "Enter")
-    }
-    await until("the prompt", 60, ready)
-    rmSync(launcher)
-    await Bun.sleep(2000)
-    tmux("send-keys", "-t", name, "-l", prompt)
-    await Bun.sleep(1000)
-    tmux("send-keys", "-t", name, "Enter")
-    await until(
-      "the answer",
-      600,
-      () => existsSync(transcript) && readFileSync(transcript, "utf8").includes('"stop_reason":"end_turn"')
-    )
-    await Bun.sleep(1000)
-    if (!readFileSync(transcript, "utf8").includes('"name":"REPL"')) throw new Error("Code Mode was off")
-  } finally {
-    tmux("kill-session", "-t", name)
   }
 }
 
@@ -265,15 +167,19 @@ const queue = Array.from({ length: Number(values.runs) }, (_, run) =>
   .flat()
   .filter((job) => !existsSync(path.join(out, `${job.id}.jsonl`)))
 
+const runJob = async ({ id, mode }: Job, session: Session): Promise<void> => {
+  await (inCodeMode(mode) ? interactive(id, session) : headless(session))
+  if (inCodeMode(mode) && !usedCodeMode(session.transcript)) throw new Error("Code Mode was off")
+  copyFileSync(session.transcript, path.join(out, `${id}.jsonl`))
+}
+
 const worker = async (): Promise<void> => {
   for (let job = queue.shift(); job !== undefined; job = queue.shift()) {
-    const { id, mode } = job
-    const prepared = prepare(job)
-    const failure = await (inCodeMode(mode) ? interactive(job, prepared) : headless(prepared)).then(
-      () => copyFileSync(prepared.transcript, path.join(out, `${id}.jsonl`)),
+    const failure = await runJob(job, prepare(job)).then(
+      () => undefined,
       (cause: Error) => cause
     )
-    console.log(`${id} ${failure === undefined ? "done" : `failed: ${failure.message}`}, ${queue.length} left`)
+    console.log(`${job.id} ${failure === undefined ? "done" : `failed: ${failure.message}`}, ${queue.length} left`)
   }
 }
 

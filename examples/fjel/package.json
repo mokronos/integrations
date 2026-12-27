@@ -10,6 +10,7 @@
   },
   "scripts": {
     "build": "bun build --compile --minify --outfile dist/fjel src/cli.ts",
+    "build:terse": "bun build --compile --minify --outfile dist/fjel-terse bench/fjel-terse.ts",
     "mcp": "bun run src/mcp.ts"
   },
   "dependencies": {
