@@ -1,6 +1,6 @@
 import { Clock, Effect, Option, Schema } from "effect"
 import type { Integrations } from "@integragents/integrations"
-import { ApprovalConflict, argumentPattern, NotFound, whenPresent } from "@integragents/contracts"
+import { ApprovalConflict, argumentPattern, NotFound, profileActsFor, whenPresent } from "@integragents/contracts"
 import type { InvalidInput, InvocationOutcome, Json } from "@integragents/contracts"
 import {
   aliasForConnection,
@@ -23,7 +23,7 @@ const ApprovalDecision = Schema.Struct({
   decidedBy: Schema.NullOr(Schema.String)
 })
 
-/** The authority a frozen call was made under, if its profile still enables that tool. */
+/** The authority a frozen call was made under, if its profile could still make it. */
 const frozenAuthorization = Effect.fn("Approvals.frozenAuthorization")(function* (
   store: ApprovalStore & AuditStore & ProfileStore & SealedStateStore,
   tenantId: TenantId,
@@ -35,6 +35,9 @@ const frozenAuthorization = Effect.fn("Approvals.frozenAuthorization")(function*
     (candidate) => aliasForConnection(candidate.connection) === approval.alias
   )
   if (profileTool === undefined) return undefined
+  // On a person's own connection, the approval names its owner whoever the call was for.
+  const actingFor = connectionSubject(profileTool.connection) === undefined ? approval.subject : null
+  if (actingFor !== null && !profileActsFor(profile, actingFor)) return undefined
   // A delegated tool was frozen for the person the call named, and runs on their connection.
   const connection: ConnectionRef =
     isDelegationTemplate(profileTool.connection) && approval.subject !== null
@@ -151,7 +154,7 @@ export const approveApproval = Effect.fn("Approvals.approve")(function* (
       status: "denied",
       decidedBy,
       result: null,
-      error: "the profile was revoked or stopped enabling this tool while the call was frozen"
+      error: "the profile lost the right to make this call while it was frozen"
     })
     return yield* new ApprovalConflict({ approval: id, state: "unauthorized" })
   }

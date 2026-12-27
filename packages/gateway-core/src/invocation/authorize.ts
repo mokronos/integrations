@@ -12,7 +12,7 @@ import {
 import type { Authorization, Authorized, ConnectionRef, ProfileCapability, SubjectId, ToolName } from "../domain.ts"
 import { hashApiKey } from "../keys.ts"
 import { Effect, Schema } from "effect"
-import { whenPresent, type CryptoServices } from "@integragents/contracts"
+import { profileActsFor, whenPresent, type CryptoServices } from "@integragents/contracts"
 import type { ProfileStore } from "../store/index.ts"
 import type { GatewayStoreError } from "../store/index.ts"
 
@@ -99,7 +99,7 @@ export const authorizeProfileInvocation = Effect.fn("Authorization.authorizeProf
   if (profile.revokedAt !== null) {
     return { status: "profile-revoked", message: "The profile this credential belongs to was revoked" }
   }
-  if (input.subject !== undefined && profile.subjects !== "any" && !profile.subjects.includes(input.subject)) {
+  if (input.subject !== undefined && !profileActsFor(profile, input.subject)) {
     return {
       status: "not-authorized",
       alias: input.alias,

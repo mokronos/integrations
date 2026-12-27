@@ -1,10 +1,119 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Clock, Effect, Fiber, Schema } from "effect"
+import { InvocationError } from "@integragents/integrations"
 import { storeOn, testServices } from "./fixtures.ts"
-import { aliasForConnection, ConnectionName, defaultTenantId } from "./gateway.ts"
-import { connection, setup, profileWithKey, sendEmailOn } from "./http-support.ts"
+import { aliasForConnection, ConnectionName, defaultTenantId, GatewayStoreError, SubjectId } from "./gateway.ts"
+import { connection, keyFor, mcpClient, mcpText, setup, profileWithKey, sendEmailOn } from "./http-support.ts"
+
+/** A gateway whose database refuses the named write, as one that is full or locked does. */
+const refusing = (operation: string) =>
+  Effect.fail(new GatewayStoreError({ operation, kind: "driver", cause: new Error("database is locked") }))
 
 describe("gateway approval settlement", () => {
+  it.effect("a frozen call does not run for a person its profile may no longer act for", () =>
+    Effect.gen(function* () {
+      const { call, calls, store, profile } = yield* setup({
+        decision: "require_approval",
+        template: true,
+        connections: [{ integration: "gmail", name: "work" }]
+      })
+      const body = { alias: "user___gmail___work", tool: "sendEmail", arguments: { to: "a@b.c" } }
+      const frozen = yield* call("POST", "/v1/execute", {
+        secret: yield* keyFor(call, profile.id, "sebastian"),
+        body
+      })
+      yield* store.updateProfileSettings(defaultTenantId, profile.id, {
+        ...profile,
+        subjects: [SubjectId.make("bob")]
+      })
+
+      const approved = yield* call("POST", `/v1/approvals/${String(frozen.body["approvalId"])}/approve`, {
+        body: {},
+        local: true
+      })
+
+      expect(approved.status).toBe(409)
+      expect(approved.body).toMatchObject({ _tag: "ApprovalConflict", state: "unauthorized" })
+      expect(calls).toEqual([])
+      expect(yield* store.listApprovals(defaultTenantId)).toMatchObject([{ status: "denied" }])
+    }).pipe(Effect.provide(testServices))
+  )
+
+  it.effect("an approved call on a person's own connection runs whoever its profile acts for", () =>
+    Effect.gen(function* () {
+      const { call, calls, store, profile } = yield* setup({ decision: "require_approval" })
+      yield* store.updateProfileSettings(defaultTenantId, profile.id, {
+        ...profile,
+        subjects: [SubjectId.make("bob")]
+      })
+      const frozen = yield* call("POST", "/v1/execute", {
+        body: { alias: aliasForConnection(connection), tool: "sendEmail", arguments: { to: "a@b.c" } }
+      })
+
+      yield* call("POST", `/v1/approvals/${String(frozen.body["approvalId"])}/approve`, { body: {}, local: true })
+
+      expect(calls).toHaveLength(1)
+    }).pipe(Effect.provide(testServices))
+  )
+
+  it.effect("a call that ran but could not be recorded is never told to retry, over HTTP or MCP", () =>
+    Effect.gen(function* () {
+      const { call, calls, handle, key } = yield* setup({
+        storeOverrides: { recordAudit: () => refusing("recordAudit") }
+      })
+
+      const answered = yield* call("POST", "/v1/execute", {
+        body: { alias: aliasForConnection(connection), tool: "sendEmail", arguments: { to: "a@b.c" } }
+      })
+      const client = yield* mcpClient(handle, key.secret)
+      const told = yield* Effect.promise(() =>
+        client.callTool({ name: `${aliasForConnection(connection)}__sendEmail`, arguments: { to: "a@b.c" } })
+      )
+
+      expect(calls).toHaveLength(2)
+      expect(answered.status).toBe(500)
+      expect(answered.body).toMatchObject({ _tag: "CallNotRecorded", tool: "sendEmail", retryable: false })
+      expect(answered.body["hint"]).toContain("Do not call it again")
+      expect(mcpText(told)).toContain("sendEmail ran")
+      expect(mcpText(told)).toContain("retryable: no")
+    }).pipe(Effect.provide(testServices))
+  )
+
+  it.effect("a call that never reached its service may still be retried when it could not be recorded", () =>
+    Effect.gen(function* () {
+      const { call } = yield* setup({
+        failWith: new InvocationError({ code: "missing_argument", detail: "id is required" }),
+        storeOverrides: { recordAudit: () => refusing("recordAudit") }
+      })
+
+      const answered = yield* call("POST", "/v1/execute", {
+        body: { alias: aliasForConnection(connection), tool: "sendEmail", arguments: { to: "a@b.c" } }
+      })
+
+      expect(answered.body).toMatchObject({ _tag: "GatewayFailure", retryable: true })
+    }).pipe(Effect.provide(testServices))
+  )
+
+  it.effect("approving a call that ran but could not be settled says it ran", () =>
+    Effect.gen(function* () {
+      const { call, calls } = yield* setup({
+        decision: "require_approval",
+        storeOverrides: { settleApproval: () => refusing("settleApproval") }
+      })
+      const frozen = yield* call("POST", "/v1/execute", {
+        body: { alias: aliasForConnection(connection), tool: "sendEmail", arguments: { to: "a@b.c" } }
+      })
+
+      const approved = yield* call("POST", `/v1/approvals/${String(frozen.body["approvalId"])}/approve`, {
+        body: {},
+        local: true
+      })
+
+      expect(calls).toHaveLength(1)
+      expect(approved.body).toMatchObject({ _tag: "CallNotRecorded", retryable: false })
+    }).pipe(Effect.provide(testServices))
+  )
+
   it.effect("simultaneous retries freeze one invocation and record one approval event", () =>
     Effect.gen(function* () {
       const { call, store } = yield* setup({ decision: "require_approval" })
