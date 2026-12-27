@@ -9,8 +9,8 @@ import {
   type ConnectionRef,
   type IntegrationOverview,
   type Profile,
-  type ToolDecision,
-  ToolName
+  type ProfileToolInput,
+  type ToolDecision
 } from "@integragents/contracts"
 
 import { ConnectionIdentity, ToolIdentity } from "@/components/integrations/connection-identity"
@@ -46,7 +46,7 @@ const routeKey = (connection: ConnectionRef, tool: string) => `${connectionRefKe
 /** Every org tool the gateway reaches, plus whatever the profile enables that the catalog does not list, such as tools that act for each user. */
 const rowsOf = (
   integrations: ReadonlyArray<IntegrationOverview>,
-  enabled: ReadonlyArray<{ readonly connection: ConnectionRef; readonly tool: string }>
+  enabled: ReadonlyArray<ProfileToolInput>
 ): ReadonlyArray<Row> => {
   const rows = new Map<string, Row>()
   for (const integration of integrations) {
@@ -58,7 +58,7 @@ const rowsOf = (
         rows.set(routeKey(ref, tool.name), {
           key: routeKey(ref, tool.name),
           connection: ref,
-          tool: ToolName.make(tool.name),
+          tool: tool.name,
           description: tool.description,
           defaultDecision: tool.defaultDecision
         })
@@ -75,7 +75,7 @@ const rowsOf = (
     rows.set(key, {
       key,
       connection: entry.connection,
-      tool: ToolName.make(entry.tool),
+      tool: entry.tool,
       description,
       defaultDecision: "require_approval"
     })
@@ -136,11 +136,7 @@ function ToolEditor({
 }: {
   readonly profile: Profile
   readonly integrations: ReadonlyArray<IntegrationOverview>
-  readonly enabled: ReadonlyArray<{
-    readonly connection: ConnectionRef
-    readonly tool: string
-    readonly decision: ToolDecision
-  }>
+  readonly enabled: ReadonlyArray<ProfileToolInput>
   readonly rules: ReadonlyArray<ApprovalRule>
 }) {
   const invalidate = useInvalidate()

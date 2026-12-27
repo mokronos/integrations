@@ -53,7 +53,7 @@ const PageQuery = {
 }
 
 /** Settings left out keep their current value. */
-const ProfileSettingsBody = Schema.Struct({
+export const ProfileSettingsBody = Schema.Struct({
   capabilities: Schema.Array(ProfileCapability),
   approvalMethod: ApprovalMethod,
   mcpSurface: McpSurface,
@@ -65,7 +65,7 @@ const ProfileSettingsBody = Schema.Struct({
 })
 
 /** Starts empty, from the tools given, or as an independent copy of another profile. */
-const CreateProfileBody = Schema.Struct({
+export const CreateProfileBody = Schema.Struct({
   name: Schema.String,
   copyFrom: Schema.optional(ProfileId),
   tools: Schema.optional(Schema.Array(ProfileToolInput)),

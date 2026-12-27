@@ -8,6 +8,7 @@ import { useSession } from "@/components/auth-gate"
 import { ConnectTabs } from "@/components/profiles/connect-tabs"
 import { AddIntegrationDialog } from "@/components/integrations/add-integration-dialog"
 import { ConnectDialog } from "@/components/integrations/connect-dialog"
+import { ErrorNotice } from "@/components/error-notice"
 import { LoadingRows, QueryError } from "@/components/page"
 import { Badge } from "@/components/ui/badge"
 import { AuditOutcomeBadge } from "@/components/audit-outcome"
@@ -16,6 +17,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { CopyField } from "@/components/ui/copy-field"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Select } from "@/components/ui/select"
 import * as gateway from "@/lib/gateway"
 import {
   keys,
@@ -169,19 +171,16 @@ export function OnboardingRoute() {
             <div className="space-y-2 rounded-xl border border-dashed p-4">
               <Label htmlFor="existing-profile">Already have a profile? Continue with it.</Label>
               <div className="flex flex-wrap gap-2">
-                <select
+                <Select
                   id="existing-profile"
+                  className="min-w-0 flex-1"
                   value={existingProfile}
-                  onChange={(event) => setExistingProfile(event.target.value)}
-                  className="bg-background min-w-0 flex-1 rounded-md border px-3 py-2 text-sm"
-                >
-                  <option value="">Choose a profile</option>
-                  {usable.map((entry) => (
-                    <option key={entry.id} value={entry.id}>
-                      {entry.name}
-                    </option>
-                  ))}
-                </select>
+                  onValueChange={(value) => setExistingProfile(value ?? "")}
+                  items={[
+                    { value: "", label: "Choose a profile" },
+                    ...usable.map((entry) => ({ value: entry.id, label: entry.name }))
+                  ]}
+                />
                 <Button
                   variant="outline"
                   disabled={!existingProfile}
@@ -481,7 +480,7 @@ function AccessStep({
               Let it ask me to connect more services when it needs them
             </label>
           </div>
-          <QueryError error={create.error} />
+          {create.error === null ? null : <ErrorNotice title="Could not create the profile" error={create.error} />}
           <div className="flex justify-between gap-3">
             <Button variant="ghost" onClick={onBack} disabled={create.isPending}>
               <ArrowLeft className="size-4" />

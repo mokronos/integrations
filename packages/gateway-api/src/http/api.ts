@@ -8,6 +8,7 @@ import { OAuthGroup } from "./api/oauth.ts"
 import { ProvisioningGroup } from "./api/provisioning.ts"
 import { FallbackGroup, SystemGroup } from "./api/system.ts"
 
+export { CreateProfileBody, ProfileSettingsBody } from "./api/administrative.ts"
 export { ChangeEmailBody, ChangePasswordBody, DeleteAccountBody, LoginBody, SignupBody } from "./api/auth.ts"
 
 export const GatewayApi = HttpApi.make("@integragents/gateway-api/gateway")

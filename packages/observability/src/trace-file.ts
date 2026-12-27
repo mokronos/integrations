@@ -1,6 +1,7 @@
 import { dirname } from "node:path"
 import { Cause, Context, Effect, Exit, FileSystem, Layer, Option, Schema, Semaphore, Tracer } from "effect"
 import { whenPresent } from "@integragents/contracts"
+import { delegatingSpan } from "./span-attributes.ts"
 
 const maxFileBytes = 10 * 1024 * 1024
 const rotatedFiles = 5
@@ -64,24 +65,7 @@ export const recordingTracer = (
     span(options) {
       const span = delegate.span(options)
       const events: Array<TraceEvent> = []
-      return {
-        _tag: "Span",
-        name: span.name,
-        spanId: span.spanId,
-        traceId: span.traceId,
-        parent: span.parent,
-        annotations: span.annotations,
-        sampled: span.sampled,
-        kind: span.kind,
-        get status() {
-          return span.status
-        },
-        get attributes() {
-          return span.attributes
-        },
-        get links() {
-          return span.links
-        },
+      return delegatingSpan(span, {
         end(endTime, exit) {
           span.end(endTime, exit)
           if (!span.sampled) return
@@ -99,9 +83,6 @@ export const recordingTracer = (
             events
           })
         },
-        attribute(key, value) {
-          span.attribute(key, value)
-        },
         event(name, startTime, attributes) {
           events.push({
             name,
@@ -109,11 +90,8 @@ export const recordingTracer = (
             attributes: jsonAttributes(Object.entries(attributes ?? {}))
           })
           span.event(name, startTime, attributes)
-        },
-        addLinks(links) {
-          span.addLinks(links)
         }
-      }
+      })
     },
     ...whenPresent("context", delegate.context)
   })

@@ -51,7 +51,7 @@ export function ConfirmButton({
         </AlertDialogHeader>
         {children}
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={pending}>{blocked ? "Close" : "Keep it"}</AlertDialogCancel>
+          <AlertDialogCancel disabled={pending}>Keep it</AlertDialogCancel>
           <AlertDialogAction
             disabled={pending || blocked}
             onClick={() => {
