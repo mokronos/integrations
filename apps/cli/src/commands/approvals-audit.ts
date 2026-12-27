@@ -4,9 +4,11 @@ import type { GatewayTransport } from "@integragents/client"
 import {
   ApprovalId,
   briefApproval,
+  DecidedApprovalStatus,
   longestApprovalWaitSeconds,
   PendingApproval,
-  whenPresent
+  whenPresent,
+  whenTrue
 } from "@integragents/contracts"
 import { Effect, Option, Predicate, Schema } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
@@ -24,8 +26,8 @@ const verboseFlag = () =>
     Flag.withDescription("Show complete objects, pretty-printed")
   )
 
-const limitFlag = () =>
-  Flag.Int("limit").pipe(Flag.optional, Flag.withDescription("Return at most this many rows (default: all of them)"))
+const limitFlag = (byDefault = "all of them") =>
+  Flag.Int("limit").pipe(Flag.optional, Flag.withDescription(`Return at most this many rows (default: ${byDefault})`))
 
 const offsetFlag = () =>
   Flag.Int("offset").pipe(
@@ -40,6 +42,14 @@ const window = (limit: Option.Option<number>, offset: Option.Option<number>): Wi
 
 const JsonObject = Schema.Record(Schema.String, Schema.Json)
 const JsonArray = Schema.Array(Schema.Json)
+const decodeDecidedPage = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    approvals: Schema.Array(JsonObject),
+    total: Schema.Number,
+    limit: Schema.Number,
+    offset: Schema.Number
+  })
+)
 
 const record = <A>(value: A | undefined): Record<string, typeof Schema.Json.Type> =>
   Option.getOrElse(Schema.decodeUnknownOption(JsonObject)(value), () => ({}))
@@ -78,33 +88,63 @@ const listing = <A>(
     )
   )
 
+const waitingApprovals = Effect.fn("Cli.waitingApprovals")(function* (shown: Window, verbose: boolean) {
+  const result = yield* controlPlaneTask((client) => client.request("GET", "/v1/approvals"))
+  yield* listing(page(array(record(result)["approvals"]), shown), {
+    key: "approvals",
+    narrowing: "window with --limit/--offset",
+    verbose,
+    empty: "No approvals.",
+    next: "ii approve <id>",
+    row: (approval) => approval
+  })
+})
+
+const decidedApprovals = Effect.fn("Cli.decidedApprovals")(function* (
+  status: DecidedApprovalStatus | "decided",
+  shown: Window,
+  verbose: boolean
+) {
+  const parameters = new URLSearchParams(status === "decided" ? {} : { status })
+  if (shown.limit !== undefined) parameters.set("limit", String(shown.limit))
+  if (shown.offset !== undefined) parameters.set("offset", String(shown.offset))
+  const { approvals, total, limit, offset } = yield* controlPlaneTask((client) =>
+    client
+      .request("GET", `/v1/approvals/decided?${parameters.toString()}`)
+      .pipe(Effect.flatMap((result) => decodeDecidedPage(result)))
+  )
+  const read = offset + approvals.length
+  yield* listing(
+    { items: approvals, count: total, limit, offset },
+    {
+      key: "approvals",
+      narrowing: "window with --limit/--offset",
+      verbose,
+      empty: "No approvals.",
+      ...whenTrue(read < total, () => ({
+        next: `ii approvals --status ${status} --limit ${limit} --offset ${read}`
+      })),
+      row: (approval) => approval
+    }
+  )
+})
+
 export const approvalsCommand = Command.make(
   "approvals",
   {
-    status: Flag.Literals("status", ["pending", "executing", "approved", "denied", "expired"]).pipe(Flag.optional),
-    limit: limitFlag(),
+    status: Flag.Literals("status", ["pending", "decided", ...DecidedApprovalStatus.literals]).pipe(
+      Flag.withDefault("pending"),
+      Flag.withDescription("Which calls to list; `decided` is every one that no longer waits (default: pending)")
+    ),
+    limit: limitFlag("every pending call, or 50 decided ones"),
     offset: offsetFlag(),
     verbose: verboseFlag()
   },
   ({ status, limit, offset, verbose }) =>
-    controlPlaneTask((client) =>
-      client.request("GET", Option.isNone(status) ? "/v1/approvals" : `/v1/approvals?status=${status.value}`)
-    ).pipe(
-      Effect.flatMap((result) => {
-        const all = [...array(record(result)["approvals"])].sort((left, right) =>
-          text(right["createdAt"]).localeCompare(text(left["createdAt"]))
-        )
-        return listing(page(all, window(limit, offset)), {
-          key: "approvals",
-          narrowing: "narrow with --status, or window with --limit/--offset",
-          verbose,
-          empty: "No approvals.",
-          next: "ii approve <id>",
-          row: (approval) => approval
-        })
-      })
-    )
-).pipe(Command.withDescription("List frozen invocations awaiting a decision"))
+    status === "pending"
+      ? waitingApprovals(window(limit, offset), verbose)
+      : decidedApprovals(status, window(limit, offset), verbose)
+).pipe(Command.withDescription("List the frozen invocations that await a decision, or with --status the decided ones"))
 
 const encodeApproval = Schema.encodeSync(PendingApproval)
 

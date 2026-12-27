@@ -1,10 +1,10 @@
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useCallback, useEffect } from "react"
 import type { UseQueryResult } from "@tanstack/react-query"
-import type { ApprovalStatus, GatewayResource, ProfileId, ToolAddress, ToolSummary } from "@integragents/contracts"
+import type { GatewayResource, ProfileId, ToolAddress, ToolSummary } from "@integragents/contracts"
 
 import * as gateway from "@/lib/gateway"
-import type { AuditQuery } from "@/lib/gateway"
+import type { AuditQuery, PageRange } from "@/lib/gateway"
 
 export const keys = {
   me: ["me"] as const,
@@ -21,7 +21,8 @@ export const keys = {
   profileTools: (id: ProfileId) => ["profiles", id, "tools"] as const,
   approvalRules: (id: ProfileId) => ["profiles", id, "approval-rules"] as const,
   apiKeys: (id: ProfileId) => ["profiles", id, "keys"] as const,
-  approvals: (status: ApprovalStatus | "all") => ["approvals", status] as const,
+  approvals: ["approvals", "pending"] as const,
+  decidedApprovals: (range: PageRange) => ["approvals", "decided", range] as const,
   audit: (input: AuditQuery) => ["audit", input] as const,
   oauthSession: (id: string | undefined) => ["oauth-session", id] as const,
   oauthGrants: ["oauth-grants"] as const
@@ -94,11 +95,11 @@ export const useProfileTools = (id: ProfileId) =>
 export const useApprovalRules = (id: ProfileId) =>
   useQuery({ queryKey: keys.approvalRules(id), queryFn: () => gateway.listApprovalRules(id) })
 
-export const useApprovals = (status: ApprovalStatus | "all") =>
-  useQuery({
-    queryKey: keys.approvals(status),
-    queryFn: () => gateway.listApprovals(status === "all" ? undefined : status)
-  })
+/** Every call that waits for a decision. */
+export const useApprovals = () => useQuery({ queryKey: keys.approvals, queryFn: gateway.listApprovals })
+
+export const useDecidedApprovals = (range: PageRange) =>
+  useQuery({ queryKey: keys.decidedApprovals(range), queryFn: () => gateway.listDecidedApprovals(range) })
 
 export const useAudit = (input: AuditQuery) =>
   useQuery({ queryKey: keys.audit(input), queryFn: () => gateway.listAudit(input) })

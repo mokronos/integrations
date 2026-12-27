@@ -1,5 +1,6 @@
 import { Context, Effect, Layer, Schema } from "effect"
 import { Attachment, GatewayError, InputQuestion } from "@integragents/contracts"
+import type { DecidedApprovalStatus, NonNegativeInt, PositiveInt } from "@integragents/contracts"
 import {
   ApprovalId,
   ApprovalRuleId,
@@ -54,6 +55,12 @@ export interface CreateApprovalInput {
   readonly groupWindowMinutes: ApprovalGroupWindowMinutes
 }
 
+export interface DecidedApprovalQuery {
+  readonly limit: PositiveInt
+  readonly offset: NonNegativeInt
+  readonly status?: DecidedApprovalStatus
+}
+
 /** A call that just reached a decision, with the tenant it belongs to. */
 export interface SettledApproval {
   readonly tenantId: TenantId
@@ -83,6 +90,12 @@ export interface ApprovalStore {
     tenantId: TenantId,
     status?: ApprovalStatus
   ): Effect.Effect<ReadonlyArray<PendingApproval>, GatewayStoreError>
+  /** One page of the calls that no longer wait, newest first. */
+  listDecidedApprovals(
+    tenantId: TenantId,
+    options: DecidedApprovalQuery
+  ): Effect.Effect<ReadonlyArray<PendingApproval>, GatewayStoreError>
+  countDecidedApprovals(tenantId: TenantId, status?: DecidedApprovalStatus): Effect.Effect<number, GatewayStoreError>
   findUncollectedApproval(
     input: Pick<CreateApprovalInput, "tenantId" | "profileId" | "alias" | "tool" | "subject" | "arguments">
   ): Effect.Effect<PendingApproval | undefined, GatewayStoreError>
@@ -204,6 +217,8 @@ export const approvalOf = (row: ApprovalRow, open: (sealed: string) => string) =
     }
     return approval
   })
+
+const decided = "tenant_id = ? AND status <> 'pending' AND (? IS NULL OR status = ?)"
 
 export class ApprovalStoreService extends Context.Service<ApprovalStoreService, ApprovalStore>()(
   "@integragents/gateway-core/ApprovalStore"
@@ -457,6 +472,28 @@ export class ApprovalStoreService extends Context.Service<ApprovalStoreService, 
                   "SELECT * FROM gateway_pending_approval WHERE tenant_id = ? AND status = ? ORDER BY created_at DESC",
                   [tenantId, status]
                 )
+          ),
+
+        listDecidedApprovals: (tenantId, { limit, offset, status }) =>
+          operation(
+            "listDecidedApprovals",
+            approvals(
+              `SELECT * FROM gateway_pending_approval
+              WHERE id IN (SELECT id FROM gateway_pending_approval WHERE ${decided}
+                            ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?)
+              ORDER BY created_at DESC, id DESC`,
+              [tenantId, status ?? null, status ?? null, limit, offset]
+            )
+          ),
+
+        countDecidedApprovals: (tenantId, status) =>
+          operation(
+            "countDecidedApprovals",
+            db.count(`SELECT COUNT(*) AS total FROM gateway_pending_approval WHERE ${decided}`, [
+              tenantId,
+              status ?? null,
+              status ?? null
+            ])
           ),
 
         claimApproval: (input) =>

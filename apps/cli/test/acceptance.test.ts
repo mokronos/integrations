@@ -24,6 +24,10 @@ const orgAlias = (integration: string, name: string): string =>
 
 const ApiKeyConfig = Schema.Struct({ apiKey: Schema.String })
 const HeldOutput = Schema.Struct({ approvalId: Schema.String })
+const ApprovalsOutput = Schema.Struct({
+  approvals: Schema.Array(Schema.Struct({ id: Schema.String })),
+  count: Schema.Number
+})
 const AttachedOutput = Schema.Struct({
   attachments: Schema.Array(Schema.Struct({ blob: Schema.Struct({ path: Schema.optional(Schema.String) }) }))
 })
@@ -857,8 +861,17 @@ describe("integrations CLI acceptance", { concurrent: true }, () => {
         const careful = { ...gateway.environment, INTEGRATIONS_API_KEY: key.secret }
         const held = yield* integrations(["execute", alias, "weather", '{"city":"Oslo"}'], careful)
         const { approvalId } = parseOutput(HeldOutput, held.stdout)
+        const listed = (...options: ReadonlyArray<string>) =>
+          Effect.map(operator(["approvals", ...options]), ({ stdout }) => {
+            const { approvals, count } = parseOutput(ApprovalsOutput, stdout)
+            return { ids: approvals.map(({ id }) => id), count }
+          })
+        expect(yield* listed()).toEqual({ ids: [approvalId], count: 1 })
+        expect(yield* listed("--status", "decided")).toEqual({ ids: [], count: 0 })
         const approved = yield* operator(["approve", approvalId])
         expect(approved.exitCode, approved.stderr).toBe(0)
+        expect(yield* listed()).toEqual({ ids: [], count: 0 })
+        expect(yield* listed("--status", "approved", "--limit", "1")).toEqual({ ids: [approvalId], count: 1 })
 
         const later = path.join(downloads, "later.png")
         const collected = yield* integrations(["approval", approvalId, "--out", later], careful)

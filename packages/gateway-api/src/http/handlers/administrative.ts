@@ -21,6 +21,7 @@ import {
   connectionRefKey,
   ProfileId,
   ToolName,
+  type PendingApproval,
   type ProfileToolInput,
   type TenantId
 } from "@integragents/contracts"
@@ -85,6 +86,17 @@ export const AdministrativeLayer = HttpApiBuilder.group(GatewayApi, "administrat
         const profile = rule === undefined ? undefined : yield* capture(store.findProfileById(tenantId, rule.profileId))
         if (rule === undefined || profile === undefined) return yield* new NotFound({ resource: "approval-rule", id })
         return rule
+      })
+    const withDeliveries = (tenantId: TenantId, approvals: ReadonlyArray<PendingApproval>) =>
+      Effect.gen(function* () {
+        const deliveries = yield* capture(
+          store.listApprovalDeliveries(
+            tenantId,
+            approvals.map((approval) => approval.id)
+          )
+        )
+        const deliveriesOf = Map.groupBy(deliveries, (delivery) => delivery.approvalId)
+        return approvals.map((approval) => ({ ...approval, deliveries: deliveriesOf.get(approval.id) ?? [] }))
       })
     const requireProfile = (tenantId: TenantId, id: ProfileId) =>
       Effect.gen(function* () {
@@ -438,18 +450,26 @@ export const AdministrativeLayer = HttpApiBuilder.group(GatewayApi, "administrat
           return { revoked: true as const, cancelledApprovals: cancelled.length }
         })
       )
-      .handle("listApprovals", (request) =>
+      .handle("listApprovals", () =>
         Effect.gen(function* () {
           const tenantId = yield* requireTenant
-          const status = request.query["status"]
-          const [approvals, deliveries] = yield* capture(
-            Effect.all([store.listApprovals(tenantId, status), store.listApprovalDeliveries(tenantId, status)])
+          return {
+            approvals: yield* withDeliveries(tenantId, yield* capture(store.listApprovals(tenantId, "pending")))
+          }
+        })
+      )
+      .handle("listDecidedApprovals", (request) =>
+        Effect.gen(function* () {
+          const tenantId = yield* requireTenant
+          const { limit, offset, status } = request.query
+          const approvals = yield* capture(
+            store.listDecidedApprovals(tenantId, { limit, offset, ...whenPresent("status", status) })
           )
           return {
-            approvals: approvals.map((approval) => ({
-              ...approval,
-              deliveries: deliveries.filter((delivery) => delivery.approvalId === approval.id)
-            }))
+            approvals: yield* withDeliveries(tenantId, approvals),
+            total: yield* capture(store.countDecidedApprovals(tenantId, status)),
+            limit,
+            offset
           }
         })
       )

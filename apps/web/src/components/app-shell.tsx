@@ -34,7 +34,7 @@ const navigation = [
 ] as const
 
 function PendingBadge({ compact }: { readonly compact: boolean }) {
-  const approvals = useApprovals("pending")
+  const approvals = useApprovals()
   const count = approvals.data?.length ?? 0
   if (count === 0) return null
   return (

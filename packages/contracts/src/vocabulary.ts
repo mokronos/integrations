@@ -26,7 +26,10 @@ export type ConnectionOwner = typeof ConnectionOwner.Type
 export const Alias = Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_]*$/)).pipe(Schema.brand("Alias"))
 export type Alias = typeof Alias.Type
 
-export const ApprovalStatus = Schema.Literals(["pending", "executing", "approved", "denied", "expired"])
+/** What a call is once it stopped waiting for a decision. */
+export const DecidedApprovalStatus = Schema.Literals(["executing", "approved", "denied", "expired"])
+export type DecidedApprovalStatus = typeof DecidedApprovalStatus.Type
+export const ApprovalStatus = Schema.Literals(["pending", ...DecidedApprovalStatus.literals])
 export type ApprovalStatus = typeof ApprovalStatus.Type
 
 export const ParameterLocation = Schema.Literals(["path", "query", "header", "cookie", "body"])

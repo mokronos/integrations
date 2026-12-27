@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react"
-import { Activity, ChevronLeft, ChevronRight, Filter, X } from "lucide-react"
+import { Activity, Filter, X } from "lucide-react"
 import { Link } from "react-router"
 
 import { AuditOutcomeBadge } from "@/components/audit-outcome"
 import { LoadingRows, Page, QueryError, ReloadButton } from "@/components/page"
+import { firstPage, Pagination } from "@/components/pagination"
 import { ToolIdentity } from "@/components/integrations/connection-identity"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -27,7 +28,6 @@ const approvalLabels = {
 const decidedBy = (record: AuditRecord): string | undefined =>
   record.approval === null ? undefined : approvalLabels[record.approval]
 
-const limits = [50, 100, 250, 500] as const
 const ALL = "all"
 const decodeOutcomeFilter = Schema.decodeUnknownSync(Schema.Union([AuditOutcome, Schema.Literal(ALL)]))
 const decodeInstant = Schema.decodeUnknownOption(Schema.DateFromString)
@@ -40,7 +40,6 @@ const outcomeOptions = [
   { value: "denied", label: "Denied" },
   { value: "pending", label: "Approval requested" }
 ] as const
-const limitOptions = limits.map((candidate) => ({ value: String(candidate), label: candidate }))
 
 type Filters = {
   readonly profileId: string
@@ -53,8 +52,7 @@ const emptyFilters = (): Filters => ({ profileId: ALL, tool: "", outcome: ALL, s
 const optionalText = (value: string): string | undefined => (value.trim().length === 0 ? undefined : value.trim())
 
 export function ActivityRoute() {
-  const [limit, setLimit] = useState<number>(50)
-  const [offset, setOffset] = useState(0)
+  const [range, setRange] = useState(firstPage)
   const [draft, setDraft] = useState<Filters>(emptyFilters)
   const [filters, setFilters] = useState<Filters>(emptyFilters)
 
@@ -65,21 +63,18 @@ export function ActivityRoute() {
   ]
   const query = useMemo<AuditQuery>(
     () => ({
-      limit,
-      offset,
+      ...range,
       ...whenPresent("profileId", profiles.data?.find((entry) => entry.profile.id === filters.profileId)?.profile.id),
       ...whenPresent("tool", optionalText(filters.tool)),
       ...whenPresent("outcome", filters.outcome === ALL ? undefined : filters.outcome),
       ...whenPresent("since", instantFilter(filters.since))
     }),
-    [filters, limit, offset, profiles.data]
+    [filters, range, profiles.data]
   )
   const audit = useAudit(query)
   const integrations = useIntegrations()
   const records = audit.data?.records ?? []
   const total = audit.data?.total ?? 0
-  const start = total === 0 ? 0 : offset + 1
-  const end = Math.min(offset + records.length, total)
   const filtered = Object.values(filters).some((value) => value !== "" && value !== ALL)
   const profileName = (id: ProfileId | null) => profiles.data?.find((entry) => entry.profile.id === id)?.profile.name
 
@@ -122,7 +117,7 @@ export function ActivityRoute() {
             <Button
               onClick={() => {
                 setFilters(draft)
-                setOffset(0)
+                setRange({ ...range, offset: 0 })
               }}
             >
               <Filter className="size-3" /> Apply
@@ -136,7 +131,7 @@ export function ActivityRoute() {
                 const cleared = emptyFilters()
                 setDraft(cleared)
                 setFilters(cleared)
-                setOffset(0)
+                setRange({ ...range, offset: 0 })
               }}
             >
               <X className="size-4" />
@@ -214,42 +209,13 @@ export function ActivityRoute() {
                 )}
               </TableBody>
             </Table>
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2">
-              <span className="text-muted-foreground text-xs">
-                {total === 0 ? "No records" : `${start}–${end} of ${total}`}
-              </span>
-              <div className="flex items-center gap-2">
-                <span className="text-muted-foreground text-xs">Rows per page</span>
-                <Select
-                  aria-label="Rows per page"
-                  className="w-20"
-                  value={String(limit)}
-                  onValueChange={(next) => {
-                    if (next !== null) {
-                      setLimit(Number.parseInt(next, 10))
-                      setOffset(0)
-                    }
-                  }}
-                  items={limitOptions}
-                />
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={offset === 0}
-                  onClick={() => setOffset(Math.max(0, offset - limit))}
-                >
-                  <ChevronLeft className="size-3" /> Previous
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={offset + records.length >= total}
-                  onClick={() => setOffset(offset + limit)}
-                >
-                  Next <ChevronRight className="size-3" />
-                </Button>
-              </div>
-            </div>
+            <Pagination
+              className="border-t px-3 py-2"
+              range={range}
+              shown={records.length}
+              total={total}
+              onChange={setRange}
+            />
           </CardContent>
         </Card>
       )}

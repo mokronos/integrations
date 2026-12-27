@@ -29,7 +29,7 @@ import type { ToolSnapshotStore } from "./tool-snapshots.ts"
 export { GatewayStoreError, GatewayStoreFailureKind } from "./sql.ts"
 export type { GatewayStoreOptions } from "./sql.ts"
 export type { ApprovalDecisionDeliveryJob, ApprovalDeliveryJob, ApprovalDeliveryStore } from "./approval-deliveries.ts"
-export type { ApprovalStore, CreateApprovalInput, SettledApproval } from "./approvals.ts"
+export type { ApprovalStore, CreateApprovalInput, DecidedApprovalQuery, SettledApproval } from "./approvals.ts"
 export type { AppSessionStore } from "./app-sessions.ts"
 export type { AuditQuery, AuditStore, RecordAuditInput } from "./audit.ts"
 export type {

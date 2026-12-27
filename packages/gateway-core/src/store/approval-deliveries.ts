@@ -77,7 +77,7 @@ export interface ApprovalDeliveryStore {
   ): Effect.Effect<ReadonlyArray<ApprovalDestinationId>, GatewayStoreError>
   listApprovalDeliveries(
     tenantId: TenantId,
-    status?: ApprovalStatus
+    approvalIds: ReadonlyArray<ApprovalId>
   ): Effect.Effect<ReadonlyArray<ApprovalDeliveryAttempt>, GatewayStoreError>
   claimDueApprovalDeliveries(
     now: Date,
@@ -276,7 +276,7 @@ export class ApprovalDeliveryStoreService extends Context.Service<
             })
           ),
 
-        listApprovalDeliveries: (tenantId, status) =>
+        listApprovalDeliveries: (tenantId, approvalIds) =>
           operation(
             "listApprovalDeliveries",
             db.all(
@@ -285,8 +285,9 @@ export class ApprovalDeliveryStoreService extends Context.Service<
              FROM gateway_approval_delivery AS delivery
              JOIN gateway_approval_destination AS destination ON destination.id = delivery.destination_id
              JOIN gateway_pending_approval AS approval ON approval.id = delivery.approval_id
-            WHERE approval.tenant_id = ? AND (? IS NULL OR approval.status = ?) ORDER BY destination.name`,
-              [tenantId, status ?? null, status ?? null]
+            WHERE approval.tenant_id = ? AND approval.id IN (SELECT value FROM json_each(?))
+            ORDER BY destination.name`,
+              [tenantId, JSON.stringify(approvalIds)]
             )
           ),
 

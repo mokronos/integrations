@@ -32,8 +32,8 @@ import {
 } from "@integragents/contracts"
 import {
   Alias,
-  ApprovalStatus,
   BooleanFromString,
+  DecidedApprovalStatus,
   InvocationSucceeded,
   InvocationFailed,
   InvocationInputRequired,
@@ -45,6 +45,11 @@ import {
 import { Authority } from "../middleware.ts"
 import { RequiredAccess } from "../identity.ts"
 import { EffectiveTool, Json } from "./shared.ts"
+
+const PageQuery = {
+  limit: PositiveIntFromString.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(PositiveInt.make(50)))),
+  offset: NonNegativeIntFromString.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(NonNegativeInt.make(0))))
+}
 
 /** Settings left out keep their current value. */
 const ProfileSettingsBody = Schema.Struct({
@@ -307,9 +312,20 @@ export const AdministrativeGroup = HttpApiGroup.make("administrative")
     }).annotate(RequiredAccess, "administrative")
   )
   .add(
+    /** Every call that waits for a decision, however many there are. */
     HttpApiEndpoint.get("listApprovals", "/v1/approvals", {
-      query: { status: Schema.optional(ApprovalStatus) },
       success: Schema.Struct({ approvals: Schema.Array(ListedApproval) })
+    }).annotate(RequiredAccess, "administrative")
+  )
+  .add(
+    HttpApiEndpoint.get("listDecidedApprovals", "/v1/approvals/decided", {
+      query: { status: Schema.optional(DecidedApprovalStatus), ...PageQuery },
+      success: Schema.Struct({
+        approvals: Schema.Array(ListedApproval),
+        total: Schema.Number,
+        limit: PositiveInt,
+        offset: NonNegativeInt
+      })
     }).annotate(RequiredAccess, "administrative")
   )
   .add(
@@ -363,8 +379,7 @@ export const AdministrativeGroup = HttpApiGroup.make("administrative")
         profileId: Schema.optional(ProfileId),
         alias: Schema.optional(Alias),
         tool: Schema.optional(Schema.String),
-        limit: PositiveIntFromString.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(PositiveInt.make(50)))),
-        offset: NonNegativeIntFromString.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(NonNegativeInt.make(0))))
+        ...PageQuery
       },
       success: Schema.Struct({
         records: Schema.Array(AuditRecord),

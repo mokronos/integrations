@@ -17,7 +17,6 @@ import {
   type GatewayEvent,
   type ApprovalDestinationId,
   type ApprovalId,
-  type ApprovalStatus,
   type ApprovalRuleId,
   type ApprovalVerdict,
   type ArgumentPattern,
@@ -218,8 +217,20 @@ export const revokeKey = async (id: ApiKeyId) => await run(endpoints.administrat
 export const revokeProfile = async (id: ProfileId) =>
   await run(endpoints.administrative.revokeProfile({ params: { id } }))
 
-export const listApprovals = async (status?: ApprovalStatus) =>
-  (await run(endpoints.administrative.listApprovals({ query: whenPresent("status", status) }))).approvals
+export const listApprovals = async () => (await run(endpoints.administrative.listApprovals())).approvals
+
+export type PageRange = {
+  readonly limit: number
+  readonly offset: number
+}
+
+const pageQuery = ({ limit, offset }: PageRange) => ({
+  limit: PositiveInt.make(limit),
+  offset: NonNegativeInt.make(offset)
+})
+
+export const listDecidedApprovals = async (range: PageRange) =>
+  await run(endpoints.administrative.listDecidedApprovals({ query: pageQuery(range) }))
 
 export const decideApprovals = async (
   verdict: ApprovalVerdict,
@@ -233,9 +244,7 @@ export const updateApprovalRule = async (id: ApprovalRuleId, pattern: ArgumentPa
 export const deleteApprovalRule = async (id: ApprovalRuleId) =>
   await run(endpoints.administrative.deleteApprovalRule({ params: { id } }))
 
-export type AuditQuery = {
-  readonly limit: number
-  readonly offset: number
+export type AuditQuery = PageRange & {
   readonly profileId?: ProfileId
   readonly alias?: string
   readonly tool?: string
@@ -247,8 +256,7 @@ export const listAudit = async (input: AuditQuery) =>
   await run(
     endpoints.administrative.audit({
       query: {
-        limit: PositiveInt.make(input.limit),
-        offset: NonNegativeInt.make(input.offset),
+        ...pageQuery(input),
         ...whenPresent("profileId", input.profileId),
         ...whenPresent("alias", input.alias === undefined ? undefined : Alias.make(input.alias)),
         ...whenPresent("tool", input.tool),

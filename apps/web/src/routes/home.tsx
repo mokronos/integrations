@@ -50,7 +50,7 @@ function SetupStep({
 export function HomeRoute() {
   const overview = useOverview()
   const integrations = useIntegrations()
-  const pending = useApprovals("pending")
+  const pending = useApprovals()
   const session = useSession()
   const counts = overview.data
 
