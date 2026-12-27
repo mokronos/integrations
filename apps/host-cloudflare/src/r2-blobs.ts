@@ -3,7 +3,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare"
 import { RuntimeContext } from "alchemy"
 import { Effect, Layer, Stream } from "effect"
 import { Hex } from "effect/encoding"
-import { BlobId } from "@integragents/contracts"
+import { BlobId, NotFound } from "@integragents/contracts"
 import { BlobStore, StorageError } from "@integragents/integrations"
 
 export const Blobs = Cloudflare.R2.Bucket("Blobs")
@@ -24,8 +24,6 @@ const concat = (chunks: ReadonlyArray<Uint8Array>): Uint8Array => {
 const storageFailure = (message: string) => (cause: Cloudflare.R2.R2Error) =>
   new StorageError({ message: `${message}: ${cause.message}`, cause })
 
-const missing = (id: BlobId) => new StorageError({ message: `Blob ${id} does not exist` })
-
 /** Runs an R2 operation in the current invocation, failing as the store's own error. */
 const r2 = <A>(message: string, operation: Effect.Effect<A, Cloudflare.R2.R2Error, RuntimeContext>) =>
   operation.pipe(Effect.mapError(storageFailure(message)), Effect.provide(RuntimeContext.phantom))
@@ -33,7 +31,9 @@ const r2 = <A>(message: string, operation: Effect.Effect<A, Cloudflare.R2.R2Erro
 const r2BlobStore = (bucket: Cloudflare.R2.ReadWriteBucketClient): BlobStore["Service"] => {
   const body = (id: BlobId, options?: Cloudflare.R2.GetOptions) =>
     r2(`Could not read blob ${id}`, bucket.get(id, options)).pipe(
-      Effect.flatMap((object) => (object === null ? Effect.fail(missing(id)) : Effect.succeed(object)))
+      Effect.flatMap((object) =>
+        object === null ? Effect.fail(new NotFound({ resource: "blob", id })) : Effect.succeed(object)
+      )
     )
 
   const bytesOf = (object: Cloudflare.R2.ObjectBody, id: BlobId) =>

@@ -6,6 +6,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer, Option, Schema, Stream } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { BlobHandle, blobHandleKey } from "@integragents/contracts"
+import type { Json } from "@integragents/contracts"
 import { OpenApiInvoker } from "../src/openapi/invoke.ts"
 import { temporarySqlLayer } from "../src/runtime.ts"
 import { SqlClient } from "effect/sql"
@@ -51,6 +52,28 @@ const server = Effect.acquireRelease(
               )
           )
         }
+        if (url.pathname === "/form") {
+          return request.formData().then(async (form) =>
+            Response.json(
+              await Promise.all(
+                [...new Set(form.keys())].flatMap((name) =>
+                  form.getAll(name).map(async (value) =>
+                    value instanceof File
+                      ? [
+                          name,
+                          value.name,
+                          value.type,
+                          createHash("sha256")
+                            .update(await value.bytes())
+                            .digest("hex")
+                        ]
+                      : [name, value]
+                  )
+                )
+              )
+            )
+          )
+        }
         if (url.pathname === "/large") {
           return new Response(JSON.stringify({ rows: Array.from({ length: 4000 }, (_, i) => i) }), {
             headers: { "content-type": "application/json" }
@@ -66,21 +89,24 @@ const server = Effect.acquireRelease(
 )
 
 const upload = (baseUrl: string, blobId: string) =>
+  send(baseUrl, "/upload", "application/octet-stream", { [blobHandleKey]: blobId })
+
+const send = (baseUrl: string, pathname: string, contentType: string, body: Json) =>
   Effect.flatMap(OpenApiInvoker, (invoker) =>
     invoker.call({
       integration: "Blobs",
       call: {
         kind: "http",
         method: "post",
-        path: "/upload",
+        path: pathname,
         parameters: [],
         locations: { body: "body" },
         bodyProperty: "body",
-        contentType: "application/octet-stream"
+        contentType
       },
       tool: "reference.upload",
       server: baseUrl,
-      input: { body: { [blobHandleKey]: blobId } },
+      input: { body },
       credential: Option.none()
     })
   )
@@ -167,6 +193,36 @@ for (const [where, store] of stores) {
       }).pipe(Effect.provide(services), Effect.scoped)
     )
 
+    it.live("sends a multipart form with stored files among its fields", () =>
+      Effect.gen(function* () {
+        const running = yield* server
+        const blobs = yield* BlobStore
+        const stored = yield* blobs.write(
+          { contentType: "application/zip", filename: "archive.zip" },
+          Stream.succeed(zipBytes)
+        )
+        const received = yield* send(running.url.origin, "/form", "multipart/form-data", {
+          purpose: "backup",
+          tags: ["a", "b"],
+          file: { [blobHandleKey]: stored.id }
+        })
+        expect(received).toEqual([
+          ["purpose", "backup"],
+          ["tags", "a"],
+          ["tags", "b"],
+          ["file", "archive.zip", "application/zip", stored.sha256]
+        ])
+      }).pipe(Effect.provide(services), Effect.scoped)
+    )
+
+    it.live("says which file is missing when an upload names one that expired", () =>
+      Effect.gen(function* () {
+        const running = yield* server
+        const failure = yield* Effect.flip(upload(running.url.origin, "0".repeat(32)))
+        expect(failure).toMatchObject({ _tag: "NotFound", resource: "blob", id: "0".repeat(32) })
+      }).pipe(Effect.provide(services), Effect.scoped)
+    )
+
     it.live("keeps small JSON inline", () =>
       Effect.gen(function* () {
         const running = yield* server
@@ -204,7 +260,9 @@ for (const [where, store] of stores) {
         expect(yield* blobs.readAll(empty.id)).toEqual(new Uint8Array(0))
 
         yield* blobs.discard(stored.id)
-        expect((yield* Effect.flip(blobs.readAll(stored.id)))._tag).toBe("StorageError")
+        expect((yield* Effect.flip(blobs.readAll(stored.id)))._tag).toBe("NotFound")
+        expect((yield* Effect.flip(blobs.readPrefix(stored.id, 1)))._tag).toBe("NotFound")
+        expect((yield* Effect.flip(blobs.open(stored.id)))._tag).toBe("NotFound")
       }).pipe(Effect.provide(services), Effect.scoped)
     )
 
@@ -224,7 +282,7 @@ for (const [where, store] of stores) {
         )
 
         expect(yield* blobs.expire(cutoff)).toBe(1)
-        expect((yield* Effect.flip(blobs.readAll(old.id)))._tag).toBe("StorageError")
+        expect((yield* Effect.flip(blobs.readAll(old.id)))._tag).toBe("NotFound")
         expect(yield* blobs.readAll(fresh.id)).toEqual(zipBytes)
       }).pipe(Effect.provide(services), Effect.scoped)
     )

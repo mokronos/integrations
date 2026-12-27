@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto"
 import { Clock, Effect, Schema, Stream } from "effect"
 import { SqlClient } from "effect/sql"
 import type { SqlError } from "effect/sql"
-import { BlobId } from "@integragents/contracts"
+import { BlobId, NotFound } from "@integragents/contracts"
 import { StorageError } from "../errors.ts"
 import type { BlobMetadata, BlobStore } from "./blobs.ts"
 
@@ -46,13 +46,13 @@ export const sqlBlobStore = (sql: SqlClient.SqlClient): BlobStore["Service"] => 
       Effect.mapError(failure(`Could not read blob ${id}`))
     )
 
-  const metadataOf = (id: BlobId): Effect.Effect<BlobMetadata, StorageError> =>
+  const metadataOf = (id: BlobId): Effect.Effect<BlobMetadata, StorageError | NotFound> =>
     sql`SELECT content_type, filename, bytes FROM blob WHERE id = ${id}`.pipe(
       Effect.flatMap(Schema.decodeUnknownEffect(MetadataRows)),
       Effect.mapError(failure(`Could not read blob ${id}`)),
       Effect.flatMap(([row]) =>
         row === undefined
-          ? Effect.fail(new StorageError({ message: `Blob ${id} does not exist` }))
+          ? Effect.fail(new NotFound({ resource: "blob", id }))
           : Effect.succeed({ contentType: row.content_type, filename: row.filename ?? undefined, bytes: row.bytes })
       )
     )

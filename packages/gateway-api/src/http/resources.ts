@@ -92,7 +92,7 @@ export const listProfileResources = (
 const readBlob = (uri: string, id: BlobId): ResourceOperation<ReadonlyArray<ResourceContents>> =>
   Effect.gen(function* () {
     const blobs = yield* BlobStore
-    const opened = yield* blobs.open(id).pipe(Effect.mapError(() => new NotFound({ resource: "blob", id })))
+    const opened = yield* capture(blobs.open(id))
     const bytes = yield* capture(blobs.readAll(id))
     return [{ uri, mimeType: opened.metadata.contentType, blob: Base64.encode(bytes) }]
   })

@@ -103,7 +103,7 @@ export const DelegatedLayer = HttpApiBuilder.group(GatewayApi, "delegated", (han
       .handle("blob", (request) =>
         Effect.gen(function* () {
           const id = BlobId.make(request.params["id"])
-          const opened = yield* blobs.open(id).pipe(Effect.mapError(() => new NotFound({ resource: "blob", id })))
+          const opened = yield* capture(blobs.open(id))
           return opened.content
         })
       )

@@ -7,6 +7,12 @@ export type RequestBody =
   | { readonly kind: "text"; readonly value: string }
   /** Bytes the gateway already holds: streamed into the request, never encoded. */
   | { readonly kind: "blob"; readonly id: BlobId }
+  /** A multipart form, whose boundary the client sets. */
+  | { readonly kind: "form"; readonly parts: ReadonlyArray<FormPart> }
+
+export type FormPart =
+  | { readonly kind: "text"; readonly name: string; readonly value: string }
+  | { readonly kind: "blob"; readonly name: string; readonly id: BlobId }
 
 export interface BuiltRequest {
   readonly url: string
@@ -129,12 +135,25 @@ const bodyFieldPairs = (call: HttpCall, name: string, value: Json): ReadonlyArra
   return encoding === undefined ? [[name, scalar(value)]] : formPairs(name, encoding, value)
 }
 
+const formParts = (body: Json): ReadonlyArray<FormPart> =>
+  entriesOf(body).flatMap(([name, value]) =>
+    (Array.isArray(value) ? value : [value]).map((entry: Json) =>
+      Option.match(decodeBlobRef(entry), {
+        onNone: (): FormPart => ({ kind: "text", name, value: scalar(entry) }),
+        onSome: (file): FormPart => ({ kind: "blob", name, id: file[blobHandleKey] })
+      })
+    )
+  )
+
 const encodeBody = (call: HttpCall, body: Json): Option.Option<RequestBody> => {
   const referenced = decodeBlobRef(body)
   if (Option.isSome(referenced)) {
     return Option.some({ kind: "blob", id: referenced.value[blobHandleKey] })
   }
   const contentType = call.contentType ?? "application/json"
+  if (/^multipart\/form-data\b/i.test(contentType)) {
+    return Option.some({ kind: "form", parts: formParts(body) })
+  }
   if (/^application\/x-www-form-urlencoded\b/i.test(contentType)) {
     const encoded = new URLSearchParams()
     for (const [field, value] of entriesOf(body)) {
