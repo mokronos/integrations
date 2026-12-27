@@ -361,27 +361,29 @@ export const ensureLocalCredential = Effect.fn("Gateway.ensureLocalCredential")(
   home: string,
   address: { readonly port: number; readonly url: string }
 ): Effect.fn.Return<string, GatewayStoreError | StorageError, CryptoServices> {
-  const credentialFor = (name: string, capabilities: ReadonlyArray<"provision_connections" | "administer_gateway">) =>
-    Effect.gen(function* () {
-      const existing = yield* store.findProfileByName(defaultTenantId, name)
-      const profile =
-        existing === undefined
-          ? yield* store.createProfile({
-              id: yield* newProfileId,
-              tenantId: defaultTenantId,
-              name,
-              capabilities,
-              includeNewTools: true,
-              tools: yield* catalogProfileTools(integrations)
-            })
-          : yield* store.updateProfileSettings(defaultTenantId, existing.id, { ...existing, capabilities })
-      for (const key of yield* store.listApiKeys(profile.id)) {
-        if (key.revokedAt === null) yield* store.revokeApiKey(defaultTenantId, key.id)
-      }
-      const key = yield* generateApiKey
-      yield* store.addApiKey({ id: key.id, profileId: profile.id, name: localKeyName, hash: key.hash })
-      return key.secret
-    })
+  const credentialFor = Effect.fnUntraced(function* (
+    name: string,
+    capabilities: ReadonlyArray<"provision_connections" | "administer_gateway">
+  ) {
+    const existing = yield* store.findProfileByName(defaultTenantId, name)
+    const profile =
+      existing === undefined
+        ? yield* store.createProfile({
+            id: yield* newProfileId,
+            tenantId: defaultTenantId,
+            name,
+            capabilities,
+            includeNewTools: true,
+            tools: yield* catalogProfileTools(integrations)
+          })
+        : yield* store.updateProfileSettings(defaultTenantId, existing.id, { ...existing, capabilities })
+    for (const key of yield* store.listApiKeys(profile.id)) {
+      if (key.revokedAt === null) yield* store.revokeApiKey(defaultTenantId, key.id)
+    }
+    const key = yield* generateApiKey
+    yield* store.addApiKey({ id: key.id, profileId: profile.id, name: localKeyName, hash: key.hash })
+    return key.secret
+  })
   const operatorSecret = yield* credentialFor(localProfileName, ["provision_connections", "administer_gateway"])
   const agentSecret = yield* credentialFor(localAgentProfileName, ["provision_connections"])
   yield* Effect.promise(() =>

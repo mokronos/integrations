@@ -43,7 +43,7 @@ export const OAuthLayer = HttpApiBuilder.group(GatewayApi, "oauth", (handlers) =
       issuer === undefined ? Effect.fail(new NotImplemented({ feature: "MCP OAuth" })) : Effect.succeed(issuer)
 
     /** What a person is asked to approve: the application, and the profiles it could act as. */
-    const consentView = (
+    const consentView = Effect.fnUntraced(function* (
       { tenantId, subjectId }: { readonly tenantId: TenantId; readonly subjectId: SubjectId },
       pending: {
         readonly id: string
@@ -51,36 +51,34 @@ export const OAuthLayer = HttpApiBuilder.group(GatewayApi, "oauth", (handlers) =
         readonly resource: string
         readonly scope: "mcp"
       }
-    ) =>
-      Effect.gen(function* () {
-        const application = yield* capture(store.findOAuthApplicationById(pending.applicationId))
-        if (application === undefined)
-          return yield* new NotFound({ resource: "oauth-application", id: pending.applicationId })
-        const profiles = yield* capture(store.listProfiles(tenantId))
-        return {
-          request: { id: pending.id, scope: pending.scope, resource: pending.resource },
-          application: {
-            id: application.id,
-            kind: application.kind,
-            name: application.name,
-            clientIdentifier: application.clientIdentifier
-          },
-          profiles: profiles.filter((profile) => profile.revokedAt === null && profileActsFor(profile, subjectId))
-        }
-      })
+    ) {
+      const application = yield* capture(store.findOAuthApplicationById(pending.applicationId))
+      if (application === undefined)
+        return yield* new NotFound({ resource: "oauth-application", id: pending.applicationId })
+      const profiles = yield* capture(store.listProfiles(tenantId))
+      return {
+        request: { id: pending.id, scope: pending.scope, resource: pending.resource },
+        application: {
+          id: application.id,
+          kind: application.kind,
+          name: application.name,
+          clientIdentifier: application.clientIdentifier
+        },
+        profiles: profiles.filter((profile) => profile.revokedAt === null && profileActsFor(profile, subjectId))
+      }
+    })
 
     /** A profile the approving person may hand out: live, and acting for them. */
-    const liveProfile = (
+    const liveProfile = Effect.fnUntraced(function* (
       { tenantId, subjectId }: { readonly tenantId: TenantId; readonly subjectId: SubjectId },
       decision: { readonly profileId: ProfileId }
-    ) =>
-      Effect.gen(function* () {
-        const profile = yield* capture(store.findProfileById(tenantId, decision.profileId))
-        if (profile === undefined || profile.revokedAt !== null || !profileActsFor(profile, subjectId)) {
-          return yield* new InvalidInput({ field: "profileId", problem: "that profile is not available" })
-        }
-        return profile
-      })
+    ) {
+      const profile = yield* capture(store.findProfileById(tenantId, decision.profileId))
+      if (profile === undefined || profile.revokedAt !== null || !profileActsFor(profile, subjectId)) {
+        return yield* new InvalidInput({ field: "profileId", problem: "that profile is not available" })
+      }
+      return profile
+    })
 
     return handlers
       .handle("consent", (request) =>

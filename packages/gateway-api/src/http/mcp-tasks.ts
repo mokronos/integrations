@@ -63,70 +63,67 @@ const decidesInClient = (caller: McpCaller): boolean =>
   caller.profile.approvalMethod === "elicitation" && caller.elicitation.form
 
 /** What `tasks/get` says of an approval, given what the asking client can put to its human. */
-export const taskOf = (
+export const taskOf = Effect.fnUntraced(function* (
   caller: McpCaller,
   approval: PendingApproval
-): Effect.Effect<McpTask, never, GatewayOperationServices> =>
-  Effect.gen(function* () {
-    switch (approval.status) {
-      case "pending": {
-        if (decidesInClient(caller)) {
-          const request = inputRequired.elicit({
-            message: approvalMessage({
-              alias: approval.alias,
-              tool: approval.tool,
-              arguments: approval.arguments
-            }),
-            requestedSchema: approvalForm
-          })
-          return {
-            ...base(approval),
-            status: "input_required",
-            statusMessage: "Waiting for a human to approve the call.",
-            inputRequests: { [approvalKeyOf(approval.id)]: asJson(request) }
-          }
-        }
-        const dependencies = yield* invokeDependencies
-        const link = caller.profile.approvalMethod === "none" ? undefined : dependencies.approvalUrlOf?.(approval.id)
+): Effect.fn.Return<McpTask, never, GatewayOperationServices> {
+  switch (approval.status) {
+    case "pending": {
+      if (decidesInClient(caller)) {
+        const request = inputRequired.elicit({
+          message: approvalMessage({
+            alias: approval.alias,
+            tool: approval.tool,
+            arguments: approval.arguments
+          }),
+          requestedSchema: approvalForm
+        })
         return {
           ...base(approval),
-          status: "working",
-          statusMessage:
-            link === undefined
-              ? "Waiting for a human to approve the call."
-              : `Waiting for a human to approve the call at ${link}.`
+          status: "input_required",
+          statusMessage: "Waiting for a human to approve the call.",
+          inputRequests: { [approvalKeyOf(approval.id)]: asJson(request) }
         }
       }
-      case "executing":
-        return { ...base(approval), status: "working", statusMessage: "Approved; the call is running." }
-      case "approved":
-      case "denied":
-      case "expired": {
-        const { question } = approval
-        const asked =
-          question === null
-            ? Option.none()
-            : relayedRequests(question.inputRequests, caller.elicitation, questionPrefixOf(approval.id, question))
-        if (Option.isSome(asked)) {
-          return {
-            ...base(approval),
-            status: "input_required",
-            statusMessage: "Approved; the tool asks something before it can finish.",
-            inputRequests: Object.fromEntries(
-              Object.entries(asked.value).map(([key, request]) => [key, asJson(request)])
-            )
-          }
-        }
-        const decided = approvalOutcome(approval)
-        const outcome = decided === undefined ? undefined : outcomeFor(decided, { relay: false })
-        if (outcome === undefined || outcome.status === "input-required") {
-          return { ...base(approval), status: "working" }
-        }
-        const result = yield* outcomeResult(approval.alias, outcome)
-        return { ...base(approval), status: "completed", result: asJson(result) }
+      const dependencies = yield* invokeDependencies
+      const link = caller.profile.approvalMethod === "none" ? undefined : dependencies.approvalUrlOf?.(approval.id)
+      return {
+        ...base(approval),
+        status: "working",
+        statusMessage:
+          link === undefined
+            ? "Waiting for a human to approve the call."
+            : `Waiting for a human to approve the call at ${link}.`
       }
     }
-  })
+    case "executing":
+      return { ...base(approval), status: "working", statusMessage: "Approved; the call is running." }
+    case "approved":
+    case "denied":
+    case "expired": {
+      const { question } = approval
+      const asked =
+        question === null
+          ? Option.none()
+          : relayedRequests(question.inputRequests, caller.elicitation, questionPrefixOf(approval.id, question))
+      if (Option.isSome(asked)) {
+        return {
+          ...base(approval),
+          status: "input_required",
+          statusMessage: "Approved; the tool asks something before it can finish.",
+          inputRequests: Object.fromEntries(Object.entries(asked.value).map(([key, request]) => [key, asJson(request)]))
+        }
+      }
+      const decided = approvalOutcome(approval)
+      const outcome = decided === undefined ? undefined : outcomeFor(decided, { relay: false })
+      if (outcome === undefined || outcome.status === "input-required") {
+        return { ...base(approval), status: "working" }
+      }
+      const result = yield* outcomeResult(approval.alias, outcome)
+      return { ...base(approval), status: "completed", result: asJson(result) }
+    }
+  }
+})
 
 const missingCapability = () =>
   new ProtocolError(ProtocolErrorCode.MissingRequiredClientCapability, "Missing required client capability", {

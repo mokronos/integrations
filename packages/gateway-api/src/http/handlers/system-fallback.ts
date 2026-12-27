@@ -39,17 +39,16 @@ const matchesPattern = (pattern: string, pathname: string): boolean => {
 const pathIsKnown = (pathname: string): boolean =>
   endpointPaths.some((path) => path !== "/*" && matchesPattern(path, pathname))
 
-const unmatched = (webAssets: WebAssets | undefined) =>
-  Effect.gen(function* () {
-    const request = yield* HttpServerRequest.HttpServerRequest
-    const pathname = request.url.split("?")[0] ?? request.url
-    if (webAssets !== undefined && !pathname.startsWith("/v1/")) {
-      const asset = yield* Effect.result(webAssets.respond)
-      if (Result.isSuccess(asset)) return asset.success
-    }
-    if (pathIsKnown(pathname)) return errorResponse(new MethodNotAllowed({ method: request.method, path: pathname }))
-    return errorResponse(new NotFound({ resource: "route", id: `${request.method} ${pathname}` }))
-  })
+const unmatched = Effect.fnUntraced(function* (webAssets: WebAssets | undefined) {
+  const request = yield* HttpServerRequest.HttpServerRequest
+  const pathname = request.url.split("?")[0] ?? request.url
+  if (webAssets !== undefined && !pathname.startsWith("/v1/")) {
+    const asset = yield* Effect.result(webAssets.respond)
+    if (Result.isSuccess(asset)) return asset.success
+  }
+  if (pathIsKnown(pathname)) return errorResponse(new MethodNotAllowed({ method: request.method, path: pathname }))
+  return errorResponse(new NotFound({ resource: "route", id: `${request.method} ${pathname}` }))
+})
 
 export const FallbackLayer = HttpApiBuilder.group(GatewayApi, "fallback", (handlers) =>
   Effect.gen(function* () {

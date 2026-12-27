@@ -271,33 +271,32 @@ export const createMcpOAuthHandler = (options: {
     return count <= limit
   }
 
-  const applicationFor = (clientIdentifier: string) =>
-    Effect.gen(function* () {
-      const cimdUrl = validCimdIdentifier(clientIdentifier)
-      if (cimdUrl === undefined) return yield* store.findOAuthApplication(clientIdentifier)
-      const http = yield* HttpClient.HttpClient
-      const metadata = yield* http.get(cimdUrl).pipe(
-        Effect.flatMap(HttpClientResponse.filterStatusOk),
-        Effect.flatMap(({ stream }) => cappedText(stream)),
-        Effect.flatMap(decodeClientMetadata),
-        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
-        Effect.timeout("5 seconds")
-      )
-      if (metadata.client_id !== clientIdentifier || !safeMetadata(metadata)) {
-        return yield* new OAuthClientMetadataError({
-          message: "Client metadata is not valid for this authorization server"
-        })
-      }
-      const existing = yield* store.findOAuthApplication(clientIdentifier)
-      return yield* store.upsertOAuthApplication({
-        id: existing?.id ?? (yield* newOAuthApplicationId),
-        kind: "cimd",
-        clientIdentifier,
-        name: metadata.client_name,
-        redirectUris: metadata.redirect_uris ?? [],
-        metadata: metadataJson(metadata)
+  const applicationFor = Effect.fnUntraced(function* (clientIdentifier: string) {
+    const cimdUrl = validCimdIdentifier(clientIdentifier)
+    if (cimdUrl === undefined) return yield* store.findOAuthApplication(clientIdentifier)
+    const http = yield* HttpClient.HttpClient
+    const metadata = yield* http.get(cimdUrl).pipe(
+      Effect.flatMap(HttpClientResponse.filterStatusOk),
+      Effect.flatMap(({ stream }) => cappedText(stream)),
+      Effect.flatMap(decodeClientMetadata),
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+      Effect.timeout("5 seconds")
+    )
+    if (metadata.client_id !== clientIdentifier || !safeMetadata(metadata)) {
+      return yield* new OAuthClientMetadataError({
+        message: "Client metadata is not valid for this authorization server"
       })
+    }
+    const existing = yield* store.findOAuthApplication(clientIdentifier)
+    return yield* store.upsertOAuthApplication({
+      id: existing?.id ?? (yield* newOAuthApplicationId),
+      kind: "cimd",
+      clientIdentifier,
+      name: metadata.client_name,
+      redirectUris: metadata.redirect_uris ?? [],
+      metadata: metadataJson(metadata)
     })
+  })
 
   const protectedResourceMetadata = () =>
     json({
@@ -323,208 +322,209 @@ export const createMcpOAuthHandler = (options: {
       authorization_response_iss_parameter_supported: true
     })
 
-  const register = (request: Request) =>
-    Effect.gen(function* () {
-      const decoded = Schema.decodeUnknownExit(Schema.fromJsonString(DcrMetadata))(yield* requestText(request))
-      if (Exit.isFailure(decoded) || !safeMetadata(decoded.value)) {
-        return oauthError("invalid_client_metadata", "Client metadata is not valid")
-      }
-      const id = yield* newOAuthApplicationId
-      const clientIdentifier = `igo_client_${id}`
-      const application = yield* store.upsertOAuthApplication({
-        id,
-        kind: "dcr",
-        clientIdentifier,
-        name: decoded.value.client_name,
-        redirectUris: decoded.value.redirect_uris ?? [],
-        metadata: metadataJson(decoded.value)
-      })
-      return json(
-        {
-          ...decoded.value,
-          client_id: application.clientIdentifier,
-          client_id_issued_at: Math.floor(application.createdAt.getTime() / 1_000),
-          token_endpoint_auth_method: "none"
-        },
-        201
-      )
+  const register = Effect.fnUntraced(function* (request: Request) {
+    const decoded = Schema.decodeUnknownExit(Schema.fromJsonString(DcrMetadata))(yield* requestText(request))
+    if (Exit.isFailure(decoded) || !safeMetadata(decoded.value)) {
+      return oauthError("invalid_client_metadata", "Client metadata is not valid")
+    }
+    const id = yield* newOAuthApplicationId
+    const clientIdentifier = `igo_client_${id}`
+    const application = yield* store.upsertOAuthApplication({
+      id,
+      kind: "dcr",
+      clientIdentifier,
+      name: decoded.value.client_name,
+      redirectUris: decoded.value.redirect_uris ?? [],
+      metadata: metadataJson(decoded.value)
     })
+    return json(
+      {
+        ...decoded.value,
+        client_id: application.clientIdentifier,
+        client_id_issued_at: Math.floor(application.createdAt.getTime() / 1_000),
+        token_endpoint_auth_method: "none"
+      },
+      201
+    )
+  })
 
-  const authorize = (request: Request) =>
-    Effect.gen(function* () {
-      const query = new URL(request.url).searchParams
-      const clientIdentifier = query.get("client_id")
-      const redirectUri = query.get("redirect_uri")
-      const requestedResource = query.get("resource")
-      const challenge = query.get("code_challenge")
-      const state = query.get("state")
-      const scope = query.get("scope") ?? ""
-      if (query.get("response_type") !== "code")
-        return oauthError("unsupported_response_type", "Only response_type=code is supported")
-      if (clientIdentifier === null || redirectUri === null || challenge === null)
-        return oauthError("invalid_request", "client_id, redirect_uri, and code_challenge are required")
-      if (query.get("code_challenge_method") !== "S256")
-        return oauthError("invalid_request", "PKCE with S256 is required")
-      if (!validPkceValue(challenge)) return oauthError("invalid_request", "code_challenge is not valid")
-      if (!servedResource(requestedResource))
-        return oauthError("invalid_target", "The resource must identify this gateway's MCP server or API")
-      if (!supportedScopeRequest(scope))
-        return oauthError("invalid_scope", `Only the ${supportedScopes.join(" and ")} scopes are supported`)
-      const applicationResult = yield* Effect.exit(applicationFor(clientIdentifier))
-      if (Exit.isFailure(applicationResult) || applicationResult.value === undefined) {
-        return oauthError("invalid_client", "The OAuth application could not be verified")
-      }
-      const application = applicationResult.value
-      if (!redirectUriRegistered(application.redirectUris, redirectUri))
-        return oauthError("invalid_request", "redirect_uri is not registered")
-      const id = yield* newOAuthRequestId
-      yield* store.createOAuthAuthorizationRequest({
-        id,
-        applicationId: application.id,
-        redirectUri,
-        state,
-        codeChallenge: challenge,
-        resource: requestedResource,
-        scope: "mcp",
-        expiresAt: DateTime.toDateUtc(DateTime.addDuration(yield* DateTime.now, Duration.minutes(10)))
-      })
-      return Response.redirect(`${issuer}/oauth/consent?request=${encodeURIComponent(id)}`, 302)
+  const authorize = Effect.fnUntraced(function* (request: Request) {
+    const query = new URL(request.url).searchParams
+    const clientIdentifier = query.get("client_id")
+    const redirectUri = query.get("redirect_uri")
+    const requestedResource = query.get("resource")
+    const challenge = query.get("code_challenge")
+    const state = query.get("state")
+    const scope = query.get("scope") ?? ""
+    if (query.get("response_type") !== "code")
+      return oauthError("unsupported_response_type", "Only response_type=code is supported")
+    if (clientIdentifier === null || redirectUri === null || challenge === null)
+      return oauthError("invalid_request", "client_id, redirect_uri, and code_challenge are required")
+    if (query.get("code_challenge_method") !== "S256")
+      return oauthError("invalid_request", "PKCE with S256 is required")
+    if (!validPkceValue(challenge)) return oauthError("invalid_request", "code_challenge is not valid")
+    if (!servedResource(requestedResource))
+      return oauthError("invalid_target", "The resource must identify this gateway's MCP server or API")
+    if (!supportedScopeRequest(scope))
+      return oauthError("invalid_scope", `Only the ${supportedScopes.join(" and ")} scopes are supported`)
+    const applicationResult = yield* Effect.exit(applicationFor(clientIdentifier))
+    if (Exit.isFailure(applicationResult) || applicationResult.value === undefined) {
+      return oauthError("invalid_client", "The OAuth application could not be verified")
+    }
+    const application = applicationResult.value
+    if (!redirectUriRegistered(application.redirectUris, redirectUri))
+      return oauthError("invalid_request", "redirect_uri is not registered")
+    const id = yield* newOAuthRequestId
+    yield* store.createOAuthAuthorizationRequest({
+      id,
+      applicationId: application.id,
+      redirectUri,
+      state,
+      codeChallenge: challenge,
+      resource: requestedResource,
+      scope: "mcp",
+      expiresAt: DateTime.toDateUtc(DateTime.addDuration(yield* DateTime.now, Duration.minutes(10)))
     })
+    return Response.redirect(`${issuer}/oauth/consent?request=${encodeURIComponent(id)}`, 302)
+  })
 
-  const deviceAuthorization = (request: Request) =>
-    Effect.gen(function* () {
-      if (issuer === undefined) return oauthError("server_error", "OAuth is unavailable", 503)
-      const form = new URLSearchParams(yield* requestText(request))
-      const requestedResource = form.get("resource")
-      if (!servedResource(requestedResource))
-        return oauthError("invalid_target", "The resource must identify this gateway's MCP server or API")
-      if (!supportedScopeRequest(form.get("scope") ?? ""))
-        return oauthError("invalid_scope", `Only the ${supportedScopes.join(" and ")} scopes are supported`)
-      const application = yield* store.findOAuthApplication(form.get("client_id") ?? "")
-      if (application === undefined || !registeredForDevices(application))
-        return oauthError("invalid_client", "The client is not registered for the device authorization grant")
-      const deviceCode = yield* newOAuthDeviceCode
-      const userCode = yield* newOAuthUserCode
-      yield* store.createOAuthDeviceRequest({
-        deviceCodeHash: OAuthSecretHash.make(yield* sha256Hex(deviceCode)),
-        userCode,
-        applicationId: application.id,
-        resource: requestedResource,
-        scope: "mcp",
-        expiresAt: DateTime.toDateUtc(DateTime.addDuration(yield* DateTime.now, deviceRequestLifetime))
-      })
-      const verificationUri = `${(options.settings.dashboardUrl?.() ?? issuer).replace(/\/+$/, "")}${deviceVerificationPath}`
-      return json({
-        device_code: deviceCode,
-        user_code: userCode,
-        verification_uri: verificationUri,
-        verification_uri_complete: `${verificationUri}?user_code=${encodeURIComponent(userCode)}`,
-        expires_in: Duration.toSeconds(deviceRequestLifetime),
-        interval: devicePollIntervalSeconds
-      })
+  const deviceAuthorization = Effect.fnUntraced(function* (request: Request) {
+    if (issuer === undefined) return oauthError("server_error", "OAuth is unavailable", 503)
+    const form = new URLSearchParams(yield* requestText(request))
+    const requestedResource = form.get("resource")
+    if (!servedResource(requestedResource))
+      return oauthError("invalid_target", "The resource must identify this gateway's MCP server or API")
+    if (!supportedScopeRequest(form.get("scope") ?? ""))
+      return oauthError("invalid_scope", `Only the ${supportedScopes.join(" and ")} scopes are supported`)
+    const application = yield* store.findOAuthApplication(form.get("client_id") ?? "")
+    if (application === undefined || !registeredForDevices(application))
+      return oauthError("invalid_client", "The client is not registered for the device authorization grant")
+    const deviceCode = yield* newOAuthDeviceCode
+    const userCode = yield* newOAuthUserCode
+    yield* store.createOAuthDeviceRequest({
+      deviceCodeHash: OAuthSecretHash.make(yield* sha256Hex(deviceCode)),
+      userCode,
+      applicationId: application.id,
+      resource: requestedResource,
+      scope: "mcp",
+      expiresAt: DateTime.toDateUtc(DateTime.addDuration(yield* DateTime.now, deviceRequestLifetime))
     })
+    const verificationUri = `${(options.settings.dashboardUrl?.() ?? issuer).replace(/\/+$/, "")}${deviceVerificationPath}`
+    return json({
+      device_code: deviceCode,
+      user_code: userCode,
+      verification_uri: verificationUri,
+      verification_uri_complete: `${verificationUri}?user_code=${encodeURIComponent(userCode)}`,
+      expires_in: Duration.toSeconds(deviceRequestLifetime),
+      interval: devicePollIntervalSeconds
+    })
+  })
 
-  const issueTokens = (grant: {
+  const issueTokens = Effect.fnUntraced(function* (grant: {
     readonly grantId: OAuthGrantId
     readonly applicationId: OAuthApplication["id"]
     readonly resource: string
-  }) =>
-    Effect.gen(function* () {
-      const access = yield* newOAuthAccessToken
-      const refresh = yield* newOAuthRefreshToken
-      const familyId = yield* newOAuthTokenFamilyId
-      const at = yield* DateTime.now
-      yield* store.createOAuthTokens([
-        {
-          hash: OAuthSecretHash.make(yield* sha256Hex(access)),
-          kind: "access",
-          familyId,
-          grantId: grant.grantId,
-          applicationId: grant.applicationId,
-          resource: grant.resource,
-          scope: "mcp",
-          expiresAt: DateTime.toDateUtc(DateTime.addDuration(at, Duration.hours(1)))
-        },
-        {
-          hash: OAuthSecretHash.make(yield* sha256Hex(refresh)),
-          kind: "refresh",
-          familyId,
-          grantId: grant.grantId,
-          applicationId: grant.applicationId,
-          resource: grant.resource,
-          scope: "mcp",
-          expiresAt: DateTime.toDateUtc(DateTime.addDuration(at, Duration.days(90)))
-        }
-      ])
-      return { access, refresh }
-    })
+  }) {
+    const access = yield* newOAuthAccessToken
+    const refresh = yield* newOAuthRefreshToken
+    const familyId = yield* newOAuthTokenFamilyId
+    const at = yield* DateTime.now
+    yield* store.createOAuthTokens([
+      {
+        hash: OAuthSecretHash.make(yield* sha256Hex(access)),
+        kind: "access",
+        familyId,
+        grantId: grant.grantId,
+        applicationId: grant.applicationId,
+        resource: grant.resource,
+        scope: "mcp",
+        expiresAt: DateTime.toDateUtc(DateTime.addDuration(at, Duration.hours(1)))
+      },
+      {
+        hash: OAuthSecretHash.make(yield* sha256Hex(refresh)),
+        kind: "refresh",
+        familyId,
+        grantId: grant.grantId,
+        applicationId: grant.applicationId,
+        resource: grant.resource,
+        scope: "mcp",
+        expiresAt: DateTime.toDateUtc(DateTime.addDuration(at, Duration.days(90)))
+      }
+    ])
+    return { access, refresh }
+  })
 
   /** What the device's poll answers: an RFC 8628 error while the person has not approved, tokens once they have. */
-  const exchangeDeviceCode = (deviceCode: string, clientIdentifier: string, requestedResource: string) =>
-    Effect.gen(function* () {
-      const application = yield* store.findOAuthApplication(clientIdentifier)
-      const request = yield* store.takeOAuthDeviceRequest(OAuthSecretHash.make(yield* sha256Hex(deviceCode)))
-      if (
-        application === undefined ||
-        request === undefined ||
-        request.applicationId !== application.id ||
-        request.resource !== requestedResource
-      )
-        return { error: "invalid_grant" } as const
-      if (request.deniedAt !== null) return { error: "access_denied" } as const
-      if (request.grantId !== null) {
-        return yield* issueTokens({
-          grantId: request.grantId,
-          applicationId: request.applicationId,
-          resource: request.resource
-        })
-      }
-      if (request.expiresAt.getTime() <= DateTime.toEpochMillis(yield* DateTime.now))
-        return { error: "expired_token" } as const
-      return { error: "authorization_pending" } as const
-    })
+  const exchangeDeviceCode = Effect.fnUntraced(function* (
+    deviceCode: string,
+    clientIdentifier: string,
+    requestedResource: string
+  ) {
+    const application = yield* store.findOAuthApplication(clientIdentifier)
+    const request = yield* store.takeOAuthDeviceRequest(OAuthSecretHash.make(yield* sha256Hex(deviceCode)))
+    if (
+      application === undefined ||
+      request === undefined ||
+      request.applicationId !== application.id ||
+      request.resource !== requestedResource
+    )
+      return { error: "invalid_grant" } as const
+    if (request.deniedAt !== null) return { error: "access_denied" } as const
+    if (request.grantId !== null) {
+      return yield* issueTokens({
+        grantId: request.grantId,
+        applicationId: request.applicationId,
+        resource: request.resource
+      })
+    }
+    if (request.expiresAt.getTime() <= DateTime.toEpochMillis(yield* DateTime.now))
+      return { error: "expired_token" } as const
+    return { error: "authorization_pending" } as const
+  })
 
-  const issueInitialTokens = (
+  const issueInitialTokens = Effect.fnUntraced(function* (
     code: string,
     verifier: string,
     clientIdentifier: string,
     redirectUri: string,
     requestedResource: string
-  ) =>
-    Effect.gen(function* () {
-      if (!validPkceValue(verifier)) return undefined
-      const application = yield* store.findOAuthApplication(clientIdentifier)
-      if (application === undefined) return undefined
-      const authorization = yield* store.consumeOAuthAuthorizationCode(OAuthSecretHash.make(yield* sha256Hex(code)))
-      if (
-        authorization === undefined ||
-        authorization.applicationId !== application.id ||
-        authorization.redirectUri !== redirectUri ||
-        authorization.resource !== requestedResource ||
-        (yield* sha256Base64Url(verifier)) !== authorization.codeChallenge
-      )
-        return undefined
-      return yield* issueTokens(authorization)
-    })
+  ) {
+    if (!validPkceValue(verifier)) return undefined
+    const application = yield* store.findOAuthApplication(clientIdentifier)
+    if (application === undefined) return undefined
+    const authorization = yield* store.consumeOAuthAuthorizationCode(OAuthSecretHash.make(yield* sha256Hex(code)))
+    if (
+      authorization === undefined ||
+      authorization.applicationId !== application.id ||
+      authorization.redirectUri !== redirectUri ||
+      authorization.resource !== requestedResource ||
+      (yield* sha256Base64Url(verifier)) !== authorization.codeChallenge
+    )
+      return undefined
+    return yield* issueTokens(authorization)
+  })
 
-  const refreshTokens = (refreshToken: string, clientIdentifier: string, requestedResource: string) =>
-    Effect.gen(function* () {
-      const application = yield* store.findOAuthApplication(clientIdentifier)
-      if (application === undefined) return undefined
-      const access = yield* newOAuthAccessToken
-      const refresh = yield* newOAuthRefreshToken
-      const at = yield* DateTime.now
-      const rotated = yield* store.rotateOAuthRefreshToken({
-        hash: OAuthSecretHash.make(yield* sha256Hex(refreshToken)),
-        applicationId: application.id,
-        resource: requestedResource,
-        accessHash: OAuthSecretHash.make(yield* sha256Hex(access)),
-        refreshHash: OAuthSecretHash.make(yield* sha256Hex(refresh)),
-        accessExpiresAt: DateTime.toDateUtc(DateTime.addDuration(at, Duration.hours(1))),
-        refreshExpiresAt: DateTime.toDateUtc(DateTime.addDuration(at, Duration.days(30)))
-      })
-      return rotated === undefined || rotated === "reused" ? undefined : { access, refresh }
+  const refreshTokens = Effect.fnUntraced(function* (
+    refreshToken: string,
+    clientIdentifier: string,
+    requestedResource: string
+  ) {
+    const application = yield* store.findOAuthApplication(clientIdentifier)
+    if (application === undefined) return undefined
+    const access = yield* newOAuthAccessToken
+    const refresh = yield* newOAuthRefreshToken
+    const at = yield* DateTime.now
+    const rotated = yield* store.rotateOAuthRefreshToken({
+      hash: OAuthSecretHash.make(yield* sha256Hex(refreshToken)),
+      applicationId: application.id,
+      resource: requestedResource,
+      accessHash: OAuthSecretHash.make(yield* sha256Hex(access)),
+      refreshHash: OAuthSecretHash.make(yield* sha256Hex(refresh)),
+      accessExpiresAt: DateTime.toDateUtc(DateTime.addDuration(at, Duration.hours(1))),
+      refreshExpiresAt: DateTime.toDateUtc(DateTime.addDuration(at, Duration.days(30)))
     })
+    return rotated === undefined || rotated === "reused" ? undefined : { access, refresh }
+  })
 
   const tokenResponse = (issued: { readonly access: string; readonly refresh: string }) =>
     json({
@@ -535,39 +535,38 @@ export const createMcpOAuthHandler = (options: {
       scope: grantedScope
     })
 
-  const token = (request: Request) =>
-    Effect.gen(function* () {
-      const form = new URLSearchParams(yield* requestText(request))
-      const clientIdentifier = form.get("client_id")
-      const requestedResource = form.get("resource")
-      if (clientIdentifier === null || !servedResource(requestedResource))
-        return oauthError("invalid_request", "client_id and a resource this gateway serves are required")
-      const grantType = form.get("grant_type")
-      if (grantType === deviceCodeGrantType) {
-        const exchanged = yield* exchangeDeviceCode(form.get("device_code") ?? "", clientIdentifier, requestedResource)
-        return "error" in exchanged
-          ? oauthError(exchanged.error, deviceErrorDescriptions[exchanged.error])
-          : tokenResponse(exchanged)
-      }
-      if (grantType !== "authorization_code" && grantType !== "refresh_token") {
-        return oauthError(
-          "unsupported_grant_type",
-          "Only authorization_code, refresh_token, and the device code grant are supported"
-        )
-      }
-      const issued =
-        grantType === "authorization_code"
-          ? yield* issueInitialTokens(
-              form.get("code") ?? "",
-              form.get("code_verifier") ?? "",
-              clientIdentifier,
-              form.get("redirect_uri") ?? "",
-              requestedResource
-            )
-          : yield* refreshTokens(form.get("refresh_token") ?? "", clientIdentifier, requestedResource)
-      if (issued === undefined) return oauthError("invalid_grant", "The authorization grant is invalid or expired")
-      return tokenResponse(issued)
-    })
+  const token = Effect.fnUntraced(function* (request: Request) {
+    const form = new URLSearchParams(yield* requestText(request))
+    const clientIdentifier = form.get("client_id")
+    const requestedResource = form.get("resource")
+    if (clientIdentifier === null || !servedResource(requestedResource))
+      return oauthError("invalid_request", "client_id and a resource this gateway serves are required")
+    const grantType = form.get("grant_type")
+    if (grantType === deviceCodeGrantType) {
+      const exchanged = yield* exchangeDeviceCode(form.get("device_code") ?? "", clientIdentifier, requestedResource)
+      return "error" in exchanged
+        ? oauthError(exchanged.error, deviceErrorDescriptions[exchanged.error])
+        : tokenResponse(exchanged)
+    }
+    if (grantType !== "authorization_code" && grantType !== "refresh_token") {
+      return oauthError(
+        "unsupported_grant_type",
+        "Only authorization_code, refresh_token, and the device code grant are supported"
+      )
+    }
+    const issued =
+      grantType === "authorization_code"
+        ? yield* issueInitialTokens(
+            form.get("code") ?? "",
+            form.get("code_verifier") ?? "",
+            clientIdentifier,
+            form.get("redirect_uri") ?? "",
+            requestedResource
+          )
+        : yield* refreshTokens(form.get("refresh_token") ?? "", clientIdentifier, requestedResource)
+    if (issued === undefined) return oauthError("invalid_grant", "The authorization grant is invalid or expired")
+    return tokenResponse(issued)
+  })
 
   const run = <E>(
     endpoint: string,

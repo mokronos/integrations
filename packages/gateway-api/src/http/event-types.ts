@@ -22,36 +22,34 @@ const underAlias = (alias: Alias, eventType: EventType): ProfileEventType => ({
  * The event types (MCP Events) of every connection the profile reaches, from
  * the catalog, under each connection's alias. Reading them asks no server.
  */
-export const listProfileEventTypes = (connections: ReadonlyArray<ProfileConnection>) =>
-  Effect.gen(function* () {
-    const integrations = yield* Integrations
-    const listed = yield* Effect.forEach(connections, (connection) =>
-      capture(
-        integrations.listEventTypes({
-          integration: connection.reference.integration,
-          owner: connection.reference.owner,
-          connection: connection.reference.name
-        })
-      ).pipe(Effect.map((eventTypes) => eventTypes.map((eventType) => underAlias(connection.alias, eventType))))
-    )
-    return listed.flat()
-  })
+export const listProfileEventTypes = Effect.fnUntraced(function* (connections: ReadonlyArray<ProfileConnection>) {
+  const integrations = yield* Integrations
+  const listed = yield* Effect.forEach(connections, (connection) =>
+    capture(
+      integrations.listEventTypes({
+        integration: connection.reference.integration,
+        owner: connection.reference.owner,
+        connection: connection.reference.name
+      })
+    ).pipe(Effect.map((eventTypes) => eventTypes.map((eventType) => underAlias(connection.alias, eventType))))
+  )
+  return listed.flat()
+})
 
 /** One `events/poll` on the connection `alias` names, with that connection's credential. */
-export const pollProfileEvents = (
+export const pollProfileEvents = Effect.fnUntraced(function* (
   connections: ReadonlyArray<ProfileConnection>,
   alias: Alias,
   poll: EventPoll
-): Effect.Effect<EventPollResult, IntegrationError, GatewayOperationServices> =>
-  Effect.gen(function* () {
-    const connection = connections.find((candidate) => candidate.alias === alias)
-    if (connection === undefined) {
-      return yield* new NotFound({
-        resource: "connection",
-        id: alias,
-        known: connections.map((candidate) => candidate.alias)
-      })
-    }
-    const integrations = yield* Integrations
-    return yield* asCallerFailure(integrations.pollEvents(connection.reference, poll), connection.reference.integration)
-  })
+): Effect.fn.Return<EventPollResult, IntegrationError, GatewayOperationServices> {
+  const connection = connections.find((candidate) => candidate.alias === alias)
+  if (connection === undefined) {
+    return yield* new NotFound({
+      resource: "connection",
+      id: alias,
+      known: connections.map((candidate) => candidate.alias)
+    })
+  }
+  const integrations = yield* Integrations
+  return yield* asCallerFailure(integrations.pollEvents(connection.reference, poll), connection.reference.integration)
+})

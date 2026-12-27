@@ -76,13 +76,12 @@ export const AuthLayer = HttpApiBuilder.group(GatewayApi, "auth", (handlers) =>
     const ttlHours = sessions.sessionTtlHours ?? defaultSessionTtlHours
     const secureCookies = sessions.secureCookies
 
-    const issueSession = (subjectId: SubjectId, tenantId: TenantId) =>
-      Effect.gen(function* () {
-        const token = yield* generateSessionToken
-        const expiresAt = DateTime.toDateUtc(DateTime.addDuration(yield* DateTime.now, Duration.hours(ttlHours)))
-        yield* capture(store.createSession({ tokenHash: token.hash, subjectId, tenantId, expiresAt }))
-        return { token: token.secret }
-      })
+    const issueSession = Effect.fnUntraced(function* (subjectId: SubjectId, tenantId: TenantId) {
+      const token = yield* generateSessionToken
+      const expiresAt = DateTime.toDateUtc(DateTime.addDuration(yield* DateTime.now, Duration.hours(ttlHours)))
+      yield* capture(store.createSession({ tokenHash: token.hash, subjectId, tenantId, expiresAt }))
+      return { token: token.secret }
+    })
 
     const startSession = (token: string) =>
       setSessionCookie(token, {
