@@ -89,7 +89,6 @@ export const authorizeInBrowser = Effect.fn("OAuth.authorizeInBrowser")(function
   const timeoutMillis = Math.max(1_000, input.timeoutMs ?? 300_000)
   const options = yield* decodeAuthorizationRequest(input)
   const prepared = yield* prepareFlow(options, `http://127.0.0.1:${server.port}/oauth/callback`)
-  if (prepared.status === "connected") return prepared.connection
 
   expectedState = prepared.state
   input.onAuthorizationUrl?.(prepared.authorizationUrl)

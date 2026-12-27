@@ -43,11 +43,7 @@ const prepare = (fake: FakeAuthorizationServer, redirectUri: string, publicUrl?:
     { integration: "provider", connection: "default", authMethod: oauthMethod(fake) },
     redirectUri,
     publicUrl
-  ).pipe(
-    Effect.map((prepared) =>
-      prepared.status === "pending" ? new URL(prepared.authorizationUrl).searchParams.get("client_id") : null
-    )
-  )
+  ).pipe(Effect.map((prepared) => new URL(prepared.authorizationUrl).searchParams.get("client_id")))
 
 describe("asking for one more scope", () => {
   for (const [client, supplied] of [
@@ -89,14 +85,12 @@ describe("asking for one more scope", () => {
             )
           }
           const first = yield* authorize(["read"], supplied)
-          if (first.status !== "pending") throw new Error("expected an authorization to finish")
           yield* authorizeOAuthFlow(new URLSearchParams({ code: "code-1", state: first.state, iss: fake.origin }))
 
           const [held] = yield* integrations.listConnections()
           expect(held?.oauthScope).toBe("read")
 
           const second = yield* authorize(["read", "write"], {})
-          if (second.status !== "pending") throw new Error("expected an authorization to finish")
           expect(new URL(second.authorizationUrl).searchParams.get("scope")).toBe("read write")
         })
       ).pipe(Effect.provide(services))

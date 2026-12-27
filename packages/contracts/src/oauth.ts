@@ -2,19 +2,6 @@ import { Schema } from "effect"
 import { Connection } from "./connection.ts"
 import { GatewayError } from "./errors.ts"
 
-export const OAuthStart = Schema.Union([
-  Schema.Struct({
-    status: Schema.Literal("connected"),
-    connection: Connection
-  }),
-  Schema.Struct({
-    status: Schema.Literal("redirect"),
-    authorizationUrl: Schema.String,
-    state: Schema.String
-  })
-])
-export type OAuthStart = typeof OAuthStart.Type
-
 export const OAuthSessionPending = Schema.Struct({ status: Schema.Literal("pending"), authorizationUrl: Schema.String })
 export type OAuthSessionPending = typeof OAuthSessionPending.Type
 export const OAuthSessionConnected = Schema.Struct({ status: Schema.Literal("connected"), connection: Connection })

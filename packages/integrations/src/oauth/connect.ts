@@ -76,9 +76,10 @@ interface StartOAuthFlowOptions {
   readonly owner?: ConnectionOwner
 }
 
-export type StartedOAuthFlow =
-  | { readonly status: "connected"; readonly connection: Connection }
-  | { readonly status: "redirect"; readonly authorizationUrl: string; readonly state: string }
+export interface StartedOAuthFlow {
+  readonly authorizationUrl: string
+  readonly state: string
+}
 
 export const startOAuthFlow = Effect.fn("OAuthConnect.start")(function* (
   options: StartOAuthFlowOptions
@@ -88,7 +89,7 @@ export const startOAuthFlow = Effect.fn("OAuthConnect.start")(function* (
   const integration = yield* decodeId(IntegrationSlug, "integration", options.integration)
   const connection = yield* decodeId(ConnectionName, "connection", options.connection)
   const template = yield* decodeId(AuthTemplateSlug, "template", options.template)
-  const started = yield* oauth.start({
+  return yield* oauth.start({
     owner: options.owner ?? defaultOwner,
     clientOwner: defaultOwner,
     client,
@@ -98,11 +99,6 @@ export const startOAuthFlow = Effect.fn("OAuthConnect.start")(function* (
     redirectUri: options.redirectUri,
     scopes: options.scopes
   })
-  return {
-    status: "redirect",
-    authorizationUrl: started.authorizationUrl,
-    state: started.state
-  }
 })
 
 /**
