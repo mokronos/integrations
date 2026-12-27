@@ -48,9 +48,10 @@ yourself. For a second account of the same service, name it with \`account\`.
 ## When a call does not run straight away
 
 - **Held for approval.** The result says the call waits for a human and may
-  carry a link for them. Do not open it. Once they decide, call the tool again
-  with the same arguments to get its result. A client that supports tasks gets a
-  task to poll instead.
+  carry a link for them. Do not open it. Tell your user, then call the tool
+  again with the same arguments right away: that call waits for the decision and
+  answers with the result. A client that supports tasks gets a task to poll
+  instead.
 - **Authorization needed.** A human authorizes the service in a browser; your
   client may show them the link. Call the tool again afterwards.
 - **Input needed.** The tool asks a question mid-call. Your client puts it to
