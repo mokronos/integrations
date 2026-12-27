@@ -37,7 +37,7 @@ export const Unmetered = Context.Reference<boolean>("@integragents/gateway-api/U
 export type Principal =
   /** `sessionExpired` when a session cookie came that no longer opens a session. */
   | { readonly kind: "anonymous"; readonly sessionExpired?: boolean }
-  | { readonly kind: "key"; readonly profile: Profile; readonly key: ApiKey; readonly secret: string }
+  | { readonly kind: "key"; readonly profile: Profile; readonly key: ApiKey }
   | { readonly kind: "grant"; readonly profile: Profile; readonly actor: OAuthActor }
   | { readonly kind: "local"; readonly profile: Profile; readonly key: ApiKey }
   | {

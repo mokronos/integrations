@@ -5,7 +5,6 @@ import {
   SubjectId,
   ProfileId,
   Profile,
-  ProfileCapability,
   ApprovalMethod,
   Alias,
   ConnectionRef,
@@ -79,8 +78,6 @@ export const LoginHandoff = Schema.Struct({
 })
 export type LoginHandoff = typeof LoginHandoff.Type
 export const defaultApprovalMethod: ApprovalMethod = "elicitation"
-export const profileHasCapability = (profile: Profile, capability: ProfileCapability): boolean =>
-  profile.capabilities.includes(capability)
 export const Authorized = Schema.Struct({
   status: Schema.Literal("authorized"),
   profile: Profile,
@@ -91,14 +88,6 @@ export const Authorized = Schema.Struct({
   decision: ToolDecision
 })
 export type Authorized = typeof Authorized.Type
-export const AuthorizationUnknownKey = Schema.Struct({
-  status: Schema.Literal("unknown-key"),
-  message: Schema.Literal("This API key is not known to the server")
-})
-export const AuthorizationKeyRevoked = Schema.Struct({
-  status: Schema.Literal("key-revoked"),
-  message: Schema.Literal("This API key was revoked")
-})
 export const AuthorizationProfileRevoked = Schema.Struct({
   status: Schema.Literal("profile-revoked"),
   message: Schema.Literal("The profile this credential belongs to was revoked")

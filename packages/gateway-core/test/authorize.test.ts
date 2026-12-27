@@ -4,7 +4,6 @@ import {
   Alias,
   aliasForConnection,
   authenticateKey,
-  authorizeProfileCapability,
   authorizeProfileInvocation,
   ConnectionName,
   defaultTenantId,
@@ -39,7 +38,6 @@ const delegationTemplate: ConnectionRef = {
 const seed = Effect.fnUntraced(function* (
   store: GatewayStore,
   options: {
-    readonly capabilities?: ReadonlyArray<"provision_connections" | "administer_gateway">
     readonly connection?: ConnectionRef
     readonly decision?: "allow" | "require_approval"
     readonly name?: string
@@ -49,7 +47,7 @@ const seed = Effect.fnUntraced(function* (
     id: yield* newProfileId,
     tenantId: defaultTenantId,
     name: options.name ?? "support-agent",
-    capabilities: options.capabilities ?? ["provision_connections"],
+    capabilities: ["provision_connections"],
     tools: [
       {
         connection: options.connection ?? orgConnection,
@@ -274,44 +272,6 @@ describe("delegated tools", () => {
       expect(result.status).toBe("authorized")
       if (result.status !== "authorized") return
       expect(result.connection).toEqual(userConnection)
-    }).pipe(Effect.provide(testServices))
-  )
-})
-
-describe("gateway capability authorization", () => {
-  it.effect("permits a key whose profile holds the requested capability", () =>
-    Effect.gen(function* () {
-      const store = yield* gatewayStore()
-      const { key } = yield* seed(store, {
-        capabilities: ["provision_connections", "administer_gateway"]
-      })
-
-      expect((yield* authorizeProfileCapability(store, key.secret, "administer_gateway")).status).toBe("authorized")
-    }).pipe(Effect.provide(testServices))
-  )
-
-  it.effect("refuses a key whose profile may not, before any human is asked", () =>
-    Effect.gen(function* () {
-      const store = yield* gatewayStore()
-      const { key } = yield* seed(store, { capabilities: ["provision_connections"] })
-
-      expect((yield* authorizeProfileCapability(store, key.secret, "administer_gateway")).status).toBe("not-permitted")
-    }).pipe(Effect.provide(testServices))
-  )
-
-  it.effect("refuses unknown and revoked credentials", () =>
-    Effect.gen(function* () {
-      const store = yield* gatewayStore()
-      const { profile, key } = yield* seed(store, {
-        capabilities: ["provision_connections", "administer_gateway"]
-      })
-
-      expect((yield* authorizeProfileCapability(store, "igk_nope", "administer_gateway")).status).toBe("unknown-key")
-
-      yield* store.revokeProfile(defaultTenantId, profile.id)
-      expect((yield* authorizeProfileCapability(store, key.secret, "administer_gateway")).status).toBe(
-        "profile-revoked"
-      )
     }).pipe(Effect.provide(testServices))
   )
 })
