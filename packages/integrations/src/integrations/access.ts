@@ -8,7 +8,6 @@ import { OAuthClientSlug } from "../catalog/ids.ts"
 import { CatalogStore } from "../catalog/store.ts"
 import type { ConnectionRecord, ConnectionReference, IntegrationRecord } from "../catalog/store.ts"
 import type { EventsRefused, InvocationError, McpError, OAuthError, SpecError, StorageError } from "../errors.ts"
-import type { HostToolError } from "../host-tools.ts"
 import type { McpCredential, McpServer } from "../mcp/client.ts"
 import { OAuthFlows } from "../oauth/flows.ts"
 import type { ResolvedCredential } from "../openapi/invoke.ts"
@@ -18,12 +17,10 @@ export type IntegrationFailure =
   | StorageError
   | NotFound
   | InvalidInput
-  | InvocationError
   | SpecError
   | McpError
   | EventsRefused
   | OAuthError
-  | HostToolError
   | ToolCallFailed
   | ToolGone
   | OAuthReconnectRequired
@@ -139,28 +136,29 @@ export const connectionAccess = Effect.gen(function* () {
    * rejects is refreshed and tried once more; rejected again, the connection
    * is marked for reconnecting.
    */
-  const withCredential = <A>(
+  const withCredential = <A, E extends IntegrationFailure | InvocationError>(
     integration: IntegrationRecord,
     connection: ConnectionRecord,
-    use: (credential: Option.Option<ResolvedCredential>) => Effect.Effect<A, IntegrationFailure>
-  ): Effect.Effect<A, IntegrationFailure> =>
+    use: (credential: Option.Option<ResolvedCredential>) => Effect.Effect<A, E>
+  ): Effect.Effect<A, IntegrationFailure | E> =>
     Effect.gen(function* () {
       const lapsed = () =>
         new OAuthReconnectRequired({ integration: connection.integration, connection: connection.name })
       const attempt = (renew: boolean) =>
         Effect.result(
-          Effect.flatMap(resolveCredential(integration, connection, renew), use).pipe(
+          resolveCredential(integration, connection, renew).pipe(
             Effect.mapError((failure) =>
               failure._tag === "OAuthError" && failure.reason === "reconnect_required" ? lapsed() : failure
-            )
+            ),
+            Effect.flatMap(use)
           )
         )
       const first = yield* attempt(false)
       if (first._tag === "Success") return first.success
-      if (connection.provider !== "oauth" || !rejectsCredential(first.failure)) return yield* first.failure
+      if (connection.provider !== "oauth" || !rejectsCredential(first.failure)) return yield* Effect.fail(first.failure)
       const second = yield* attempt(true)
       if (second._tag === "Success") return second.success
-      if (!rejectsCredential(second.failure)) return yield* second.failure
+      if (!rejectsCredential(second.failure)) return yield* Effect.fail(second.failure)
       yield* store.requireReconnect(
         { owner: connection.owner, integration: connection.integration, name: connection.name },
         "The provider rejected the connection's token even after a refresh"
@@ -184,7 +182,7 @@ export const connectionAccess = Effect.gen(function* () {
 })
 
 /** The provider refused the credential itself, before doing anything, so asking again with a fresh token is safe. */
-const rejectsCredential = (failure: IntegrationFailure): boolean =>
+const rejectsCredential = (failure: IntegrationFailure | InvocationError): boolean =>
   (failure._tag === "McpError" && failure.reason === "unauthorized") ||
   (failure._tag === "InvocationError" && failure.status === 401)
 

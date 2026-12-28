@@ -63,7 +63,7 @@ const argumentIssues = (names: ReadonlyArray<string> | undefined, message: strin
   (names ?? []).map((name) => ({ path: name, message }))
 
 /** An `InvocationError` as callers receive it, for a tool that may write unless it is `readOnly`. */
-export const fromInvocationError = (
+const fromInvocationError = (
   failure: InvocationError,
   tool: { readonly name: string; readonly readOnly: boolean }
 ): InvalidInput | ToolCallFailed => {
@@ -111,6 +111,9 @@ const callFailed = (
     mayHaveWritten: !tool.readOnly && mayHaveActed(reason)
   })
 
+/** What a call can fail with before `asCallFailure` tells it the way callers read it. */
+type AttemptFailure = IntegrationFailure | InvocationError | HostToolError
+
 /** A failure of the call itself, told the way every caller of a tool reads it. */
 const asCallFailure =
   (tool: {
@@ -119,7 +122,7 @@ const asCallFailure =
     readonly integration: IntegrationSlug
     readonly connection: ConnectionName
   }) =>
-  (failure: IntegrationFailure): IntegrationFailure => {
+  (failure: AttemptFailure): IntegrationFailure => {
     switch (failure._tag) {
       case "InvocationError":
         return fromInvocationError(failure, tool)
@@ -229,7 +232,7 @@ export const toolMethods = (access: ConnectionAccess) =>
       if (Option.isNone(found)) return yield* Effect.flatMap(missingTool(address), Effect.fail)
       const tool = found.value
       const call = tool.call
-      return yield* Effect.gen(function* (): Effect.fn.Return<ToolExecution, IntegrationFailure> {
+      return yield* Effect.gen(function* (): Effect.fn.Return<ToolExecution, AttemptFailure> {
         if (call.kind === "host") {
           if (Option.isNone(hostTools)) {
             return yield* new HostToolError({
@@ -255,7 +258,7 @@ export const toolMethods = (access: ConnectionAccess) =>
           name: tool.connection
         })
         const run = (credential: Option.Option<ResolvedCredential>) =>
-          Effect.gen(function* (): Effect.fn.Return<ToolExecution, IntegrationFailure> {
+          Effect.gen(function* (): Effect.fn.Return<ToolExecution, IntegrationFailure | InvocationError> {
             if (call.kind === "mcp") {
               const called = yield* mcp.callTool(
                 yield* requireMcpServer(integration),

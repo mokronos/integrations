@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Clock, Effect, Fiber, Schema } from "effect"
-import { InvocationError, StorageError } from "@integragents/integrations"
+import { InvalidInput } from "@integragents/contracts"
+import { StorageError } from "@integragents/integrations"
 import { storeOn, testServices } from "./fixtures.ts"
 import { aliasForConnection, ConnectionName, defaultTenantId, GatewayStoreError, SubjectId } from "./gateway.ts"
 import { connection, keyFor, mcpClient, mcpText, setup, profileWithKey, sendEmailOn } from "./http-support.ts"
@@ -98,7 +99,7 @@ describe("gateway approval settlement", () => {
   it.effect("a call that never reached its service may still be retried when it could not be recorded", () =>
     Effect.gen(function* () {
       const { call } = yield* setup({
-        failWith: new InvocationError({ code: "missing_argument", detail: "id is required" }),
+        failWith: new InvalidInput({ field: "arguments", problem: "id is required" }),
         storeOverrides: { recordAudit: () => refusing("recordAudit") }
       })
 
