@@ -76,8 +76,6 @@ export interface OAuthStore {
     | {
         readonly profile: Profile
         readonly actor: OAuthActor
-        readonly expiresAt: Date
-        readonly scope: "mcp"
       }
     | undefined,
     GatewayStoreError
@@ -652,9 +650,7 @@ export const oauthStore = (db: StoreQueries): OAuthStore => ({
             applicationId: token.applicationId,
             applicationName: token.applicationName,
             subjectId: token.subjectId
-          },
-          expiresAt: token.expiresAt,
-          scope: token.scope
+          }
         }
       })
     ),

@@ -648,31 +648,20 @@ export const createMcpGatewayHandler = (options: McpGatewayOptions): McpGatewayH
       const oauth = await options.oauth.authenticate(secret)
       return oauth === undefined
         ? undefined
-        : {
-            principal: {
-              profile: oauth.profile,
-              credential: { kind: "oauth", actor: oauth.actor }
-            } satisfies McpPrincipal,
-            scope: oauth.scope
-          }
+        : ({ profile: oauth.profile, credential: { kind: "oauth", actor: oauth.actor } } satisfies McpPrincipal)
     }
     const apiKey = await authenticate(secret, request)
     return apiKey.status === "authenticated"
-      ? {
-          principal: { profile: apiKey.profile, credential: { kind: "key", key: apiKey.key } } satisfies McpPrincipal,
-          scope: apiKey.profile.capabilities.join(" ")
-        }
+      ? ({ profile: apiKey.profile, credential: { kind: "key", key: apiKey.key } } satisfies McpPrincipal)
       : apiKey
   }
   const factory = async ({ authInfo, requestInfo }: McpRequestContext) => {
-    const asked = authInfo === undefined ? undefined : askedWith.get(authInfo)
-    if (authInfo === undefined || asked === undefined) throw new Error("Authenticated MCP request has no identity")
-    const authentication = await resolve(authInfo.token, requestInfo)
-    if (authentication === undefined || "status" in authentication) throw new Error("MCP credential is no longer valid")
-    return serverFor(runtime, requestInfo, authentication.principal, asked)
+    const authenticated = authInfo === undefined ? undefined : authenticatedAs.get(authInfo)
+    if (authenticated === undefined) throw new Error("Authenticated MCP request has no identity")
+    return serverFor(runtime, requestInfo, authenticated.principal, authenticated.asked)
   }
   /** Keyed by the identity, which the SDK hands on as it is; the request it may clone. */
-  const askedWith = new WeakMap<AuthInfo, Asked>()
+  const authenticatedAs = new WeakMap<AuthInfo, { readonly principal: McpPrincipal; readonly asked: Asked }>()
   /**
    * One handler per tenant, so the clients listening for changes hear only
    * about their own tenant's profiles, and about the catalog all tenants share.
@@ -694,20 +683,16 @@ export const createMcpGatewayHandler = (options: McpGatewayOptions): McpGatewayH
       if (secret === undefined || secret.length === 0) {
         return errorResponse(new Unauthorized({ code: "missing-credential" }), options.oauth.challenge())
       }
-      const authentication = await resolve(secret, request)
-      if (authentication === undefined) {
+      const principal = await resolve(secret, request)
+      if (principal === undefined) {
         return errorResponse(new Unauthorized({ code: "invalid-token" }), options.oauth.challenge("invalid_token"))
       }
-      if ("status" in authentication) {
-        return errorResponse(refusedKey(authentication.status), "Bearer")
+      if ("status" in principal) {
+        return errorResponse(refusedKey(principal.status), "Bearer")
       }
-      const authInfo: AuthInfo = {
-        token: secret,
-        clientId: authentication.principal.profile.id,
-        scopes: authentication.scope.split(" ").filter((scope) => scope.length > 0)
-      }
-      askedWith.set(authInfo, await askedBy(request))
-      return handlerFor(authentication.principal.profile.tenantId).fetch(request, { authInfo })
+      const authInfo: AuthInfo = { token: secret, clientId: principal.profile.id, scopes: [] }
+      authenticatedAs.set(authInfo, { principal, asked: await askedBy(request) })
+      return handlerFor(principal.profile.tenantId).fetch(request, { authInfo })
     },
     dispose: async () => {
       await Effect.runPromise(Fiber.interruptAll(listeners))
