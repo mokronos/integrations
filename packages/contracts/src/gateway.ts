@@ -475,7 +475,19 @@ export const OAuthGrantView = Schema.Struct({
 })
 export type OAuthGrantView = typeof OAuthGrantView.Type
 export const OAuthConsentView = Schema.Struct({
-  request: Schema.Struct({ id: Schema.String, scope: Schema.Literal("mcp"), resource: Schema.String }),
+  request: Schema.Struct({
+    id: Schema.String,
+    scope: Schema.Literal("mcp"),
+    resource: Schema.String,
+    /** Where the browser goes with the answer; a device that polls for it has none. */
+    redirect: Schema.optional(
+      Schema.Struct({
+        hostname: Schema.String,
+        /** The person's own computer, where any program can claim to be the application. */
+        local: Schema.Boolean
+      })
+    )
+  }),
   application: Schema.Struct({
     id: OAuthApplicationId,
     kind: OAuthApplicationKind,

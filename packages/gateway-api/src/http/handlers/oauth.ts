@@ -9,7 +9,15 @@ import {
   OAuthSecretHash,
   sha256Hex
 } from "@integragents/gateway-core"
-import { Forbidden, InvalidInput, NotFound, NotImplemented, profileActsFor } from "@integragents/contracts"
+import {
+  Forbidden,
+  InvalidInput,
+  NotFound,
+  NotImplemented,
+  profileActsFor,
+  whenPresentMap
+} from "@integragents/contracts"
+import { isLoopbackHostname } from "@integragents/integrations"
 import { GatewayApi } from "../api.ts"
 import { Identity } from "../identity.ts"
 import { mcpOAuthIssuer } from "../authorization-server.ts"
@@ -50,6 +58,7 @@ export const OAuthLayer = HttpApiBuilder.group(GatewayApi, "oauth", (handlers) =
         readonly applicationId: OAuthApplicationId
         readonly resource: string
         readonly scope: "mcp"
+        readonly redirectUri?: string
       }
     ) {
       const application = yield* capture(store.findOAuthApplicationById(pending.applicationId))
@@ -57,7 +66,15 @@ export const OAuthLayer = HttpApiBuilder.group(GatewayApi, "oauth", (handlers) =
         return yield* new NotFound({ resource: "oauth-application", id: pending.applicationId })
       const profiles = yield* capture(store.listProfiles(tenantId))
       return {
-        request: { id: pending.id, scope: pending.scope, resource: pending.resource },
+        request: {
+          id: pending.id,
+          scope: pending.scope,
+          resource: pending.resource,
+          ...whenPresentMap("redirect", pending.redirectUri, (uri) => {
+            const { hostname } = new URL(uri)
+            return { hostname, local: isLoopbackHostname(hostname) }
+          })
+        },
         application: {
           id: application.id,
           kind: application.kind,

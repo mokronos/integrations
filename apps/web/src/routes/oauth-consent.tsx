@@ -78,7 +78,21 @@ function ConsentForm({
                   ? "Client ID Metadata Document"
                   : "Dynamic Client Registration compatibility"}
               </p>
+              {view.request.redirect === undefined ? null : (
+                <p className="mt-3">
+                  Sends you back to <span className="font-medium break-all">{view.request.redirect.hostname}</span>
+                </p>
+              )}
             </div>
+            {view.request.redirect?.local === true ? (
+              <Alert>
+                <AlertTitle>This app runs on your computer</AlertTitle>
+                <AlertDescription>
+                  Any program on it can call itself {view.application.name}. Authorize only if you just started signing
+                  in from that app.
+                </AlertDescription>
+              </Alert>
+            ) : null}
             <div className="grid gap-2">
               <Label>Profile</Label>
               <Select

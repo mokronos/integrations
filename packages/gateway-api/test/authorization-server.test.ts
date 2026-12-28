@@ -17,6 +17,9 @@ import { idleOAuthSessions, stubIntegrationsContext } from "./stubs.ts"
 const JsonObject = Schema.Record(Schema.String, Schema.Json)
 const Registration = Schema.Struct({ client_id: Schema.String })
 const Consent = Schema.Struct({
+  request: Schema.Struct({
+    redirect: Schema.optional(Schema.Struct({ hostname: Schema.String, local: Schema.Boolean }))
+  }),
   application: Schema.Struct({ name: Schema.String, kind: Schema.Literals(["cimd", "dcr"]) }),
   profiles: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String }))
 })
@@ -77,12 +80,13 @@ const request = (
 
 const authorizeCimd = Effect.fnUntraced(function* (
   handle: (request: Request) => Promise<Response>,
-  clientIdentifier: string
+  clientIdentifier: string,
+  redirectUri = "http://127.0.0.1:9876/callback"
 ) {
   const authorize = new URL("http://127.0.0.1:3210/oauth/authorize")
   authorize.searchParams.set("response_type", "code")
   authorize.searchParams.set("client_id", clientIdentifier)
-  authorize.searchParams.set("redirect_uri", "http://127.0.0.1:9876/callback")
+  authorize.searchParams.set("redirect_uri", redirectUri)
   authorize.searchParams.set("resource", "http://127.0.0.1:3210/mcp")
   authorize.searchParams.set("scope", "mcp")
   authorize.searchParams.set(
@@ -182,7 +186,7 @@ describe("MCP OAuth authorization server", () => {
               Response.json({
                 client_id: clientIdentifier,
                 client_name: "CIMD application",
-                redirect_uris: ["http://127.0.0.1/callback"],
+                redirect_uris: ["http://127.0.0.1/callback", "https://client.example/callback"],
                 grant_types: ["authorization_code", "refresh_token"],
                 response_types: ["code"],
                 token_endpoint_auth_method: "none"
@@ -192,7 +196,7 @@ describe("MCP OAuth authorization server", () => {
         )
       )
       const gateway = yield* setup(httpClient)
-      const authorization = yield* authorizeCimd(gateway.handle, clientIdentifier)
+      const authorization = yield* authorizeCimd(gateway.handle, clientIdentifier, "https://client.example/callback")
       expect(authorization.status).toBe(302)
       const pendingId = new URL(authorization.headers.get("location") ?? "").searchParams.get("request") ?? ""
       const consent = yield* request(
@@ -203,6 +207,7 @@ describe("MCP OAuth authorization server", () => {
       )
       const consentBody = Schema.decodeUnknownSync(Consent)(yield* Effect.promise(() => consent.json()))
       expect(consentBody.application).toEqual({ name: "CIMD application", kind: "cimd" })
+      expect(consentBody.request.redirect).toEqual({ hostname: "client.example", local: false })
     }).pipe(Effect.provide(testServices))
   )
 
@@ -215,9 +220,9 @@ describe("MCP OAuth authorization server", () => {
       const protectedBody = Schema.decodeUnknownSync(JsonObject)(yield* Effect.promise(() => protectedMetadata.json()))
       expect(protectedBody["resource"]).toBe("http://127.0.0.1:3210/mcp")
       expect(protectedBody["authorization_servers"]).toEqual(["http://127.0.0.1:3210"])
-      expect(protectedBody["scopes_supported"]).toEqual(["mcp", "offline_access"])
+      expect(protectedBody["scopes_supported"]).toEqual(["mcp"])
       const challenged = yield* request(gateway.handle, "/mcp", { method: "POST" })
-      expect(challenged.headers.get("www-authenticate")).toContain(`scope="mcp offline_access"`)
+      expect(challenged.headers.get("www-authenticate")).toContain(`scope="mcp"`)
 
       const serverMetadata = yield* request(gateway.handle, "/.well-known/oauth-authorization-server")
       const serverBody = Schema.decodeUnknownSync(JsonObject)(yield* Effect.promise(() => serverMetadata.json()))
@@ -264,6 +269,7 @@ describe("MCP OAuth authorization server", () => {
       expect(consent.status).toBe(200)
       const consentBody = Schema.decodeUnknownSync(Consent)(yield* Effect.promise(() => consent.json()))
       expect(consentBody.application).toEqual({ name: "Claude-compatible test client", kind: "dcr" })
+      expect(consentBody.request.redirect).toEqual({ hostname: "127.0.0.1", local: true })
       expect(consentBody.profiles.map((entry) => entry.id)).toContain(gateway.profile.id)
 
       const approved = yield* request(
