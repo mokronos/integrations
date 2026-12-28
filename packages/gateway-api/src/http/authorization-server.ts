@@ -13,7 +13,7 @@ import {
   sha256Hex
 } from "@integragents/gateway-core"
 import type { GatewayStore, OAuthActor, OAuthApplication } from "@integragents/gateway-core"
-import { httpsOnlyUrlPolicy, isLoopbackHostname, parseDestination } from "@integragents/integrations"
+import { defaultUrlPolicy, httpsOnlyUrlPolicy, parseDestination, parseEndpoint } from "@integragents/integrations"
 import { DateTime, Duration, Effect, Exit, Layer, ManagedRuntime, Option, Schema, Stream } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http"
 import type { GatewaySettings } from "./services.ts"
@@ -54,16 +54,12 @@ const json = <A>(body: A, status = 200, headers: HeadersInit = {}): Response =>
 const oauthError = (error: string, description: string, status = 400): Response =>
   json({ error, error_description: description }, status)
 
-const validRedirectUri = (value: string): boolean => {
-  const url = URL.parse(value)
-  if (url === null || url.hash !== "" || url.username !== "" || url.password !== "") return false
-  return url.protocol === "https:" || (url.protocol === "http:" && isLoopbackHostname(url.hostname))
-}
+const validRedirectUri = (value: string): boolean => parseEndpoint(value, defaultUrlPolicy) !== undefined
 
 const redirectUriRegistered = (registered: ReadonlyArray<string>, requested: string): boolean => {
   if (registered.includes(requested)) return true
-  const url = URL.parse(requested)
-  if (url === null || url.protocol !== "http:" || !isLoopbackHostname(url.hostname)) return false
+  const url = parseEndpoint(requested, defaultUrlPolicy)
+  if (url?.protocol !== "http:") return false
   url.port = ""
   return registered.includes(url.toString())
 }
@@ -167,10 +163,7 @@ const bearerChallenge = (metadataUrl: string, error?: string): string =>
 
 const oauthResourceUrl = (settings: GatewaySettings): URL | undefined => {
   const resource = settings.mcpUrl?.()
-  const url = resource === undefined ? null : URL.parse(resource)
-  return url !== null && (url.protocol === "https:" || (url.protocol === "http:" && isLoopbackHostname(url.hostname)))
-    ? url
-    : undefined
+  return resource === undefined ? undefined : parseEndpoint(resource, defaultUrlPolicy)
 }
 
 export const mcpOAuthIssuer = (settings: GatewaySettings): string | undefined => oauthResourceUrl(settings)?.origin

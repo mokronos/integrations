@@ -479,6 +479,50 @@ describe("MCP OAuth authorization server", () => {
     }).pipe(Effect.provide(testServices))
   )
 
+  it.effect("registers only redirects a code can safely be sent to, a loopback one on any port", () =>
+    Effect.gen(function* () {
+      const gateway = yield* setup()
+      const register = (redirectUri: string) =>
+        request(gateway.handle, "/oauth/register", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ client_name: "Redirecting client", redirect_uris: [redirectUri] })
+        })
+      for (const refused of [
+        "http://app.example/callback",
+        "https://someone@app.example/callback",
+        "https://:password@app.example/callback",
+        "https://app.example/callback#fragment",
+        "https://app.example/callback#",
+        "app.example:/callback",
+        "/callback"
+      ]) {
+        expect(`${refused} -> ${(yield* register(refused)).status}`).toBe(`${refused} -> 400`)
+      }
+      expect((yield* register("https://app.example/callback")).status).toBe(201)
+
+      const registered = yield* register("http://127.0.0.1/callback")
+      const { client_id } = Schema.decodeUnknownSync(Registration)(yield* Effect.promise(() => registered.json()))
+      const authorize = (redirectUri: string) =>
+        Effect.gen(function* () {
+          const query = new URLSearchParams({
+            response_type: "code",
+            client_id,
+            redirect_uri: redirectUri,
+            resource: "http://127.0.0.1:3210/mcp",
+            code_challenge: yield* sha256Base64Url("redirect-verifier-0123456789-0123456789-0123"),
+            code_challenge_method: "S256"
+          })
+          return (yield* request(gateway.handle, `/oauth/authorize?${query}`)).status
+        })
+      expect(yield* authorize("http://127.0.0.1:4567/callback")).toBe(302)
+      expect(yield* authorize("http://127.0.0.1:4567/elsewhere")).toBe(400)
+      expect(yield* authorize("http://someone@127.0.0.1:4567/callback")).toBe(400)
+      expect(yield* authorize("https://127.0.0.1:4567/callback")).toBe(400)
+      expect(yield* authorize("http://app.example/callback")).toBe(400)
+    }).pipe(Effect.provide(testServices))
+  )
+
   it.effect("keeps browser clients out of the device grant", () =>
     Effect.gen(function* () {
       const gateway = yield* setup()
