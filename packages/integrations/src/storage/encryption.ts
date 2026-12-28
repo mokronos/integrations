@@ -10,9 +10,6 @@ export interface Encryption {
   readonly lookup: (text: string) => string
 }
 
-/** Whether `text` is a sealed envelope; `open` hands anything else back unchanged. */
-export const isSealed = (text: string): boolean => text.startsWith(envelopePrefix)
-
 const sealWith =
   (masterKey: Uint8Array) =>
   (text: string): string => {
@@ -25,9 +22,8 @@ const sealWith =
 const openWith =
   (masterKey: Uint8Array) =>
   (text: string): string => {
-    if (!text.startsWith(envelopePrefix)) return text
     const [ivText, tagText, dataText] = text.slice(envelopePrefix.length).split("$")
-    if (ivText === undefined || tagText === undefined || dataText === undefined) {
+    if (!text.startsWith(envelopePrefix) || ivText === undefined || tagText === undefined || dataText === undefined) {
       throw new Error("Malformed encrypted value")
     }
     const decipher = createDecipheriv("aes-256-gcm", masterKey, decodeBase64Field("initialisation vector", ivText))
