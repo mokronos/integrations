@@ -739,7 +739,7 @@ describe("gateway http surface", () => {
   it.effect("requires a live API key on every request to the MCP endpoint", () =>
     Effect.gen(function* () {
       const { handle, key, store } = yield* setup()
-      const listTools = (secret?: string) =>
+      const listTools = (credential: Record<string, string> = {}) =>
         Effect.promise(() =>
           handle(
             new Request("http://gateway.test/mcp", {
@@ -747,7 +747,7 @@ describe("gateway http surface", () => {
               headers: {
                 "content-type": "application/json",
                 accept: "application/json, text/event-stream",
-                ...whenPresentMap("authorization", secret, (presented) => `Bearer ${presented}`)
+                ...credential
               },
               body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })
             })
@@ -756,11 +756,14 @@ describe("gateway http surface", () => {
       const refused = yield* listTools()
       expect(refused.status).toBe(401)
       expect(refused.headers.get("www-authenticate")).toBe("Bearer")
-      expect((yield* listTools("igk_nope")).status).toBe(401)
+      for (const nobody of [{ "x-api-key": "" }, { "x-api-key": "igk_nope" }, { authorization: "Bearer igk_nope" }]) {
+        expect((yield* listTools(nobody)).status).toBe(401)
+      }
 
-      expect((yield* listTools(key.secret)).status).toBe(200)
+      const presented = [{ "x-api-key": key.secret }, { authorization: `bearer ${key.secret}` }]
+      for (const credential of presented) expect((yield* listTools(credential)).status).toBe(200)
       yield* store.revokeApiKey(defaultTenantId, key.id)
-      expect((yield* listTools(key.secret)).status).toBe(401)
+      for (const credential of presented) expect((yield* listTools(credential)).status).toBe(401)
     }).pipe(Effect.provide(testServices))
   )
 

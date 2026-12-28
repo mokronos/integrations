@@ -66,7 +66,7 @@ export const clearSessionCookie = (options: {
     )
   )
 
-const presentedSecret = (headers: Readonly<Record<string, string>>): Option.Option<string> => {
+export const presentedSecret = (headers: Readonly<Record<string, string>>): Option.Option<string> => {
   const authorization = headers["authorization"]
   if (authorization !== undefined) {
     const match = /^Bearer\s+(.+)$/i.exec(authorization.trim())
@@ -112,7 +112,7 @@ interface ResolvedAuthority {
   readonly apiResource: string | undefined
 }
 
-const oauthAccessTokenPrefix = "igoa_"
+export const oauthAccessTokenPrefix = "igoa_"
 
 const resolvePrincipal = Effect.fn("Authority.resolvePrincipal")(function* (
   options: ResolvedAuthority,
