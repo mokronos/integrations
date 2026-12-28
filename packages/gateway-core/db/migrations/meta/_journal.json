@@ -218,6 +218,13 @@
       "when": 1798413397777,
       "tag": "0030_fantastic_pepper_potts",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "6",
+      "when": 1798418259101,
+      "tag": "0031_open_lucky_pierre",
+      "breakpoints": true
     }
   ]
 }

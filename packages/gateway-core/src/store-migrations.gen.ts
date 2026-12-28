@@ -323,5 +323,12 @@ export const gatewayMigrations: ReadonlyArray<Migration> = [
       "DROP INDEX `gateway_approval_destination_name_tenant`;",
       "CREATE UNIQUE INDEX `gateway_approval_destination_name_tenant` ON `gateway_approval_destination` (`tenant_id`,`name`) WHERE deleted_at IS NULL;"
     ]
+  },
+  {
+    id: 31,
+    name: "0031_open_lucky_pierre",
+    statements: [
+      "CREATE INDEX `gateway_pending_approval_waiting` ON `gateway_pending_approval` (`tenant_id`,`created_at`) WHERE status = 'pending';"
+    ]
   }
 ]

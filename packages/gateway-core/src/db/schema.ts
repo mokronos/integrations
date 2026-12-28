@@ -337,7 +337,10 @@ export const gatewayPendingApproval = sqliteTable(
       .on(table.tenantId, table.profileId, table.alias, table.tool, table.argumentsLookup, table.arguments)
       .where(sql`collected_at IS NULL`),
     index("gateway_pending_approval_group").on(table.groupId, table.status),
-    index("gateway_pending_approval_open").on(table.profileId, table.tool, table.status)
+    index("gateway_pending_approval_open").on(table.profileId, table.tool, table.status),
+    index("gateway_pending_approval_waiting")
+      .on(table.tenantId, table.createdAt)
+      .where(sql`status = 'pending'`)
   ]
 )
 
