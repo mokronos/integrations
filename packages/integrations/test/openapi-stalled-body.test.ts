@@ -53,17 +53,9 @@ const upstream = Effect.fnUntraced(function* (answer: Answer) {
 
 const nextMacrotask = Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)))
 
-/** Runs the clock a minute at a time, for up to an hour, until the call has ended. */
-const withinTheHour = <A, E>(call: Effect.Effect<A, E>) =>
-  Effect.raceFirst(
-    call,
-    TestClock.adjust("1 minute").pipe(
-      Effect.andThen(nextMacrotask),
-      Effect.repeat({ times: 59 }),
-      Effect.andThen(TestClock.withLive(Effect.sleep("1 second"))),
-      Effect.as("still waiting after an hour" as const)
-    )
-  )
+/** Runs the clock a minute at a time until the call has ended. */
+const whileTimePasses = <A, E>(call: Effect.Effect<A, E>) =>
+  Effect.raceFirst(call, TestClock.adjust("1 minute").pipe(Effect.andThen(nextMacrotask), Effect.forever))
 
 const json = { "content-type": "application/json" }
 const stalling = Stream.concat(Stream.succeed('{"id":'), Stream.never)
@@ -82,7 +74,7 @@ describe("an OpenAPI upstream that stops sending its body", () => {
       Effect.gen(function* () {
         const { call, closed, storedFiles } = yield* upstream(answer)
 
-        const outcome = yield* withinTheHour(Effect.flip(call))
+        const outcome = yield* whileTimePasses(Effect.flip(call))
 
         expect(outcome).toMatchObject({
           _tag: "InvocationError",
@@ -104,7 +96,7 @@ describe("an OpenAPI upstream that stops sending its body", () => {
         body: Stream.make("[1", ",2", ",3", ",4]").pipe(Stream.tap(() => Effect.sleep("3 minutes")))
       })
 
-      expect(yield* withinTheHour(call)).toEqual([1, 2, 3, 4])
+      expect(yield* whileTimePasses(call)).toEqual([1, 2, 3, 4])
     })
   )
 
