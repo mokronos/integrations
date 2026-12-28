@@ -35,8 +35,8 @@ export type { Connect } from "./egress/egress.ts"
 export {
   defaultUrlPolicy,
   httpsOnlyUrlPolicy,
-  isLoopbackHostname,
   parseDestination,
+  parseEndpoint,
   UrlPolicy,
   urlPolicyConfig
 } from "./egress/url-policy.ts"
