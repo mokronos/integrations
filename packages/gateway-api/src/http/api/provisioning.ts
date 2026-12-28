@@ -76,7 +76,7 @@ export const ProvisioningGroup = HttpApiGroup.make("provisioning")
     HttpApiEndpoint.get("listIntegrations", "/v1/integrations", {
       success: Schema.Struct({
         integrations: Schema.Array(IntegrationOverview),
-        oauthCallbackUrl: Schema.optional(Schema.NullOr(Schema.String))
+        oauthCallbackUrl: Schema.optional(Schema.String)
       })
     }).annotate(RequiredAccess, "provisioning")
   )

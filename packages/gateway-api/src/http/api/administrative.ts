@@ -160,8 +160,8 @@ export const AdministrativeGroup = HttpApiGroup.make("administrative")
     HttpApiEndpoint.get("listProfiles", "/v1/profiles", {
       success: Schema.Struct({
         profiles: Schema.Array(ProfileSummary),
-        gatewayUrl: Schema.optional(Schema.NullOr(Schema.String)),
-        mcpUrl: Schema.optional(Schema.NullOr(Schema.String))
+        gatewayUrl: Schema.optional(Schema.String),
+        mcpUrl: Schema.optional(Schema.String)
       })
     }).annotate(RequiredAccess, "administrative")
   )

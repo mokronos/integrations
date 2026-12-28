@@ -77,13 +77,7 @@ export const followEvents = (onEvent: (event: GatewayEvent) => void): (() => voi
   }
 }
 
-export const listIntegrations = async () => {
-  const response = await run(endpoints.provisioning.listIntegrations())
-  return {
-    integrations: response.integrations,
-    oauthCallbackUrl: response.oauthCallbackUrl ?? undefined
-  }
-}
+export const listIntegrations = async () => await run(endpoints.provisioning.listIntegrations())
 
 export const searchRegistry = async (input: {
   readonly query: string
@@ -152,14 +146,7 @@ export const removeIntegration = async (slug: string) =>
 export const removeConnection = async ({ owner, integration, name }: Connection) =>
   await run(endpoints.provisioning.removeConnection({ params: { integration, name }, query: { owner } }))
 
-export const listProfiles = async () => {
-  const response = await run(endpoints.administrative.listProfiles())
-  return {
-    profiles: response.profiles,
-    gatewayUrl: response.gatewayUrl ?? undefined,
-    mcpUrl: response.mcpUrl ?? undefined
-  }
-}
+export const listProfiles = async () => await run(endpoints.administrative.listProfiles())
 
 export const fetchOverview = async () => await run(endpoints.administrative.overview())
 
