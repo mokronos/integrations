@@ -55,21 +55,6 @@ export const oauthStep = <A, E extends { readonly message: string }, R>(
       })
   )
 
-export const decodeAuthorizationRequest = (
-  input: AuthorizationRequest
-): Effect.Effect<AuthorizationRequest, OAuthFlowError> =>
-  Schema.decodeUnknownEffect(AuthorizationRequest)(input).pipe(
-    Effect.mapError(
-      (cause) =>
-        new OAuthFlowError({
-          stage: "configure",
-          reason: "unsupported",
-          detail: "The authorization request was not in the expected shape",
-          cause
-        })
-    )
-  )
-
 export const AuthorizationRequest = Schema.Struct({
   integration: Schema.String,
   connection: Schema.String,
@@ -240,10 +225,9 @@ export const prepareFlow = Effect.fn("OAuth.prepareFlow")(function* (
 export const startRemoteAuthorization = Effect.fn("OAuth.startRemote")(function* (
   input: AuthorizationRequest & { readonly publicUrl: string; readonly clientMetadataDocument?: boolean }
 ): Effect.fn.Return<StartedOAuthFlow, OAuthFlowError, OAuthOperations> {
-  const options = yield* decodeAuthorizationRequest(input)
   const origin = trimmedOrigin(input.publicUrl)
   return yield* prepareFlow(
-    options,
+    input,
     `${origin}${oauthCallbackPath}`,
     input.clientMetadataDocument === false ? undefined : origin
   )
