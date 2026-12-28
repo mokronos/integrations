@@ -2,11 +2,9 @@ import { Schema } from "effect"
 import { IntegrationSlug } from "./vocabulary.ts"
 
 export const AuthPlacement = Schema.Struct({
-  carrier: Schema.Literals(["header", "query", "env"]),
+  carrier: Schema.Literals(["header", "query"]),
   name: Schema.String,
-  prefix: Schema.String,
-  variable: Schema.optional(Schema.String),
-  literal: Schema.optional(Schema.String)
+  prefix: Schema.String
 })
 export type AuthPlacement = typeof AuthPlacement.Type
 
@@ -24,8 +22,7 @@ export const AuthMethod = Schema.Struct({
       resource: Schema.optional(Schema.NullOr(Schema.String)),
       scopes: Schema.optional(Schema.Array(Schema.String)),
       registrationEndpoint: Schema.optional(Schema.String),
-      supportsDynamicRegistration: Schema.optional(Schema.Boolean),
-      supportsClientIdMetadataDocument: Schema.optional(Schema.Boolean)
+      supportsDynamicRegistration: Schema.optional(Schema.Boolean)
     })
   )
 })
