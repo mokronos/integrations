@@ -140,7 +140,10 @@ const registeredForDevices = (application: OAuthApplication): boolean =>
 
 const validPkceValue = (value: string): boolean => /^[A-Za-z0-9._~-]{43,128}$/.test(value)
 
-const supportedScopes = ["mcp", "offline_access"]
+/** What the MCP endpoint asks of a token; `offline_access` is between a client and the authorization server. */
+const resourceScope = "mcp"
+
+const supportedScopes = [resourceScope, "offline_access"]
 
 const deviceErrorDescriptions = {
   invalid_grant: "The device code is invalid or was already used",
@@ -159,7 +162,7 @@ const supportedScopeRequest = (scope: string): boolean =>
     .every((value) => supportedScopes.includes(value))
 
 const bearerChallenge = (metadataUrl: string, error?: string): string =>
-  `Bearer resource_metadata="${metadataUrl}", scope="${grantedScope}"${error === undefined ? "" : `, error="${error}"`}`
+  `Bearer resource_metadata="${metadataUrl}", scope="${resourceScope}"${error === undefined ? "" : `, error="${error}"`}`
 
 const oauthResourceUrl = (settings: GatewaySettings): URL | undefined => {
   const resource = settings.mcpUrl?.()
@@ -273,7 +276,7 @@ export const createMcpOAuthHandler = (options: {
       resource,
       authorization_servers: [issuer],
       bearer_methods_supported: ["header"],
-      scopes_supported: supportedScopes
+      scopes_supported: [resourceScope]
     })
 
   const authorizationServerMetadata = () =>
