@@ -77,6 +77,8 @@ const notes = Effect.acquireRelease(
   (server) => Effect.promise(() => server.stop(true))
 )
 
+const decodeRefusal = Schema.decodeUnknownSync(Schema.Struct({ code: Schema.Number, message: Schema.String }))
+
 const Discovered = Schema.Struct({ integration: Schema.Struct({ slug: Schema.Literal("notes") }) })
 
 const setup = Effect.gen(function* () {
@@ -177,6 +179,24 @@ describe("an outside server behind the gateway", () => {
       const uri = template?.uriTemplate.replace("{id}", encodeURIComponent("a/b c")) ?? ""
       const read = yield* Effect.promise(() => client.readResource({ uri }))
       expect(read.contents).toMatchObject([{ text: "the note at note://all/a%2Fb%20c" }])
+    }).pipe(Effect.provide(testServices))
+  )
+
+  it.effect("has its word that a resource or prompt does not exist passed on as invalid params", () =>
+    Effect.gen(function* () {
+      const client = yield* setup
+      const { resourceTemplates } = yield* Effect.promise(() => client.listResourceTemplates())
+      const uri = resourceTemplates.find(({ name }) => name === "note")?.uriTemplate.replace("all/{id}", "none") ?? ""
+      const refusalOf = (request: Promise<object>) =>
+        Effect.flip(Effect.tryPromise({ try: () => request, catch: decodeRefusal }))
+
+      const resource = yield* refusalOf(client.readResource({ uri }))
+      const prompt = yield* refusalOf(client.getPrompt({ name: "notes__vanished" }))
+      const incomplete = yield* refusalOf(client.getPrompt({ name: "notes__summarize" }))
+
+      expect(resource).toMatchObject({ code: -32602, message: expect.stringContaining(uri) })
+      expect(prompt).toMatchObject({ code: -32602, message: expect.stringContaining("vanished") })
+      expect(incomplete).toMatchObject({ code: -32602, message: expect.stringContaining("id") })
     }).pipe(Effect.provide(testServices))
   )
 })

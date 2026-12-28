@@ -1,3 +1,4 @@
+import { ProtocolErrorCode } from "@modelcontextprotocol/client"
 import type { Client } from "@modelcontextprotocol/client"
 import { SkillsClient } from "@modelcontextprotocol/client/ext/skills"
 import { Context, Duration, Effect, Layer, Option, Schema } from "effect"
@@ -12,7 +13,9 @@ import {
   BlobResourceContents,
   FilledPrompt,
   InputRequests,
+  InvalidInput,
   McpEra,
+  NotFound,
   PromptEntry,
   PromptLinkBlock,
   PromptMediaBlock,
@@ -38,7 +41,7 @@ import type {
 import { listEventTypes, pollEvents, subscribeEvents, unsubscribeEvents, wireMeta } from "./events.ts"
 import { probeServer } from "./discovery.ts"
 import { asMcpError, sessionPool } from "./session.ts"
-import type { McpCredential, McpServer } from "./session.ts"
+import type { McpCredential, McpServer, SessionFailure } from "./session.ts"
 
 export type { McpCredential, McpServer } from "./session.ts"
 
@@ -139,6 +142,27 @@ const refusalResult = (message: string): Json => ({
   isError: true
 })
 
+const refusedWith = ({ rpc }: SessionFailure, codes: ReadonlyArray<number>): boolean =>
+  Option.exists(rpc, ({ code }) => codes.includes(code))
+
+/** Servers before 2026-07-28 say with the second code that they have no such resource. */
+const unknownResourceCodes = [ProtocolErrorCode.InvalidParams, ProtocolErrorCode.ResourceNotFound]
+
+const resourceFailure =
+  (endpoint: string, uri: string) =>
+  (failed: SessionFailure): Effect.Effect<never, McpError | NotFound> =>
+    refusedWith(failed, unknownResourceCodes)
+      ? Effect.fail(new NotFound({ resource: "resource", id: uri }))
+      : asMcpError(endpoint, Option.some(`resources/read ${uri}`))(failed)
+
+/** Invalid params are the prompt's name or its arguments, both the caller's to change. */
+const promptFailure =
+  (endpoint: string, name: string) =>
+  (failed: SessionFailure): Effect.Effect<never, McpError | InvalidInput> =>
+    refusedWith(failed, [ProtocolErrorCode.InvalidParams])
+      ? Effect.fail(new InvalidInput({ field: `prompt ${name}`, problem: failed.detail }))
+      : asMcpError(endpoint, Option.some(`prompts/get ${name}`))(failed)
+
 const decodeEra = (endpoint: string, client: Client) =>
   Schema.decodeUnknownEffect(McpEra)(client.getProtocolEra()).pipe(
     Effect.mapError(unreadable(endpoint, "the session negotiated no protocol era"))
@@ -198,12 +222,12 @@ export class McpClient extends Context.Service<
       credential: Option.Option<McpCredential>,
       name: string,
       input: Readonly<Record<string, string>>
-    ) => Effect.Effect<FilledPrompt, McpError>
+    ) => Effect.Effect<FilledPrompt, McpError | InvalidInput>
     readonly readResource: (
       server: McpServer,
       credential: Option.Option<McpCredential>,
       uri: string
-    ) => Effect.Effect<ReadonlyArray<ResourceContents>, McpError>
+    ) => Effect.Effect<ReadonlyArray<ResourceContents>, McpError | NotFound>
     /** The skills the server publishes (MCP Skills extension); none from a server without the extension. */
     readonly listSkills: (
       server: McpServer,
@@ -356,7 +380,7 @@ export class McpClient extends Context.Service<
             session
               .run((open, signal) => open.getPrompt({ name, arguments: { ...input } }, { signal }))
               .pipe(
-                Effect.catchTag("SessionFailure", asMcpError(server.endpoint, Option.some(`prompts/get ${name}`))),
+                Effect.catchTag("SessionFailure", promptFailure(server.endpoint, name)),
                 Effect.flatMap((filled) =>
                   decodeFilledPrompt(filled).pipe(
                     Effect.mapError(unreadable(server.endpoint, `prompts/get ${name} returned an unreadable prompt`))
@@ -372,7 +396,7 @@ export class McpClient extends Context.Service<
             session
               .run(async (open, signal) => (await open.readResource({ uri }, { signal, cacheMode: "bypass" })).contents)
               .pipe(
-                Effect.catchTag("SessionFailure", asMcpError(server.endpoint, Option.some(`resources/read ${uri}`))),
+                Effect.catchTag("SessionFailure", resourceFailure(server.endpoint, uri)),
                 Effect.flatMap((contents) =>
                   decodeContents(contents).pipe(
                     Effect.mapError(unreadable(server.endpoint, `resources/read ${uri} returned unreadable contents`))

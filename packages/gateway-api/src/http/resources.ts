@@ -106,6 +106,16 @@ const addressedContents = (alias: Alias, contents: ResourceContents): ResourceCo
   uri: gatewayUriOf(alias, contents.uri)
 })
 
+/** A resource its server does not have is unknown by the URI the caller used, not by the server's own. */
+const asAskedFor =
+  (uri: string) =>
+  <A, R>(read: Effect.Effect<A, IntegrationError, R>): Effect.Effect<A, IntegrationError, R> =>
+    Effect.mapError(read, (error) =>
+      error._tag === "NotFound" && error.resource === "resource"
+        ? new NotFound({ resource: "resource", id: uri })
+        : error
+    )
+
 type ResourceOperation<A> = Effect.Effect<A, IntegrationError, GatewayOperationServices>
 
 /** What every connection the profile reaches lists, under the gateway's own URIs. */
@@ -154,6 +164,6 @@ export const readProfileResource = (
     const contents = yield* asCallerFailure(
       integrations.readResource(connection.reference, resource.uri),
       connection.reference.integration
-    )
+    ).pipe(asAskedFor(uri))
     return contents.map((entry) => addressedContents(connection.alias, entry))
   })

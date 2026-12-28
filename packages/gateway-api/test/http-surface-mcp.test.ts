@@ -134,6 +134,29 @@ describe("gateway http surface", () => {
     }).pipe(Effect.provide(Layer.merge(testServices, BlobStore.temporaryLayer)))
   )
 
+  it.effect("advertises an output schema that is no object, and answers with such a value", () =>
+    Effect.gen(function* () {
+      const outputSchema = { type: "array", items: { type: "string" } }
+      const { handle, key } = yield* setup({
+        tools: [{ address: "tools.gmail.user:sebastian.work.sendEmail", name: "sendEmail" }],
+        described: { outputSchema },
+        execution: { kind: "complete", result: ["a", "b"], attachments: [] }
+      })
+      const name = "user__sebastian__gmail__work__sendEmail"
+      const modern = yield* mcpClient(handle, key.secret, { action: "accept", asked: [] })
+      const older = yield* mcpClient(handle, key.secret)
+
+      const listed = (yield* Effect.promise(() => modern.listTools())).tools.find((tool) => tool.name === name)
+      const called = yield* Effect.promise(() => modern.callTool({ name, arguments: { to: "a@b.c" } }))
+      yield* Effect.promise(() => older.listTools())
+      const calledByOlder = yield* Effect.promise(() => older.callTool({ name, arguments: { to: "a@b.c" } }))
+
+      expect(listed?.outputSchema).toEqual(outputSchema)
+      expect(called.structuredContent).toEqual(["a", "b"])
+      expect(calledByOlder.structuredContent).toEqual({ result: ["a", "b"] })
+    }).pipe(Effect.provide(testServices))
+  )
+
   it.effect("leaves an output schema out of the tool list when it is too long for a client to read", () =>
     Effect.gen(function* () {
       const { handle, key } = yield* setup({
@@ -721,6 +744,36 @@ describe("gateway http surface", () => {
       for (const credential of presented) expect((yield* listTools(credential)).status).toBe(200)
       yield* store.revokeApiKey(defaultTenantId, key.id)
       for (const credential of presented) expect((yield* listTools(credential)).status).toBe(401)
+    }).pipe(Effect.provide(testServices))
+  )
+
+  it.effect("turns away a web page of another site, whatever credential it holds", () =>
+    Effect.gen(function* () {
+      const { handle, key } = yield* setup({
+        mcpUrl: "https://gateway.example/mcp",
+        dashboardUrl: "https://dashboard.example"
+      })
+      const from = (origin: string) =>
+        Effect.promise(() =>
+          handle(
+            new Request("http://gateway.test/mcp", {
+              method: "POST",
+              headers: {
+                origin,
+                authorization: `Bearer ${key.secret}`,
+                "content-type": "application/json",
+                accept: "application/json, text/event-stream"
+              },
+              body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })
+            })
+          )
+        )
+      for (const own of ["https://gateway.example", "https://dashboard.example", "http://localhost:6274"]) {
+        expect((yield* from(own)).status, own).toBe(200)
+      }
+      for (const other of ["https://evil.example", "http://gateway.test", "null"]) {
+        expect((yield* from(other)).status, other).toBe(403)
+      }
     }).pipe(Effect.provide(testServices))
   )
 
