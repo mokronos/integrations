@@ -1,4 +1,4 @@
-import { PayloadTooLarge, whenPresent, webCryptoLayer, type CryptoServices } from "@integragents/contracts"
+import { PayloadTooLarge, webCryptoLayer, type CryptoServices } from "@integragents/contracts"
 import type { OAuthGrantId, Profile } from "@integragents/contracts"
 import {
   newOAuthAccessToken,
@@ -20,16 +20,16 @@ import type { GatewaySettings } from "./services.ts"
 
 const DcrMetadata = Schema.Struct({
   client_name: Schema.String.check(Schema.isMinLength(1)),
-  redirect_uris: Schema.optional(Schema.Array(Schema.String)),
-  client_uri: Schema.optional(Schema.String),
-  logo_uri: Schema.optional(Schema.String),
-  grant_types: Schema.optional(Schema.Array(Schema.String)),
-  response_types: Schema.optional(Schema.Array(Schema.String)),
-  token_endpoint_auth_method: Schema.optional(Schema.String),
-  application_type: Schema.optional(Schema.String)
+  redirect_uris: Schema.optionalKey(Schema.Array(Schema.String)),
+  client_uri: Schema.optionalKey(Schema.String),
+  logo_uri: Schema.optionalKey(Schema.String),
+  grant_types: Schema.optionalKey(Schema.Array(Schema.String)),
+  response_types: Schema.optionalKey(Schema.Array(Schema.String)),
+  token_endpoint_auth_method: Schema.optionalKey(Schema.String),
+  application_type: Schema.optionalKey(Schema.String)
 })
 
-const ClientMetadata = Schema.Struct({ client_id: Schema.optional(Schema.String), ...DcrMetadata.fields })
+const ClientMetadata = Schema.Struct({ client_id: Schema.optionalKey(Schema.String), ...DcrMetadata.fields })
 
 class OAuthClientMetadataError extends Schema.TaggedError<OAuthClientMetadataError>()("OAuthClientMetadataError", {
   message: Schema.String
@@ -143,18 +143,6 @@ const registeredForDevices = (application: OAuthApplication): boolean =>
   )
 
 const validPkceValue = (value: string): boolean => /^[A-Za-z0-9._~-]{43,128}$/.test(value)
-
-const metadataJson = (metadata: typeof ClientMetadata.Type): typeof Schema.Json.Type => ({
-  client_name: metadata.client_name,
-  redirect_uris: metadata.redirect_uris ?? [],
-  ...whenPresent("client_id", metadata.client_id),
-  ...whenPresent("client_uri", metadata.client_uri),
-  ...whenPresent("logo_uri", metadata.logo_uri),
-  ...whenPresent("grant_types", metadata.grant_types),
-  ...whenPresent("response_types", metadata.response_types),
-  ...whenPresent("token_endpoint_auth_method", metadata.token_endpoint_auth_method),
-  ...whenPresent("application_type", metadata.application_type)
-})
 
 const supportedScopes = ["mcp", "offline_access"]
 
@@ -283,7 +271,7 @@ export const createMcpOAuthHandler = (options: {
       clientIdentifier,
       name: metadata.client_name,
       redirectUris: metadata.redirect_uris ?? [],
-      metadata: metadataJson(metadata)
+      metadata
     })
   })
 
@@ -324,7 +312,7 @@ export const createMcpOAuthHandler = (options: {
       clientIdentifier,
       name: decoded.value.client_name,
       redirectUris: decoded.value.redirect_uris ?? [],
-      metadata: metadataJson(decoded.value)
+      metadata: decoded.value
     })
     return json(
       {
