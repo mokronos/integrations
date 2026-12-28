@@ -6,7 +6,7 @@ import { setup } from "./http-support.ts"
 
 describe("frozen calls and retries", () => {
   const sendEmail = () => ({
-    body: { alias: "user___sebastian___gmail___work", tool: "sendEmail", arguments: { to: "a@b.c" } }
+    body: { alias: "user__sebastian__gmail__work", tool: "sendEmail", arguments: { to: "a@b.c" } }
   })
 
   it.effect("the retry after approval collects the result exactly once", () =>

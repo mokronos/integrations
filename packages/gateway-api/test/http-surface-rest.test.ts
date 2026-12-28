@@ -42,7 +42,7 @@ describe("gateway http surface", () => {
       expect(id).not.toBe(profile.id)
       const tools = yield* call("GET", `/v1/profiles/${id}/tools`, { local: true })
       expect(tools.body["tools"]).toMatchObject([
-        { alias: "org___gmail___work", tool: "sendEmail", decision: "require_approval" }
+        { alias: "shared__gmail__work", tool: "sendEmail", decision: "require_approval" }
       ])
       expect(yield* store.listProfileTools(profile.id)).toHaveLength(1)
       expect(
@@ -87,7 +87,7 @@ describe("gateway http surface", () => {
       expect(response.status).toBe(200)
       expect(response.body["tools"]).toEqual([
         {
-          alias: "user___sebastian___gmail___work",
+          alias: "user__sebastian__gmail__work",
           tool: "sendEmail",
           connection: { owner: "user", subject: "sebastian", integration: "gmail", name: "work" },
           decision: "allow",
@@ -121,7 +121,7 @@ describe("gateway http surface", () => {
 
       expect((yield* call("GET", "/v1/tools")).body["tools"]).toEqual([])
       const anonymous = yield* call("POST", "/v1/execute", {
-        body: { alias: "user___gmail___work", tool: "sendEmail", arguments: { to: "a@b.c" } }
+        body: { alias: "gmail__work", tool: "sendEmail", arguments: { to: "a@b.c" } }
       })
       expect(anonymous.status).toBe(403)
 
@@ -129,7 +129,7 @@ describe("gateway http surface", () => {
       const tools = yield* call("GET", "/v1/tools", { secret })
       expect(tools.body["tools"]).toEqual([
         {
-          alias: "user___gmail___work",
+          alias: "gmail__work",
           tool: "sendEmail",
           connection: { owner: "user", integration: "gmail", name: "work" },
           decision: "allow",
@@ -144,7 +144,7 @@ describe("gateway http surface", () => {
 
       const first = yield* call("POST", "/v1/execute", {
         secret,
-        body: { alias: "user___gmail___work", tool: "sendEmail", arguments: { to: "a@b.c" } }
+        body: { alias: "gmail__work", tool: "sendEmail", arguments: { to: "a@b.c" } }
       })
       expect(first.status).toBe(200)
       expect(first.body["status"]).toBe("authorization-required")
@@ -179,7 +179,7 @@ describe("gateway http surface", () => {
       })
 
       const response = yield* call("POST", "/v1/execute", {
-        body: { alias: "user___sebastian___gmail___work", tool: "sendEmail", arguments: { to: "a@b.c" } }
+        body: { alias: "user__sebastian__gmail__work", tool: "sendEmail", arguments: { to: "a@b.c" } }
       })
 
       expect(response.body).toMatchObject({
@@ -209,13 +209,13 @@ describe("gateway http surface", () => {
       })
 
       const executed = yield* call("POST", "/v1/execute", {
-        body: { alias: "user___sebastian___gmail___work", tool: "sendEmail", arguments: { to: "a@b.c" } }
+        body: { alias: "user__sebastian__gmail__work", tool: "sendEmail", arguments: { to: "a@b.c" } }
       })
       const app = Schema.decodeUnknownSync(JsonBody)(executed.body["app"])
       const session = String(app["session"])
       expect(app).toMatchObject({
         url: `https://gateway.example/apps/${session}`,
-        resourceUri: "ui://user___sebastian___gmail___work/mail/view.html"
+        resourceUri: "ui://user__sebastian__gmail__work/mail/view.html"
       })
 
       expect((yield* call("GET", `/v1/app-sessions/${session}`)).status).toBe(403)
@@ -285,7 +285,7 @@ describe("gateway http surface", () => {
             return { answer, read: [...new Set(profileToolReads)] }
           })
 
-        for (const alias of ["org___gmail___work", "org___gmail___archive"]) {
+        for (const alias of ["shared__gmail__work", "shared__gmail__archive"]) {
           const executed = yield* readBy(execute(alias, "sendEmail"))
           expect(executed.answer.body).toMatchObject({ app: { resourceUri: `ui://${alias}/mail/view.html` } })
           expect(executed.read).toEqual(["sendEmail"])
@@ -301,19 +301,21 @@ describe("gateway http surface", () => {
           expect(fromView.read).toEqual(["sendEmail"])
         }
 
-        const delegated = yield* readBy(execute("user___gmail___work", "sendEmail"))
-        expect(delegated.answer.body).toMatchObject({ status: "succeeded" })
-        expect(delegated.answer.body).not.toHaveProperty("app")
+        const delegated = yield* readBy(execute("gmail__work", "sendEmail"))
+        expect(delegated.answer.body).toMatchObject({
+          status: "succeeded",
+          app: { resourceUri: "ui://gmail__work/mail/view.html" }
+        })
         expect(delegated.read).toEqual(["sendEmail"])
 
-        const lacking = yield* readBy(execute("org___gmail___nowhere", "sendEmail"))
+        const lacking = yield* readBy(execute("shared__gmail__nowhere", "sendEmail"))
         expect(lacking.answer.body["reason"]).toBe(
-          "This profile has no connection org___gmail___nowhere. The aliases it can call are: " +
-            "org___gmail___archive, org___gmail___work, user___gmail___work"
+          "This profile has no connection shared__gmail__nowhere. The aliases it can call are: " +
+            "shared__gmail__archive, shared__gmail__work, gmail__work"
         )
         expect(lacking.read).toEqual(["sendEmail"])
 
-        const asked = yield* readBy(execute("org___gmail___work", "deleteEmail"))
+        const asked = yield* readBy(execute("shared__gmail__work", "deleteEmail"))
         const approved = yield* readBy(
           call("POST", `/v1/approvals/${String(asked.answer.body["approvalId"])}/approve`, { local: true, body: {} })
         )
@@ -341,7 +343,7 @@ describe("gateway http surface", () => {
 
       const response = yield* call("POST", "/v1/execute", {
         secret: yield* keyFor(call, profile.id, "sebastian"),
-        body: { alias: "user___gmail___work", tool: "sendEmail", arguments: { to: "a@b.c" } }
+        body: { alias: "gmail__work", tool: "sendEmail", arguments: { to: "a@b.c" } }
       })
 
       expect(response.status).toBe(200)
@@ -398,14 +400,14 @@ describe("gateway http surface", () => {
       }
       const elsewhere = { ...received, integration: IntegrationSlug.make("calendar"), name: "event.created" }
       const { call, polls } = yield* setup({ eventTypes: [received, elsewhere] })
-      const alias = "user___sebastian___gmail___work"
+      const alias = "user__sebastian__gmail__work"
 
       const listed = yield* call("GET", "/v1/event-types")
       const polled = yield* call("POST", "/v1/event-types/poll", {
         body: { alias, name: "email.received", arguments: { from: "*@example.com" }, cursor: null }
       })
       const unreachable = yield* call("POST", "/v1/event-types/poll", {
-        body: { alias: "org___calendar___main", name: "event.created" }
+        body: { alias: "shared__calendar__main", name: "event.created" }
       })
 
       expect(listed.body["eventTypes"]).toEqual([
@@ -431,7 +433,7 @@ describe("gateway http surface", () => {
         Effect.gen(function* () {
           const { call } = yield* setup({ failWith })
           const response = yield* call("POST", "/v1/event-types/poll", {
-            body: { alias: "user___sebastian___gmail___work", name: "email.received" }
+            body: { alias: "user__sebastian__gmail__work", name: "email.received" }
           })
           return { status: response.status, code: response.body["_tag"] }
         })
@@ -448,7 +450,7 @@ describe("gateway http surface", () => {
       const send = (to: string) =>
         call("POST", "/v1/execute", {
           body: {
-            alias: "user___sebastian___gmail___work",
+            alias: "user__sebastian__gmail__work",
             tool: "sendEmail",
             arguments: { to },
             idempotencyKey: "run-1/call-3"
@@ -475,7 +477,7 @@ describe("gateway http surface", () => {
       const { call, calls } = yield* setup()
 
       const response = yield* call("POST", "/v1/execute", {
-        body: { alias: "user___sebastian___gmail___work", tool: "deleteEverything" }
+        body: { alias: "user__sebastian__gmail__work", tool: "deleteEverything" }
       })
 
       expect(response.status).toBe(403)
@@ -488,7 +490,7 @@ describe("gateway http surface", () => {
       const { call, calls, store } = yield* setup({ decision: "require_approval" })
 
       const response = yield* call("POST", "/v1/execute", {
-        body: { alias: "user___sebastian___gmail___work", tool: "sendEmail", arguments: { to: 5 } }
+        body: { alias: "user__sebastian__gmail__work", tool: "sendEmail", arguments: { to: 5 } }
       })
 
       expect(response.status).toBe(400)
@@ -513,7 +515,7 @@ describe("gateway http surface", () => {
         expect(response.status).toBe(403)
         expect(response.body["status"]).toBe("denied")
         expect(String(response.body["reason"])).toContain(`no connection ${alias}`)
-        expect(String(response.body["reason"])).toContain("user___sebastian___gmail___work")
+        expect(String(response.body["reason"])).toContain("user__sebastian__gmail__work")
       }
 
       expect(calls).toHaveLength(0)
@@ -539,7 +541,7 @@ describe("gateway http surface", () => {
       })
 
       const response = yield* call("POST", "/v1/execute", {
-        body: { alias: "user___sebastian___gmail___work", tool: "sendEmail", arguments: { to: "a@b.c" } }
+        body: { alias: "user__sebastian__gmail__work", tool: "sendEmail", arguments: { to: "a@b.c" } }
       })
 
       expect(response.status).toBe(502)
@@ -559,7 +561,7 @@ describe("gateway http surface", () => {
   it.effect("rejects a malformed body at the boundary", () =>
     Effect.gen(function* () {
       const { call } = yield* setup()
-      const response = yield* call("POST", "/v1/execute", { body: { alias: "user___sebastian___gmail___work" } })
+      const response = yield* call("POST", "/v1/execute", { body: { alias: "user__sebastian__gmail__work" } })
       expect(response.status).toBe(400)
     }).pipe(Effect.provide(testServices))
   )
@@ -570,15 +572,13 @@ describe("gateway http surface", () => {
       const refused = [
         yield* call("POST", "/v1/connections", { body: { integration: "gmail", connection: "My Work" } }),
         yield* call("POST", "/v1/connections/oauth", { body: { integration: "gmail", connection: "My Work" } }),
-        yield* call("POST", "/v1/integrations/discover", { body: { url: "https://a.example", connection: "My Work" } }),
         yield* call("GET", "/v1/integrations/gmail/tools/sendEmail?connection=My%20Work"),
         yield* call("POST", "/v1/integrations/discover", { body: { url: "https://a.example", slug: "My Service" } }),
-        yield* call("POST", "/v1/execute", { body: { alias: "org___gmail___work", tool: "" } }),
+        yield* call("POST", "/v1/execute", { body: { alias: "shared__gmail__work", tool: "" } }),
         yield* call("GET", "/v1/audit?tool=")
       ]
 
       expect(refused.map(({ status, body }) => [status, body["_tag"], String(body["problem"]).split(":")[0]])).toEqual([
-        [400, "InvalidInput", "connection"],
         [400, "InvalidInput", "connection"],
         [400, "InvalidInput", "connection"],
         [400, "InvalidInput", "connection"],
@@ -670,7 +670,7 @@ describe("gateway http surface", () => {
     Effect.gen(function* () {
       const { call, store } = yield* setup({ decision: "require_approval" })
       const frozen = yield* call("POST", "/v1/execute", {
-        body: { alias: "user___sebastian___gmail___work", tool: "sendEmail", arguments: { to: "a@b.c" } }
+        body: { alias: "user__sebastian__gmail__work", tool: "sendEmail", arguments: { to: "a@b.c" } }
       })
       const approvalId = String(frozen.body["approvalId"])
 
@@ -760,7 +760,6 @@ describe("gateway http surface", () => {
         body: {
           capabilities: [],
           approvalMethod: "link",
-          mcpSurface: "tools",
           approvalGroupWindowMinutes: 0,
           includeNewTools: false
         }
@@ -769,7 +768,6 @@ describe("gateway http surface", () => {
         body: {
           capabilities: [],
           approvalMethod: "link",
-          mcpSurface: "tools",
           approvalGroupWindowMinutes: 0,
           includeNewTools: false,
           approvalExpiryMinutes: 60,
@@ -786,8 +784,7 @@ describe("gateway http surface", () => {
     Effect.gen(function* () {
       const { call, store, profile } = yield* setup({
         decision: "require_approval",
-        capabilities: ["provision_connections", "administer_gateway"],
-        mcpSurface: "discovery"
+        capabilities: ["provision_connections", "administer_gateway"]
       })
       const destination = Schema.decodeUnknownSync(Schema.Struct({ id: Schema.String }))(
         (yield* call("POST", "/v1/approval-destinations", {
@@ -800,7 +797,7 @@ describe("gateway http surface", () => {
 
       const copied = yield* call("POST", "/v1/profiles", { body: { name: "copy", copyFrom: profile.id } })
       expect(copied.status).toBe(201)
-      expect(copied.body).toMatchObject({ capabilities: profile.capabilities, mcpSurface: "discovery" })
+      expect(copied.body).toMatchObject({ capabilities: profile.capabilities })
       const copyId = ProfileId.make(String(copied.body["id"]))
       expect((yield* call("GET", `/v1/profiles/${copyId}/approval-destinations`)).body["destinationIds"]).toEqual([
         destination.id
@@ -856,7 +853,7 @@ describe("gateway http surface", () => {
 
       yield* readUntil(`"_tag":"Connected"`)
       const frozen = yield* call("POST", "/v1/execute", {
-        body: { alias: "user___sebastian___gmail___work", tool: "sendEmail", arguments: { to: "a@b.c" } }
+        body: { alias: "user__sebastian__gmail__work", tool: "sendEmail", arguments: { to: "a@b.c" } }
       })
       yield* readUntil(`"resource":"approvals","ids":["${String(frozen.body["approvalId"])}"]`)
       yield* readUntil(`"resource":"audit"`)
@@ -871,7 +868,7 @@ describe("gateway http surface", () => {
         dashboardUrl: "https://gateway.example"
       })
       const response = yield* call("POST", "/v1/execute", {
-        body: { alias: "user___sebastian___gmail___work", tool: "sendEmail", arguments: { to: "a@b.c" } }
+        body: { alias: "user__sebastian__gmail__work", tool: "sendEmail", arguments: { to: "a@b.c" } }
       })
       expect(response.body["approvalUrl"]).toBe(
         `https://gateway.example/approvals?approval=${String(response.body["approvalId"])}`
@@ -886,7 +883,7 @@ describe("gateway http surface", () => {
         capabilities: ["provision_connections", "administer_gateway"]
       })
       yield* call("POST", "/v1/execute", {
-        body: { alias: "user___sebastian___gmail___work", tool: "sendEmail", arguments: { to: "a@b.c" } }
+        body: { alias: "user__sebastian__gmail__work", tool: "sendEmail", arguments: { to: "a@b.c" } }
       })
 
       const response = yield* call("POST", `/v1/profiles/${profile.id}/revoke`, { body: {} })

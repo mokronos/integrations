@@ -91,7 +91,7 @@ export const page = (model: PageModel): string => `<!doctype html>
     flow bound to them and comes back as <code>authorization-required</code> with the URL to open.</p>
     <form method="post" action="/delegate">
       <input name="integration" placeholder="integration slug" required>
-      <input name="connection" placeholder="connection name" value="default" required>
+      <input name="connection" placeholder="connection name" value="private" required>
       <input name="tool" placeholder="tool name" required>
       <button>grant per user</button>
     </form>

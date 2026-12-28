@@ -15,6 +15,17 @@ export const ResourceEntry = Schema.Struct({
 })
 export type ResourceEntry = typeof ResourceEntry.Type
 
+/** A family of resources a server serves, by the RFC 6570 template of their URIs. */
+export const ResourceTemplateEntry = Schema.Struct({
+  uriTemplate: Schema.String,
+  name: Schema.String,
+  title: Schema.optional(Schema.String),
+  description: Schema.optional(Schema.String),
+  mimeType: Schema.optional(Schema.String),
+  meta: Schema.optional(ToolMeta)
+})
+export type ResourceTemplateEntry = typeof ResourceTemplateEntry.Type
+
 export const TextResourceContents = Schema.Struct({
   uri: Schema.String,
   mimeType: Schema.optional(Schema.String),
@@ -53,6 +64,18 @@ export const connectionResourceUri = (alias: string, uri: string): string =>
     ? `${uiResourceScheme}${alias}/${uri.slice(uiResourceScheme.length)}`
     : `${connectionResourcePrefix}${alias}/${encodeURIComponent(uri)}`
 
+/**
+ * Marks an upstream URI that follows as it is rather than encoded, which is
+ * how a template carries it: what fills the template in is encoded once. No
+ * URI scheme begins with it.
+ */
+const verbatim = "~"
+
+export const connectionResourceTemplate = (alias: string, uriTemplate: string): string =>
+  uriTemplate.startsWith(uiResourceScheme)
+    ? connectionResourceUri(alias, uriTemplate)
+    : `${connectionResourcePrefix}${alias}/${verbatim}${uriTemplate}`
+
 export type ResourceAddress =
   | { readonly kind: "blob"; readonly id: BlobId }
   | { readonly kind: "upstream"; readonly alias: Alias; readonly uri: string }
@@ -85,7 +108,10 @@ export const parseResourceUri = (uri: string): Option.Option<ResourceAddress> =>
   }
   if (uri.startsWith(connectionResourcePrefix)) {
     return Option.flatMap(aliased(uri.slice(connectionResourcePrefix.length)), ([alias, rest]) =>
-      Option.map(decoded(rest), (upstream): ResourceAddress => ({ kind: "upstream", alias, uri: upstream }))
+      Option.map(
+        rest.startsWith(verbatim) ? Option.some(rest.slice(verbatim.length)) : decoded(rest),
+        (upstream): ResourceAddress => ({ kind: "upstream", alias, uri: upstream })
+      )
     )
   }
   return Option.none()

@@ -46,6 +46,8 @@ export interface Snippet {
 export interface AgentSetup {
   readonly browserLogin: ReadonlyArray<Snippet>
   readonly browserLoginHint: string
+  /** A setting the agent needs to read the gateway's instructions in full, and why. */
+  readonly instructions?: { readonly snippet: Snippet; readonly hint: string }
   readonly apiKey: Snippet
 }
 
@@ -62,6 +64,8 @@ const openCodeConfiguration = (name: string, server: OpenCodeRemoteServer): stri
     2
   )
 
+const claudeCodeSettings = JSON.stringify({ env: { CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH: "16384" } }, null, 2)
+
 export const agentSetup = (agent: CodingAgent, clientName: string, url: string): AgentSetup => {
   const keyed = mcpServerName(clientName)
   switch (agent) {
@@ -71,6 +75,10 @@ export const agentSetup = (agent: CodingAgent, clientName: string, url: string):
           { label: "Claude Code command", value: `claude mcp add --transport http ${gatewayServerName} ${url}` }
         ],
         browserLoginHint: "Then run /mcp in Claude Code and choose Authenticate.",
+        instructions: {
+          snippet: { label: "~/.claude/settings.json", value: claudeCodeSettings },
+          hint: "Add this too: Claude Code otherwise cuts what your services tell the agent after 4,096 characters."
+        },
         apiKey: {
           label: "Claude Code API key command",
           value: `claude mcp add --transport http ${keyed} ${url} --header "Authorization: Bearer ${apiKeyPlaceholder}"`

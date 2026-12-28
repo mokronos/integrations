@@ -12,7 +12,6 @@ export const profile = Schema.decodeUnknownSync(Profile)({
   name: "Assistant",
   capabilities: [],
   approvalMethod: "link",
-  mcpSurface: "tools",
   approvalGroupWindowMinutes: 5,
   includeNewTools: false,
   approvalExpiryMinutes: null,

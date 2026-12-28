@@ -330,5 +330,13 @@ export const gatewayMigrations: ReadonlyArray<Migration> = [
     statements: [
       "CREATE INDEX `gateway_pending_approval_waiting` ON `gateway_pending_approval` (`tenant_id`,`created_at`) WHERE status = 'pending';"
     ]
+  },
+  {
+    id: 32,
+    name: "0032_lean_whistler",
+    statements: [
+      "ALTER TABLE `gateway_app_session` ADD `subject_id` text;",
+      "ALTER TABLE `gateway_pending_approval` ADD `reply` text;"
+    ]
   }
 ]

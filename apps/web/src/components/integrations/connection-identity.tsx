@@ -1,4 +1,4 @@
-import { aliasForConnection, connectionRefOf } from "@integragents/contracts"
+import { aliasForConnection, connectionSubject, onlyAccount, profileConnectionRef } from "@integragents/contracts"
 
 import { integrationHost } from "@integragents/contracts"
 import { IntegrationIcon } from "@/components/integrations/integration-icon"
@@ -7,7 +7,7 @@ import type { ConnectionRef, IntegrationOverview } from "@integragents/contracts
 import { cn } from "@/lib/utils"
 
 const connectionName = (connection: ConnectionRef): string =>
-  connection.name === "default" ? "Default connection" : connection.name
+  connection.name === onlyAccount ? "Default connection" : connection.name
 
 export function connectionForAlias(
   alias: string | null,
@@ -16,7 +16,7 @@ export function connectionForAlias(
   if (alias === null) return null
   for (const integration of integrations) {
     for (const connection of integration.connections) {
-      const ref = connectionRefOf(connection.owner, connection.integration, connection.name)
+      const ref = profileConnectionRef(connection.owner, connection.integration, connection.name)
       if (aliasForConnection(ref) === alias) return ref
     }
   }
@@ -34,6 +34,7 @@ export function ConnectionIdentity({
   readonly showIntegration?: boolean
   readonly className?: string
 }) {
+  const owner = connection.owner === "org" ? "Shared" : connectionSubject(connection)
   return (
     <span className={cn("flex min-w-0 items-center gap-2", className)}>
       {showIntegration ? (
@@ -47,9 +48,11 @@ export function ConnectionIdentity({
           {connectionName(connection)}
         </span>
       </span>
-      <Badge variant="outline" className="shrink-0 text-[10px]">
-        {connection.owner === "org" ? "Organization" : "User"}
-      </Badge>
+      {owner === undefined ? null : (
+        <Badge variant="outline" className="shrink-0 text-[10px]">
+          {owner}
+        </Badge>
+      )}
     </span>
   )
 }

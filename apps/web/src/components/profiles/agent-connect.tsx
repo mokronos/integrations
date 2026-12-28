@@ -37,6 +37,12 @@ export function AgentConnect({ profileName, url }: { readonly profileName: strin
             <p className="text-muted-foreground text-xs">
               {setup.browserLoginHint} You will choose this profile during authorization.
             </p>
+            {setup.instructions === undefined ? null : (
+              <>
+                <SnippetField snippet={setup.instructions.snippet} />
+                <p className="text-muted-foreground text-xs">{setup.instructions.hint}</p>
+              </>
+            )}
             <ApiKeyAlternative snippet={setup.apiKey} />
           </TabsContent>
         )

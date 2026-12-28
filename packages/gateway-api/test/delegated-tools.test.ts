@@ -224,7 +224,7 @@ describe("what a delegated tool is described by", () => {
     }).pipe(Effect.provide(testServices))
   )
 
-  it.effect("one person's connection, also when another person's server offers other tools", () =>
+  it.effect("the caller's connection, also when another person's server offers other tools", () =>
     Effect.gen(function* () {
       const { described } = yield* gateway(
         [
@@ -234,9 +234,9 @@ describe("what a delegated tool is described by", () => {
         { delegated: ["send", "archive", "label"] }
       )
       const expected = {
-        ...sendOf("user:bob/work"),
-        archive: undescribed,
-        label: { description: "label of user:bob/work", readOnly: true }
+        ...sendOf("user:alice/work"),
+        archive: { description: "archive of user:alice/work", readOnly: true },
+        label: undescribed
       }
 
       expect(yield* described).toEqual({ mcp: expected, rest: expected })
@@ -261,7 +261,7 @@ describe("what listing delegated tools reads", () => {
     }).pipe(Effect.provide(testServices))
   )
 
-  it.effect("reads one person's copy of the tools to list them, and nobody's to edit a profile", () =>
+  it.effect("reads the caller's copy of the tools to list them, and nobody's to edit a profile", () =>
     Effect.gen(function* () {
       const { overRest, editProfile, read } = yield* gateway(
         [
@@ -274,7 +274,7 @@ describe("what listing delegated tools reads", () => {
       )
 
       expect(yield* overRest).toHaveLength(2)
-      expect(read.splice(0)).toEqual(["tools.mail.org.team.send", "tools.mail.user:carol.work.send"])
+      expect(read.splice(0)).toEqual(["tools.mail.org.team.send", "tools.mail.user:alice.work.send"])
       yield* editProfile
       expect(read).toEqual(["tools.mail.org.team.send"])
     }).pipe(Effect.provide(testServices))

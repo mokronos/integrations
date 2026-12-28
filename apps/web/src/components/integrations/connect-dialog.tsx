@@ -1,4 +1,12 @@
-import { whenPresent, type AuthMethod, type Connection, type IntegrationOverview } from "@integragents/contracts"
+import {
+  onlyAccount,
+  privateAccount,
+  whenPresent,
+  type AuthMethod,
+  type Connection,
+  type ConnectionOwner,
+  type IntegrationOverview
+} from "@integragents/contracts"
 import { Check, KeyRound, RotateCw } from "lucide-react"
 import { useEffect, useState } from "react"
 
@@ -17,8 +25,9 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Switch } from "@/components/ui/switch"
 import * as gateway from "@/lib/gateway"
-import { keys, useInvalidate, useMutation, useOAuthCallbackUrl, useOAuthSession } from "@/lib/queries"
+import { keys, useInvalidate, useMutation, useOAuthCallbackUrl, useOAuthSession, useOwnOwner } from "@/lib/queries"
 import { AwaitingAuthorization, OAuthClientFields } from "./oauth-flow"
 import { OAuthSetupPanel } from "./oauth-setup-panel"
 
@@ -45,11 +54,19 @@ export function ConnectDialog({ integration }: { readonly integration: Integrati
   )
 }
 
+/** An account by its name, and whether everybody shares it. */
+export interface AccountChoice {
+  readonly name: string
+  readonly shared: boolean
+}
+
+/** How to sign in to a lapsed connection again; nothing for another person's, which only they can. */
 export const reauthorizationMethod = (
   integration: IntegrationOverview,
-  connection: Connection
+  connection: Connection,
+  ownOwner: ConnectionOwner | undefined
 ): AuthMethod | undefined =>
-  connection.owner === "org" && connection.status === "reauthorization_required"
+  (connection.owner === "org" || connection.owner === ownOwner) && connection.status === "reauthorization_required"
     ? integration.authMethods.find((method) => method.kind === "oauth" && method.template === connection.template)
     : undefined
 
@@ -64,7 +81,7 @@ export function ReauthorizeDialog({
 }) {
   const [open, setOpen] = useState(false)
   const invalidate = useInvalidate()
-  const oauth = useOAuthConnect(integration, connection.name, method)
+  const oauth = useOAuthConnect(integration, { name: connection.name, shared: connection.owner === "org" }, method)
 
   useEffect(() => {
     if (oauth.connected) invalidate(keys.integrations)
@@ -123,12 +140,16 @@ export function ConnectFlow({
   onDone
 }: {
   readonly integration: IntegrationOverview
-  /** The connection's name, when it is not the person's to choose. */
-  readonly account?: string
+  /** The account to connect, when it is not the person's to choose. */
+  readonly account?: AccountChoice
   readonly description?: string
   readonly onDone?: () => void
 }) {
-  const [name, setName] = useState(account ?? "default")
+  const ownOwner = useOwnOwner()
+  const hasPrivate = integration.connections.some((held) => held.owner === ownOwner && held.name === privateAccount)
+  const [entered, setEntered] = useState<string>()
+  const [shared, setShared] = useState(account?.shared ?? false)
+  const name = account?.name ?? entered ?? (shared || hasPrivate ? "" : privateAccount)
   const [template, setTemplate] = useState(integration.authMethods[0]?.template)
   const method = integration.authMethods.find((candidate) => candidate.template === template)
   const connection = name.trim()
@@ -139,13 +160,14 @@ export function ConnectFlow({
     mutationFn: (method: AuthMethod) =>
       gateway.createConnection({
         integration: integration.slug,
-        connection,
+        connection: method.kind === "none" ? onlyAccount : connection,
+        shared: method.kind === "none" || shared,
         template: method.template,
         ...whenPresent("values", method.kind === "none" ? undefined : { token: credential })
       })
   })
 
-  const oauth = useOAuthConnect(integration, connection, method)
+  const oauth = useOAuthConnect(integration, { name: connection, shared }, method)
   const connected = connect.data !== undefined || oauth.connected
 
   useEffect(() => {
@@ -175,24 +197,35 @@ export function ConnectFlow({
           <AlertDescription>
             {connect.data === undefined
               ? "OAuth authorization completed successfully."
-              : `${connect.data.tools.length} ${connect.data.tools.length === 1 ? "tool is" : "tools are"} available through ${connection}.`}
+              : `${connect.data.tools.length} ${connect.data.tools.length === 1 ? "tool is" : "tools are"} available.`}
           </AlertDescription>
         </Alert>
       ) : (
         <div className="space-y-4">
-          {account !== undefined ? null : (
-            <div className="space-y-1.5">
-              <Label htmlFor="connect-name">Connection name</Label>
-              <Input
-                id="connect-name"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                placeholder="default"
-                disabled={oauth.waiting}
-              />
-              <p className="text-muted-foreground text-xs">
-                Use a distinct name for each account, such as work or personal.
-              </p>
+          {account !== undefined || method?.kind === "none" ? null : (
+            <div className="space-y-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="connect-name">Account name</Label>
+                <Input
+                  id="connect-name"
+                  value={name}
+                  onChange={(event) => setEntered(event.target.value)}
+                  placeholder={shared ? "team" : "work"}
+                  disabled={oauth.waiting}
+                />
+                <p className="text-muted-foreground text-xs">
+                  Tells several accounts of {integration.name} apart. Your agent sees it in each tool&apos;s name.
+                </p>
+              </div>
+              <label className="flex items-center gap-3">
+                <Switch checked={shared} onCheckedChange={setShared} disabled={oauth.waiting} />
+                <span className="min-w-0 text-sm">
+                  Shared
+                  <span className="text-muted-foreground block text-xs">
+                    Everyone on this gateway uses this account. Off, only you do.
+                  </span>
+                </span>
+              </label>
             </div>
           )}
 
@@ -247,8 +280,8 @@ export function ConnectFlow({
             }}
             disabled={
               connect.isPending ||
-              connection.length === 0 ||
               method === undefined ||
+              (method.kind !== "none" && connection.length === 0) ||
               (method.kind !== "none" && credential.trim().length === 0)
             }
           >
@@ -295,7 +328,7 @@ function CredentialField({
 
 type OAuthFailure = { readonly title: string; readonly step: string; readonly error: Error }
 
-function useOAuthConnect(integration: IntegrationOverview, connection: string, method: AuthMethod | undefined) {
+function useOAuthConnect(integration: IntegrationOverview, account: AccountChoice, method: AuthMethod | undefined) {
   const { data: callbackUrl } = useOAuthCallbackUrl()
   const [clientId, setClientId] = useState("")
   const [clientSecret, setClientSecret] = useState("")
@@ -308,7 +341,8 @@ function useOAuthConnect(integration: IntegrationOverview, connection: string, m
     mutationFn: (method: AuthMethod) =>
       gateway.startOAuth({
         integration: integration.slug,
-        connection,
+        connection: account.name,
+        shared: account.shared,
         template: method.template,
         ...whenPresent("clientId", enteringClient ? clientId.trim() || undefined : undefined),
         ...whenPresent("clientSecret", enteringClient ? clientSecret || undefined : undefined)
@@ -423,7 +457,7 @@ function useOAuthConnect(integration: IntegrationOverview, connection: string, m
   return {
     fields,
     authorizeButton: (
-      <Button onClick={authorize} disabled={start.isPending || waiting || connection.length === 0}>
+      <Button onClick={authorize} disabled={start.isPending || waiting || account.name.length === 0}>
         {waiting ? "Waiting for authorization…" : start.isPending ? "Preparing OAuth…" : "Authorize with provider"}
       </Button>
     ),

@@ -5,7 +5,7 @@ import type { Profile, ProfileCapability, ProfileId, SubjectId, TenantId } from 
 import type { ApiKey, CallOrigin, OAuthActor } from "@integragents/gateway-core/domain"
 // By subpath: the API definition is imported by browser clients, and the
 // gateway-core index reaches the store.
-import { keyOrigin, oauthOrigin, SessionTokenHash } from "@integragents/gateway-core/domain"
+import { defaultLocalSubjectId, keyOrigin, oauthOrigin, SessionTokenHash } from "@integragents/gateway-core/domain"
 import { errorResponse } from "./error-response.ts"
 
 /** Why a presented API key was refused: it is unknown or revoked, or its profile is. */
@@ -57,6 +57,24 @@ export interface ProfileCaller {
   readonly subject: SubjectId | undefined
 }
 
+/** The person a caller acts for; nobody for a key issued to an app rather than a person. */
+const subjectOf = (caller: Principal): SubjectId | undefined => {
+  switch (caller.kind) {
+    case "key":
+      return caller.key.subjectId ?? undefined
+    case "local":
+      return defaultLocalSubjectId
+    case "grant":
+      return caller.actor.subjectId
+    case "session":
+      return caller.subjectId
+    case "anonymous":
+      return undefined
+  }
+}
+
+export const callerSubject: Effect.Effect<SubjectId | undefined, never, Identity> = Effect.map(Identity, subjectOf)
+
 /** The profile a caller acts as, for whom, and how its calls are attributed. */
 export const requireProfileCaller: Effect.Effect<ProfileCaller, Forbidden, Identity> = Effect.flatMap(
   Identity,
@@ -67,13 +85,13 @@ export const requireProfileCaller: Effect.Effect<ProfileCaller, Forbidden, Ident
         return Effect.succeed({
           profile: caller.profile,
           origin: keyOrigin(caller.key),
-          subject: caller.key.subjectId ?? undefined
+          subject: subjectOf(caller)
         })
       case "grant":
         return Effect.succeed({
           profile: caller.profile,
           origin: oauthOrigin(caller.actor),
-          subject: caller.actor.subjectId
+          subject: subjectOf(caller)
         })
       case "session":
       case "anonymous":

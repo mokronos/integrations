@@ -7,7 +7,8 @@ import {
   ToolCallFailed,
   ToolGone,
   ToolName,
-  whenPresent
+  whenPresent,
+  whenPresentMap
 } from "@integragents/contracts"
 import type { ToolCallFailure } from "@integragents/contracts"
 import type {
@@ -18,7 +19,8 @@ import type {
   InputRound,
   IntegrationSlug,
   Json,
-  ToolAddress
+  ToolAddress,
+  ToolReply
 } from "@integragents/contracts"
 import { CatalogStore } from "../catalog/store.ts"
 import type { ConnectionRecord, IntegrationRecord, ToolFilter } from "../catalog/store.ts"
@@ -37,7 +39,14 @@ import { toTool, toToolSummary } from "./views.ts"
 
 /** A tool call's outcome: its result, or a round of input the tool needs first. */
 export type ToolExecution =
-  | { readonly kind: "complete"; readonly result: Json; readonly attachments: ReadonlyArray<Attachment> }
+  | {
+      readonly kind: "complete"
+      readonly result: Json
+      readonly attachments: ReadonlyArray<Attachment>
+      readonly reply?: ToolReply
+    }
+  /** The tool ran and said it failed, with the answer its server gave. */
+  | { readonly kind: "refused"; readonly error: InvalidInput | ToolCallFailed; readonly reply: ToolReply }
   | { readonly kind: "input-required"; readonly round: InputRound }
 
 export interface ToolTarget {
@@ -109,6 +118,17 @@ const callFailed = (
     ...whenPresent("upstreamStatus", status),
     ...whenPresent("upstreamError", upstreamError),
     mayHaveWritten: !tool.readOnly && mayHaveActed(reason)
+  })
+
+/** A tool's own failure with something the gateway knows about it added at the end. */
+const withNote = (failed: InvocationError, note: string): InvocationError =>
+  new InvocationError({
+    code: failed.code,
+    detail: `${failed.detail}. ${note}`,
+    ...whenPresentMap("reply", failed.reply, (reply) => ({
+      ...reply,
+      content: [...reply.content, { type: "text" as const, text: note }]
+    }))
   })
 
 /** What a call can fail with before `asCallFailure` tells it the way callers read it. */
@@ -273,10 +293,7 @@ export const toolMethods = (access: ConnectionAccess) =>
                 Effect.mapError((failed) =>
                   called.declined.length === 0 || failed._tag !== "InvocationError"
                     ? failed
-                    : new InvocationError({
-                        code: failed.code,
-                        detail: `${failed.detail}. ${declinedInputNote(called.declined)}`
-                      })
+                    : withNote(failed, declinedInputNote(called.declined))
                 ),
                 Effect.catchTag("InvocationError", (failed) =>
                   Effect.flatMap(orGone(failed, call.tool, integration, connection, credential), Effect.fail)
@@ -306,7 +323,18 @@ export const toolMethods = (access: ConnectionAccess) =>
           })
 
         return yield* withCredential(integration, connection, run)
-      }).pipe(Effect.mapError(asCallFailure(tool)))
+      }).pipe(
+        Effect.catchTag("InvocationError", (failed) =>
+          failed.reply === undefined
+            ? Effect.fail(failed)
+            : Effect.succeed<ToolExecution>({
+                kind: "refused",
+                error: fromInvocationError(failed, tool),
+                reply: failed.reply
+              })
+        ),
+        Effect.mapError(asCallFailure(tool))
+      )
     })
 
     return { toolSummaries, offeredToolSummaries, listTools, describeTool, describeTools, execute }

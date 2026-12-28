@@ -3,18 +3,21 @@ import type { HttpClient } from "effect/http"
 import {
   Alias,
   aliasForConnection,
-  ConnectionName,
   connectionRefOf,
   IntegrationSlug,
   InvalidInput,
   NotFound,
+  onlyAccount,
+  privateAccount,
   ToolName,
+  userOwner,
   whenPresent,
   whenPresentMap,
   type CryptoServices
 } from "@integragents/contracts"
 import type {
   ApprovalId,
+  ConnectionName,
   ConnectionOwner,
   IntegrationError,
   IntegrationValidationFinding,
@@ -22,6 +25,7 @@ import type {
   PendingApproval,
   Profile,
   ProfileId,
+  SubjectId,
   TenantId
 } from "@integragents/contracts"
 import {
@@ -118,36 +122,34 @@ const selectAuthMethod = (
   return methods.find((method) => method.kind === "oauth") ?? methods[0]
 }
 
-const defaultConnection = ConnectionName.make("default")
-
 /** Who connects a service: a tenant, through the app of one of its profiles unless a person does it in the dashboard. */
 export interface Provisioner {
   readonly tenantId: TenantId
   readonly profileId: ProfileId | undefined
+  /** The person connecting it, whose own account it is unless it is shared. */
+  readonly subject: SubjectId | undefined
 }
 
 /** Registers an integration. One that needs no credential is connected already, and its tools join the profile asking for it. */
 export const discoverIntegration = Effect.fn("Gateway.discover")(function* (
   { tenantId, profileId }: Provisioner,
   url: string,
-  options: { readonly connection?: ConnectionName; readonly slug?: IntegrationSlug; readonly name?: string }
+  options: { readonly slug?: IntegrationSlug; readonly name?: string }
 ) {
   const store = yield* GatewayStoreService
   const integrations = yield* Integrations
-  const connection = options.connection ?? defaultConnection
-  const before = yield* capture(integrations.listConnections())
+  const before = yield* capture(integrations.listConnections({ owner: "org" }))
   const discovery = yield* provisionIntegration(url, options)
-  const existed = before.some(
-    (entry) => entry.owner === "org" && entry.integration === discovery.integration.slug && entry.name === connection
-  )
+  const existed = before.some((entry) => entry.integration === discovery.integration.slug && entry.name === onlyAccount)
   if (discovery.tools.length > 0 && !existed) {
     yield* capture(
       includeConnectionTools({
         store,
         integrations,
         tenantId,
+        owner: "org",
         integration: discovery.integration.slug,
-        connection,
+        connection: onlyAccount,
         requestedBy: profileId
       })
     )
@@ -155,20 +157,56 @@ export const discoverIntegration = Effect.fn("Gateway.discover")(function* (
   return discovery
 })
 
-const orgConnectionExists = Effect.fn("Gateway.orgConnectionExists")(function* (
+export interface Account {
+  readonly owner: ConnectionOwner
+  readonly name: ConnectionName
+}
+
+interface RequestedAccount {
+  readonly connection?: ConnectionName | undefined
+  readonly shared?: boolean | undefined
+}
+
+const accountExists = Effect.fn("Gateway.accountExists")(function* (
   integration: IntegrationSlug,
-  name: ConnectionName
+  { owner, name }: Account
 ) {
   const integrations = yield* Integrations
-  const held = yield* capture(integrations.listConnections({ integration, owner: "org" }))
+  const held = yield* capture(integrations.listConnections({ integration, owner }))
   return held.some((entry) => entry.name === name)
 })
 
+/** The account a request connects: the caller's own, unless it asks for one everybody shares. */
+export const accountOf = Effect.fn("Gateway.accountOf")(function* (
+  integration: IntegrationSlug,
+  subject: SubjectId | undefined,
+  { connection, shared }: RequestedAccount
+): Effect.fn.Return<Account, InvalidInput, Integrations> {
+  if (shared !== true) {
+    if (subject !== undefined) return { owner: userOwner(subject), name: connection ?? privateAccount }
+    return yield* new InvalidInput({
+      field: "shared",
+      problem:
+        "this credential acts for no person, so it can only connect accounts everybody shares; ask for a shared one, and name it"
+    })
+  }
+  if (connection === undefined) {
+    return yield* new InvalidInput({ field: "connection", problem: "a shared account needs a name, such as team" })
+  }
+  const account: Account = { owner: "org", name: connection }
+  if (connection === onlyAccount && !(yield* accountExists(integration, account))) {
+    return yield* new InvalidInput({
+      field: "connection",
+      problem: `${onlyAccount} is what the gateway calls the only account of a service without a login; name this one, such as team`
+    })
+  }
+  return account
+})
+
 export const connectWithCredentials = Effect.fn("Gateway.connect")(function* (
-  { tenantId, profileId }: Provisioner,
-  body: {
+  { tenantId, profileId, subject }: Provisioner,
+  body: RequestedAccount & {
     readonly integration: string
-    readonly connection?: ConnectionName | undefined
     readonly template?: string | undefined
     readonly values?: Readonly<Record<string, string>> | undefined
   }
@@ -199,11 +237,13 @@ export const connectWithCredentials = Effect.fn("Gateway.connect")(function* (
       problem: `${integration.slug} needs a credential for ${method.template}; pass it as values.token`
     })
   }
-  const name = body.connection ?? defaultConnection
-  const fresh = !(yield* orgConnectionExists(slug, name))
+  const account: Account =
+    method.kind === "none" ? { owner: "org", name: onlyAccount } : yield* accountOf(slug, subject, body)
+  const { owner, name } = account
+  const fresh = !(yield* accountExists(slug, account))
   const connection = yield* capture(
     integrations.createConnection({
-      owner: "org",
+      owner,
       integration: slug,
       name,
       template: AuthTemplateSlug.make(method.template),
@@ -220,21 +260,21 @@ export const connectWithCredentials = Effect.fn("Gateway.connect")(function* (
         store,
         integrations,
         tenantId,
+        owner,
         integration: slug,
         connection: connection.name,
         requestedBy: profileId
       })
     )
   }
-  const tools = yield* capture(integrations.toolSummaries({ integration: slug, connection: connection.name }))
+  const tools = yield* capture(integrations.toolSummaries({ integration: slug, owner, connection: connection.name }))
   return { connection, tools }
 })
 
 export const startOAuthConnection = Effect.fn("Gateway.startOAuth")(function* (
-  { tenantId, profileId }: Provisioner,
-  body: {
+  { tenantId, profileId, subject }: Provisioner,
+  body: RequestedAccount & {
     readonly integration: string
-    readonly connection?: ConnectionName | undefined
     readonly template?: string | undefined
     readonly clientId?: string | undefined
     readonly clientSecret?: string | undefined
@@ -257,15 +297,16 @@ export const startOAuthConnection = Effect.fn("Gateway.startOAuth")(function* (
         .map((candidate) => candidate.template)
     })
   }
-  const connection = body.connection ?? defaultConnection
+  const account = yield* accountOf(integration.slug, subject, body)
   return yield* oauth
     .start({
       integration: integration.slug,
-      connection,
+      connection: account.name,
       authMethod: method,
       bindingTenant: tenantId,
       ...whenPresent("requestedBy", profileId),
-      newConnection: !(yield* orgConnectionExists(integration.slug, connection)),
+      ...whenPresent("subject", account.owner === "org" ? undefined : subject),
+      newConnection: !(yield* accountExists(integration.slug, account)),
       ...whenPresent("clientId", body.clientId),
       ...whenPresent("clientSecret", body.clientSecret),
       ...whenPresentMap("timeoutMs", body.timeoutSeconds, (seconds) => Math.max(1, seconds) * 1000)
@@ -326,7 +367,7 @@ const validateGatewayNode = Effect.fn("Gateway.validateGatewayNode")(function* (
       : {
           severity: "error",
           check: "structural",
-          message: `Alias "${source.alias}" must be lowercase letters, digits, and underscores`
+          message: `Alias "${source.alias}" must be lowercase letters, digits, hyphens and underscores`
         }
   )
 

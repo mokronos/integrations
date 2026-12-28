@@ -22,12 +22,11 @@ export const offsetFlag = () =>
     Flag.withDescription("Skip this many rows. Listings are ordered, so a window is stable")
   )
 
-export const connectionFlag = () =>
-  Flag.String("connection").pipe(
-    Flag.withSchema(ConnectionName),
-    Flag.withDefault(ConnectionName.make("default")),
-    Flag.withDescription("Connection name (default: default)")
-  )
+export const connectionFlag = (description: string) =>
+  Flag.String("connection").pipe(Flag.withSchema(ConnectionName), Flag.optional, Flag.withDescription(description))
+
+export const sharedFlag = (description: string) =>
+  Flag.Boolean("shared").pipe(Flag.withDefault(false), Flag.withDescription(description))
 
 export const window = (limit: Option.Option<number>, offset: Option.Option<number>): Window => ({
   limit: Option.getOrUndefined(limit),

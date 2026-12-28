@@ -10,9 +10,16 @@ import { whenPresent } from "@integragents/contracts"
 import { isJsonObject, type Json, type JsonObject } from "@integragents/contracts"
 import {
   BlobResourceContents,
+  FilledPrompt,
   InputRequests,
   McpEra,
+  PromptEntry,
+  PromptLinkBlock,
+  PromptMediaBlock,
+  PromptResourceBlock,
+  PromptTextBlock,
   ResourceEntry,
+  ResourceTemplateEntry,
   SkillEntry,
   TextResourceContents,
   ToolIcon,
@@ -59,13 +66,26 @@ const decodeTools = Schema.decodeUnknownEffect(Schema.Array(McpToolDefinition))
 
 const decodeResources = Schema.decodeUnknownEffect(Schema.Array(ResourceEntry.pipe(Schema.encodeKeys(wireMeta))))
 const decodeSkills = Schema.decodeUnknownEffect(Schema.Array(SkillEntry.pipe(Schema.encodeKeys(wireMeta))))
-const decodeContents = Schema.decodeUnknownEffect(
-  Schema.Array(
-    Schema.Union([
-      TextResourceContents.pipe(Schema.encodeKeys(wireMeta)),
-      BlobResourceContents.pipe(Schema.encodeKeys(wireMeta))
-    ])
-  )
+const decodeTemplates = Schema.decodeUnknownEffect(
+  Schema.Array(ResourceTemplateEntry.pipe(Schema.encodeKeys(wireMeta)))
+)
+const WireContents = Schema.Union([
+  TextResourceContents.pipe(Schema.encodeKeys(wireMeta)),
+  BlobResourceContents.pipe(Schema.encodeKeys(wireMeta))
+])
+const decodeContents = Schema.decodeUnknownEffect(Schema.Array(WireContents))
+const decodePrompts = Schema.decodeUnknownEffect(Schema.Array(PromptEntry.pipe(Schema.encodeKeys(wireMeta))))
+const WireBlock = Schema.Union([
+  PromptTextBlock.pipe(Schema.encodeKeys(wireMeta)),
+  PromptMediaBlock.pipe(Schema.encodeKeys(wireMeta)),
+  Schema.Struct({ ...PromptResourceBlock.fields, resource: WireContents }).pipe(Schema.encodeKeys(wireMeta)),
+  PromptLinkBlock.pipe(Schema.encodeKeys(wireMeta))
+])
+const decodeFilledPrompt = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    ...FilledPrompt.fields,
+    messages: Schema.Array(Schema.Struct({ role: Schema.Literals(["user", "assistant"]), content: WireBlock }))
+  }).pipe(Schema.encodeKeys(wireMeta))
 )
 
 const unreadable = (endpoint: string, detail: string) => (cause: Schema.SchemaError) =>
@@ -75,6 +95,8 @@ const decodeJson = Schema.decodeUnknownEffect(Schema.Json)
 export interface McpToolListing {
   readonly tools: ReadonlyArray<McpToolDefinition>
   readonly era: McpEra
+  /** What the server tells its clients about using it; empty when it says nothing. */
+  readonly instructions: string
   /** How long the server said its list stays fresh; 2025-era servers say nothing. */
   readonly ttlMs: Option.Option<number>
   /**
@@ -122,6 +144,19 @@ const decodeEra = (endpoint: string, client: Client) =>
     Effect.mapError(unreadable(endpoint, "the session negotiated no protocol era"))
   )
 
+/** How far a running call has come, as its server reports it. */
+export interface CallProgress {
+  readonly progress: number
+  readonly total?: number | undefined
+  readonly message?: string | undefined
+}
+
+/** Who hears of a tool call's progress; nobody unless its caller asked to. */
+export const ProgressListener = Context.Reference<((progress: CallProgress) => void) | undefined>(
+  "@integragents/integrations/ProgressListener",
+  { defaultValue: () => undefined }
+)
+
 /** How long a server may take, connecting included, to say what it serves: a profile's listing waits for the slowest. */
 const listTimeout = Duration.seconds(10)
 
@@ -149,6 +184,21 @@ export class McpClient extends Context.Service<
       server: McpServer,
       credential: Option.Option<McpCredential>
     ) => Effect.Effect<ReadonlyArray<ResourceEntry>, McpError>
+    /** The templates of the resources the server serves without listing each one. */
+    readonly listResourceTemplates: (
+      server: McpServer,
+      credential: Option.Option<McpCredential>
+    ) => Effect.Effect<ReadonlyArray<ResourceTemplateEntry>, McpError>
+    readonly listPrompts: (
+      server: McpServer,
+      credential: Option.Option<McpCredential>
+    ) => Effect.Effect<ReadonlyArray<PromptEntry>, McpError>
+    readonly getPrompt: (
+      server: McpServer,
+      credential: Option.Option<McpCredential>,
+      name: string,
+      input: Readonly<Record<string, string>>
+    ) => Effect.Effect<FilledPrompt, McpError>
     readonly readResource: (
       server: McpServer,
       credential: Option.Option<McpCredential>,
@@ -223,7 +273,7 @@ export class McpClient extends Context.Service<
                   )
                 )
               )
-              return { tools, era, ttlMs, eventTypes }
+              return { tools, era, instructions: session.client.getInstructions() ?? "", ttlMs, eventTypes }
             })
           )
       )
@@ -251,6 +301,71 @@ export class McpClient extends Context.Service<
         withinListTimeout("resources/list")
       )
 
+      const listResourceTemplates = Effect.fn("McpClient.listResourceTemplates")(
+        (server: McpServer, credential: Option.Option<McpCredential>) =>
+          sessions.withClient(server, credential, (session) =>
+            session
+              .run(async (open, signal) =>
+                open.getServerCapabilities()?.resources === undefined
+                  ? []
+                  : (await open.listResourceTemplates(undefined, { signal, cacheMode: "refresh" })).resourceTemplates
+              )
+              .pipe(
+                Effect.catchTag("SessionFailure", asMcpError(server.endpoint, Option.some("resources/templates/list"))),
+                Effect.flatMap((listed) =>
+                  decodeTemplates(listed).pipe(
+                    Effect.mapError(
+                      unreadable(server.endpoint, "resources/templates/list returned an unreadable template")
+                    )
+                  )
+                )
+              )
+          ),
+        withinListTimeout("resources/templates/list")
+      )
+
+      const listPrompts = Effect.fn("McpClient.listPrompts")(
+        (server: McpServer, credential: Option.Option<McpCredential>) =>
+          sessions.withClient(server, credential, (session) =>
+            session
+              .run(async (open, signal) =>
+                open.getServerCapabilities()?.prompts === undefined
+                  ? []
+                  : (await open.listPrompts(undefined, { signal, cacheMode: "refresh" })).prompts
+              )
+              .pipe(
+                Effect.catchTag("SessionFailure", asMcpError(server.endpoint, Option.some("prompts/list"))),
+                Effect.flatMap((listed) =>
+                  decodePrompts(listed).pipe(
+                    Effect.mapError(unreadable(server.endpoint, "prompts/list returned an unreadable prompt"))
+                  )
+                )
+              )
+          ),
+        withinListTimeout("prompts/list")
+      )
+
+      const getPrompt = Effect.fn("McpClient.getPrompt")(
+        (
+          server: McpServer,
+          credential: Option.Option<McpCredential>,
+          name: string,
+          input: Readonly<Record<string, string>>
+        ) =>
+          sessions.withClient(server, credential, (session) =>
+            session
+              .run((open, signal) => open.getPrompt({ name, arguments: { ...input } }, { signal }))
+              .pipe(
+                Effect.catchTag("SessionFailure", asMcpError(server.endpoint, Option.some(`prompts/get ${name}`))),
+                Effect.flatMap((filled) =>
+                  decodeFilledPrompt(filled).pipe(
+                    Effect.mapError(unreadable(server.endpoint, `prompts/get ${name} returned an unreadable prompt`))
+                  )
+                )
+              )
+          )
+      )
+
       const readResource = Effect.fn("McpClient.readResource")(
         (server: McpServer, credential: Option.Option<McpCredential>, uri: string) =>
           sessions.withClient(server, credential, (session) =>
@@ -275,33 +390,40 @@ export class McpClient extends Context.Service<
           input: Json,
           answer?: InputAnswer
         ) =>
-          sessions.withClient(server, credential, (session) =>
-            session
-              .run((open, signal) =>
-                open.callTool(
-                  {
-                    name: tool,
-                    ...whenPresent("arguments", callArguments(input)),
-                    ...whenPresent("inputResponses", answer?.inputResponses),
-                    ...whenPresent("requestState", answer?.requestState)
-                  },
-                  { allowInputRequired: true, signal }
-                )
-              )
-              .pipe(
-                Effect.catchTag("SessionFailure", (failed) =>
-                  Option.match(failed.refusal, {
-                    onSome: (message) => Effect.succeed(refusalResult(message)),
-                    onNone: () => asMcpError(server.endpoint, Option.some(`tools/call ${tool}`))(failed)
-                  })
-                ),
-                Effect.flatMap((result) =>
-                  decodeJson(result).pipe(
-                    Effect.mapError(unreadable(server.endpoint, `tools/call ${tool} returned a non-JSON result`))
+          Effect.flatMap(ProgressListener, (onprogress) =>
+            sessions.withClient(server, credential, (session) =>
+              session
+                .run((open, signal) =>
+                  open.callTool(
+                    {
+                      name: tool,
+                      ...whenPresent("arguments", callArguments(input)),
+                      ...whenPresent("inputResponses", answer?.inputResponses),
+                      ...whenPresent("requestState", answer?.requestState)
+                    },
+                    {
+                      allowInputRequired: true,
+                      signal,
+                      ...whenPresent("onprogress", onprogress),
+                      resetTimeoutOnProgress: onprogress !== undefined
+                    }
                   )
-                ),
-                Effect.map((result) => callResultOf(result, session.declined))
-              )
+                )
+                .pipe(
+                  Effect.catchTag("SessionFailure", (failed) =>
+                    Option.match(failed.refusal, {
+                      onSome: (message) => Effect.succeed(refusalResult(message)),
+                      onNone: () => asMcpError(server.endpoint, Option.some(`tools/call ${tool}`))(failed)
+                    })
+                  ),
+                  Effect.flatMap((result) =>
+                    decodeJson(result).pipe(
+                      Effect.mapError(unreadable(server.endpoint, `tools/call ${tool} returned a non-JSON result`))
+                    )
+                  ),
+                  Effect.map((result) => callResultOf(result, session.declined))
+                )
+            )
           )
       )
 
@@ -368,7 +490,10 @@ export class McpClient extends Context.Service<
         probe,
         listTools,
         listResources,
+        listResourceTemplates,
         readResource,
+        listPrompts,
+        getPrompt,
         listSkills,
         getSkill,
         pollEvents: pollEventsFn,

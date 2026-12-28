@@ -99,6 +99,7 @@ export const settleApproved = (
     status: "approved",
     result: outcome.status === "succeeded" ? outcome.result : null,
     ...whenPresent("attachments", outcome.status === "succeeded" ? outcome.attachments : undefined),
+    ...whenPresent("reply", outcome.status === "input-required" ? undefined : outcome.reply),
     error: outcome.status === "failed" ? outcome.message : null,
     ...whenPresent("failure", outcome.status === "failed" ? outcome.error : undefined),
     ...whenPresent(

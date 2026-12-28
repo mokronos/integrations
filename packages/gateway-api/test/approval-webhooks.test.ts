@@ -76,7 +76,7 @@ describe("approval webhooks", () => {
       const client = yield* mcpClient(handle, key.secret)
 
       const answer = yield* Effect.promise(() =>
-        client.callTool({ name: "user___sebastian___gmail___work__sendEmail", arguments: { to: "a@b.c" } })
+        client.callTool({ name: "user__sebastian__gmail__work__sendEmail", arguments: { to: "a@b.c" } })
       )
       yield* Effect.promise(() => destination.arrived)
 

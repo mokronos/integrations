@@ -172,7 +172,7 @@ const gateway = Effect.fnUntraced(function* (servers: Readonly<Record<string, Be
   return { list, asked, cancelled, settled, unlisted, claims }
 })
 
-const aliasOf = (slug: string) => `org___${slug}___default`
+const aliasOf = (slug: string) => `${slug}`
 
 /** What was listed, once the clock has moved exactly this far. */
 const answered = <A, E>(request: Fiber.Fiber<A, E>) =>

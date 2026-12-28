@@ -3,17 +3,29 @@ import { Base64 } from "effect/encoding"
 import {
   aliasForConnection,
   blobResourceUri,
+  connectionFor,
   connectionOwner,
+  connectionResourceTemplate,
   connectionResourceUri,
   connectionSkillUri,
   isDelegationTemplate,
   NotFound,
   parseResourceUri,
-  skillResourceScheme
+  skillResourceScheme,
+  userOwner
 } from "@integragents/contracts"
-import type { Alias, BlobId, IntegrationError, Profile, ResourceContents, ResourceEntry } from "@integragents/contracts"
+import type {
+  Alias,
+  BlobId,
+  IntegrationError,
+  Profile,
+  ResourceContents,
+  ResourceEntry,
+  ResourceTemplateEntry,
+  SubjectId
+} from "@integragents/contracts"
 import { BlobStore, Integrations } from "@integragents/integrations"
-import type { ConnectionReference } from "@integragents/integrations"
+import type { ConnectionReference, IntegrationFailure } from "@integragents/integrations"
 import { GatewayStoreService } from "@integragents/gateway-core"
 import { capture } from "./observability.ts"
 import { asCallerFailure } from "./operations.ts"
@@ -26,27 +38,62 @@ export interface ProfileConnection {
   readonly reference: ConnectionReference
 }
 
-/**
- * The connections a profile has a tool on. A delegation template names no
- * person's connection until a call does, so it has no resources of its own.
- */
-export const profileConnections = Effect.fnUntraced(function* (profile: Profile) {
+/** A profile, and the person whose own connections it reaches; only shared ones when it acts for nobody. */
+export interface Reach {
+  readonly profile: Profile
+  readonly subject: SubjectId | undefined
+}
+
+/** The connections a profile has a tool on, but for those of a person who has not connected them. */
+export const profileConnections = Effect.fnUntraced(function* ({ profile, subject }: Reach) {
   const store = yield* GatewayStoreService
+  const integrations = yield* Integrations
   const held = yield* capture(store.listHeldConnections(profile.id))
-  return held
-    .filter((connection) => !isDelegationTemplate(connection))
-    .map((connection): ProfileConnection => ({
-      alias: aliasForConnection(connection),
-      reference: {
-        owner: connectionOwner(connection),
-        integration: connection.integration,
-        name: connection.name
-      }
-    }))
+  const own =
+    held.some(isDelegationTemplate) && subject !== undefined
+      ? yield* capture(integrations.listConnections({ owner: userOwner(subject) }))
+      : []
+  return held.flatMap((entry): ReadonlyArray<ProfileConnection> => {
+    const connection = connectionFor(entry, subject)
+    if (connection === undefined) return []
+    const { integration, name } = connection
+    const connected =
+      !isDelegationTemplate(entry) || own.some((mine) => mine.integration === integration && mine.name === name)
+    return connected
+      ? [{ alias: aliasForConnection(entry), reference: { owner: connectionOwner(connection), integration, name } }]
+      : []
+  })
 })
 
+/**
+ * What each connection lists, all in one. A connection that cannot be listed
+ * leaves its entries out rather than failing the rest.
+ */
+export const listedByEach = <A>(
+  connections: ReadonlyArray<ProfileConnection>,
+  list: (reference: ConnectionReference) => Effect.Effect<ReadonlyArray<A>, IntegrationFailure>,
+  addressed: (alias: Alias, entry: A) => A
+): Effect.Effect<ReadonlyArray<A>, never, GatewayOperationServices> =>
+  Effect.map(
+    Effect.forEach(
+      connections,
+      ({ alias, reference }) =>
+        asCallerFailure(list(reference), reference.integration).pipe(
+          Effect.map((entries) => entries.map((entry) => addressed(alias, entry))),
+          Effect.catch((failure) =>
+            Effect.logWarning("A connection could not be listed", failure).pipe(
+              Effect.annotateLogs({ alias }),
+              Effect.as([])
+            )
+          )
+        ),
+      { concurrency: 4 }
+    ),
+    (listed) => listed.flat()
+  )
+
 /** A skill's files keep the address its skill listing gives them; everything else goes under the connection. */
-const gatewayUriOf = (alias: Alias, uri: string): string =>
+export const gatewayUriOf = (alias: Alias, uri: string): string =>
   uri.startsWith(skillResourceScheme) ? connectionSkillUri(alias, uri) : connectionResourceUri(alias, uri)
 
 const addressed = (alias: Alias, resource: ResourceEntry): ResourceEntry => ({
@@ -61,32 +108,23 @@ const addressedContents = (alias: Alias, contents: ResourceContents): ResourceCo
 
 type ResourceOperation<A> = Effect.Effect<A, IntegrationError, GatewayOperationServices>
 
-/**
- * What every connection the profile reaches lists, under the gateway's own
- * URIs. A connection that cannot be listed leaves its resources out rather
- * than failing the rest.
- */
+/** What every connection the profile reaches lists, under the gateway's own URIs. */
 export const listProfileResources = (
   connections: ReadonlyArray<ProfileConnection>
 ): ResourceOperation<ReadonlyArray<ResourceEntry>> =>
-  Effect.gen(function* () {
-    const integrations = yield* Integrations
-    const listed = yield* Effect.forEach(
-      connections,
-      (connection) =>
-        asCallerFailure(integrations.listResources(connection.reference), connection.reference.integration).pipe(
-          Effect.map((resources) => resources.map((resource) => addressed(connection.alias, resource))),
-          Effect.catch((failure) =>
-            Effect.logWarning("Resources of a connection could not be listed", failure).pipe(
-              Effect.annotateLogs({ alias: connection.alias }),
-              Effect.as([])
-            )
-          )
-        ),
-      { concurrency: 4 }
-    )
-    return listed.flat()
-  })
+  Effect.flatMap(Integrations, (integrations) => listedByEach(connections, integrations.listResources, addressed))
+
+export const listProfileResourceTemplates = (
+  connections: ReadonlyArray<ProfileConnection>
+): ResourceOperation<ReadonlyArray<ResourceTemplateEntry>> =>
+  Effect.flatMap(Integrations, (integrations) =>
+    listedByEach(connections, integrations.listResourceTemplates, (alias, template) => ({
+      ...template,
+      uriTemplate: template.uriTemplate.startsWith(skillResourceScheme)
+        ? connectionSkillUri(alias, template.uriTemplate)
+        : connectionResourceTemplate(alias, template.uriTemplate)
+    }))
+  )
 
 const readBlob = (uri: string, id: BlobId): ResourceOperation<ReadonlyArray<ResourceContents>> =>
   Effect.gen(function* () {

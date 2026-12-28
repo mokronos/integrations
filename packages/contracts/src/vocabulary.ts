@@ -1,9 +1,6 @@
 import { Schema } from "effect"
 
-/**
- * Separators are single and internal. Alias segments are joined by a run of
- * three underscores, so parts must never be able to grow a run that long.
- */
+/** Separators are single and internal: two underscores join the parts of an alias, so no part may hold two. */
 const Slug = Schema.String.check(
   Schema.isPattern(/^[a-z0-9]+(?:[_-][a-z0-9]+)*$/, {
     message: "use lowercase letters and digits, with single - or _ between them"
@@ -16,6 +13,11 @@ export type IntegrationSlug = typeof IntegrationSlug.Type
 export const ConnectionName = Slug.pipe(Schema.brand("ConnectionName"))
 export type ConnectionName = typeof ConnectionName.Type
 
+/** The only account of a service without a login, which everyone uses. Its alias leaves it out. */
+export const onlyAccount = ConnectionName.make("default")
+/** The account of a person who has one and gave it no name. */
+export const privateAccount = ConnectionName.make("private")
+
 export const ToolName = Schema.String.check(Schema.isMinLength(1)).pipe(Schema.brand("ToolName"))
 export type ToolName = typeof ToolName.Type
 
@@ -26,8 +28,8 @@ export const ConnectionOwner = Schema.Union([
 ])
 export type ConnectionOwner = typeof ConnectionOwner.Type
 
-/** Aliases address tools in generated code, so they stay valid JS identifiers. */
-export const Alias = Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_]*$/)).pipe(Schema.brand("Alias"))
+/** Aliases begin the names of MCP tools, so they stay within the characters every model provider takes. */
+export const Alias = Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9_-]*$/)).pipe(Schema.brand("Alias"))
 export type Alias = typeof Alias.Type
 
 /** What a call is once it stopped waiting for a decision. */

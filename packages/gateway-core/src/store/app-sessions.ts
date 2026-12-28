@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import { AppContext, AppMessage, AppSessionId, Alias, ProfileId, TenantId, ToolName } from "../domain.ts"
+import { AppContext, AppMessage, AppSessionId, Alias, ProfileId, SubjectId, TenantId, ToolName } from "../domain.ts"
 import type { AppSession, Caller, JsonEncodable } from "../domain.ts"
 import { CallerColumns, callerArgs, callerOf, Millis } from "./columns.ts"
 import { now, operation } from "./sql.ts"
@@ -12,6 +12,7 @@ export interface AppSessionStore {
     readonly tenantId: TenantId
     readonly profileId: ProfileId
     readonly caller: Caller
+    readonly subject: SubjectId | undefined
     readonly alias: string
     readonly tool: ToolName
     readonly arguments: typeof Schema.Json.Type
@@ -19,11 +20,14 @@ export interface AppSessionStore {
     readonly resourceUri: string
     readonly expiresAt: Date
   }): Effect.Effect<void, GatewayStoreError>
-  /** The session and the caller that made the call; nothing once it expired. */
+  /** The session, the caller that made the call and the person it acted for; nothing once it expired. */
   getAppSession(
     tenantId: TenantId,
     id: AppSessionId
-  ): Effect.Effect<{ readonly session: AppSession; readonly caller: Caller } | undefined, GatewayStoreError>
+  ): Effect.Effect<
+    { readonly session: AppSession; readonly caller: Caller; readonly subject: SubjectId | undefined } | undefined,
+    GatewayStoreError
+  >
   setAppContext(tenantId: TenantId, id: AppSessionId, context: AppContext): Effect.Effect<void, GatewayStoreError>
   addAppMessage(tenantId: TenantId, id: AppSessionId, message: AppMessage): Effect.Effect<void, GatewayStoreError>
   expireAppSessions(now: Date): Effect.Effect<number, GatewayStoreError>
@@ -38,6 +42,7 @@ const AppSessionRow = Schema.Struct({
   tenant_id: TenantId,
   profile_id: ProfileId,
   ...CallerColumns,
+  subject_id: Schema.NullOr(SubjectId),
   alias: Alias,
   tool: ToolName,
   arguments: Schema.String,
@@ -59,13 +64,14 @@ export const appSessionStore = (db: StoreQueries): AppSessionStore => {
           yield* db.run(
             `INSERT INTO gateway_app_session
                (id, tenant_id, profile_id, api_key_id, oauth_grant_id, oauth_application_id, credential_name, agent,
-                alias, tool, arguments, result, resource_uri, context, messages, created_at, expires_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)`,
+                subject_id, alias, tool, arguments, result, resource_uri, context, messages, created_at, expires_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)`,
             [
               input.id,
               input.tenantId,
               input.profileId,
               ...callerArgs(input.caller),
+              input.subject ?? null,
               input.alias,
               input.tool,
               sealedJson(input.arguments),
@@ -101,7 +107,7 @@ export const appSessionStore = (db: StoreQueries): AppSessionStore => {
             context: row.context === null ? null : yield* db.openJson(StoredContext, row.context),
             messages: row.messages === null ? [] : yield* db.openJson(StoredMessages, row.messages)
           }
-          return { session, caller: callerOf(row) }
+          return { session, caller: callerOf(row), subject: row.subject_id ?? undefined }
         })
       ),
 

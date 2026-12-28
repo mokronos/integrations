@@ -244,7 +244,7 @@ describe("relaying an upstream server's input requests", () => {
         const result = yield* Effect.promise(() => client.callTool({ name: tool, arguments: { who: "w" } }))
 
         expect(mcpText(result)).toContain("hello Ada")
-        expect(asked).toEqual([expect.stringContaining("Approve org___greeter___default.greet?"), "Your name?"])
+        expect(asked).toEqual([expect.stringContaining("Approve greeter.greet?"), "Your name?"])
         expect(upstream.runs).toEqual([{ who: "w" }, { who: "w" }])
         const audit = yield* store.listAudit(defaultTenantId, {})
         expect(audit.filter((record) => record.outcome === "succeeded").map((record) => record.approval)).toEqual([

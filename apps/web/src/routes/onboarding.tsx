@@ -2,7 +2,7 @@ import { useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router"
 import { ArrowLeft, ArrowRight, Check, CheckCircle2, Plug, ShieldCheck } from "lucide-react"
 import { Option, Schema } from "effect"
-import { whenPresent } from "@integragents/contracts"
+import { profileConnectionRef, whenPresent } from "@integragents/contracts"
 
 import { useSession } from "@/components/auth-gate"
 import { ConnectTabs } from "@/components/profiles/connect-tabs"
@@ -26,6 +26,7 @@ import {
   useInvalidate,
   useMutation,
   useOAuthGrants,
+  useOwnOwner,
   useProfiles,
   useQuery
 } from "@/lib/queries"
@@ -46,6 +47,7 @@ export function OnboardingRoute() {
   const navigate = useNavigate()
   const session = useSession()
   const integrations = useIntegrations()
+  const ownOwner = useOwnOwner()
   const profiles = useProfiles()
   const urls = useGatewayUrls()
   const step = Option.getOrElse(Schema.decodeUnknownOption(Step)(params.get("step")), () => "connect")
@@ -144,7 +146,7 @@ export function OnboardingRoute() {
                       <ConnectDialog integration={integration} />
                     </div>
                     {integration.connections
-                      .filter((entry) => entry.owner === "org")
+                      .filter((entry) => entry.owner === "org" || entry.owner === ownOwner)
                       .map((entry) => (
                         <button
                           key={entry.address}
@@ -360,7 +362,7 @@ function AccessStep({
         name: name.trim(),
         capabilities: connects ? ["provision_connections"] : [],
         tools: selected.map((tool) => ({
-          connection: { owner: "org", integration: connection.integration, name: connection.name },
+          connection: profileConnectionRef(connection.owner, connection.integration, connection.name),
           tool: tool.name,
           decision: reviewAll ? "require_approval" : tool.defaultDecision
         }))

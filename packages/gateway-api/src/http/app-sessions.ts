@@ -1,11 +1,11 @@
 import { Cause, DateTime, Duration, Effect, Option } from "effect"
 import {
   asJson,
+  connectionFor,
   connectionResourceUri,
   declaredUi,
   describeError,
   Forbidden,
-  isDelegationTemplate,
   NotFound,
   ToolName,
   whenPresent
@@ -19,6 +19,7 @@ import type {
   Json,
   Profile,
   ResourceContents,
+  SubjectId,
   ToolUi
 } from "@integragents/contracts"
 import { Integrations } from "@integragents/integrations"
@@ -30,6 +31,7 @@ import {
   newAppSessionId
 } from "@integragents/gateway-core"
 import type { CallOrigin } from "@integragents/gateway-core"
+import type { ProfileCaller } from "./identity.ts"
 import { outcomeResult } from "./mcp-results.ts"
 import { capture, undeclaredFailure } from "./observability.ts"
 import { invokeDependencies } from "./operations.ts"
@@ -41,13 +43,19 @@ import { GatewayConfig } from "./services.ts"
 const appSessionLifetime = Duration.hours(24)
 
 /** The tool's MCP App as this profile reaches it; nothing for a tool without one. */
-const toolUiFor = Effect.fnUntraced(function* (profile: Profile, alias: string, tool: ToolName) {
+const toolUiFor = Effect.fnUntraced(function* (
+  profile: Profile,
+  subject: SubjectId | undefined,
+  alias: string,
+  tool: ToolName
+) {
   const store = yield* GatewayStoreService
   const integrations = yield* Integrations
   const enabled = yield* capture(listEffectiveTools(store, profile.id, { tool }))
   const entry = enabled.find((candidate) => candidate.alias === alias && candidate.tool === tool)
-  if (entry === undefined || isDelegationTemplate(entry.connection)) return undefined
-  const described = yield* integrations.describeTool(boundToolAddress(entry.connection, tool)).pipe(Effect.option)
+  const connection = entry === undefined ? undefined : connectionFor(entry.connection, subject)
+  if (connection === undefined) return undefined
+  const described = yield* integrations.describeTool(boundToolAddress(connection, tool)).pipe(Effect.option)
   const declared = declaredUi(Option.getOrUndefined(described)?.meta)
   return declared === undefined
     ? undefined
@@ -66,14 +74,13 @@ const pageUrl = (id: AppSessionId) =>
  * session cannot be kept.
  */
 export const withAppSession = (
-  profile: Profile,
-  origin: CallOrigin,
+  { profile, origin, subject }: ProfileCaller,
   call: { readonly alias: string; readonly tool: ToolName; readonly arguments: Json },
   outcome: InvocationOutcome
 ) =>
   Effect.gen(function* () {
     if (outcome.status !== "succeeded") return outcome
-    const ui: ToolUi | undefined = yield* toolUiFor(profile, call.alias, call.tool)
+    const ui: ToolUi | undefined = yield* toolUiFor(profile, subject, call.alias, call.tool)
     if (ui === undefined) return outcome
     const store = yield* GatewayStoreService
     const id = yield* newAppSessionId
@@ -85,6 +92,7 @@ export const withAppSession = (
         tenantId: profile.tenantId,
         profileId: profile.id,
         caller: origin.caller,
+        subject,
         alias: call.alias,
         tool: call.tool,
         arguments: call.arguments,
@@ -124,7 +132,7 @@ const viewResult = (alias: string, outcome: InvocationOutcome) => {
         asJson(errorResult("The tool asked for input the dashboard cannot relay; call it from the agent instead."))
       )
     case "failed":
-      return outcome.error === undefined
+      return outcome.error === undefined || outcome.reply !== undefined
         ? Effect.map(outcomeResult(alias, outcome), asJson)
         : Effect.succeed(asJson(errorResult(describeError(outcome.error))))
     default:
@@ -142,9 +150,9 @@ export const callFromApp = Effect.fnUntraced(function* (
   person: string,
   call: { readonly name: ToolName; readonly arguments: Json }
 ) {
-  const { session, caller, profile } = yield* sessionIn(tenantId, id)
+  const { session, caller, subject, profile } = yield* sessionIn(tenantId, id)
   const tool = call.name
-  const ui = yield* toolUiFor(profile, session.alias, tool)
+  const ui = yield* toolUiFor(profile, subject, session.alias, tool)
   if (ui?.visibility !== undefined && !ui.visibility.includes("app")) {
     return yield* new Forbidden({ code: "not-permitted" })
   }
@@ -158,7 +166,8 @@ export const callFromApp = Effect.fnUntraced(function* (
       origin,
       alias: session.alias,
       tool,
-      arguments: call.arguments
+      arguments: call.arguments,
+      ...whenPresent("subject", subject)
     })
   )
   return yield* viewResult(session.alias, outcome)
@@ -166,8 +175,10 @@ export const callFromApp = Effect.fnUntraced(function* (
 
 /** A resource the view read: a blob the gateway keeps, or what its own connection's server serves. */
 export const readFromApp = Effect.fnUntraced(function* (tenantId: Profile["tenantId"], id: AppSessionId, uri: string) {
-  const { session, profile } = yield* sessionIn(tenantId, id)
-  const own = (yield* profileConnections(profile)).filter((connection) => connection.alias === session.alias)
+  const { session, subject, profile } = yield* sessionIn(tenantId, id)
+  const own = (yield* profileConnections({ profile, subject })).filter(
+    (connection) => connection.alias === session.alias
+  )
   const contents: ReadonlyArray<ResourceContents> = yield* readProfileResource(own, uri)
   return contents
 })

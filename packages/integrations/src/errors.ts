@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import { OAuthFailed, OAuthFailureReason, serverHost, UpstreamFailure } from "@integragents/contracts"
+import { OAuthFailed, OAuthFailureReason, serverHost, ToolReply, UpstreamFailure } from "@integragents/contracts"
 
 export class StorageError extends Schema.TaggedError<StorageError>()("StorageError", {
   message: Schema.String,
@@ -37,7 +37,9 @@ export class InvocationError extends Schema.TaggedError<InvocationError>()("Invo
   /** The arguments an `unknown_argument`, `missing_argument` or `invalid_argument` failure is about. */
   arguments: Schema.optional(Schema.Array(Schema.String)),
   /** The upstream's JSON error body, when it is small enough to pass on whole. */
-  upstreamError: Schema.optional(Schema.Json)
+  upstreamError: Schema.optional(Schema.Json),
+  /** The whole answer of an MCP tool that reported its own failure. */
+  reply: Schema.optional(ToolReply)
 }) {
   override get message(): string {
     return `${this.code}: ${this.detail}`

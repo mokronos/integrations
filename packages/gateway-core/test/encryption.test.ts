@@ -170,7 +170,7 @@ describe("the encrypted store", () => {
       const argumentsValue = { to: "customer@example.com", subject: "Private" }
 
       const approval = yield* freezeCall(store, profile.id, {
-        alias: Alias.make("org___gmail___work"),
+        alias: Alias.make("shared__gmail__work"),
         arguments: argumentsValue
       })
 
@@ -181,7 +181,7 @@ describe("the encrypted store", () => {
       const metAgain = yield* store.findUncollectedApproval({
         tenantId: defaultTenantId,
         profileId: profile.id,
-        alias: Alias.make("org___gmail___work"),
+        alias: Alias.make("shared__gmail__work"),
         tool: ToolName.make("sendEmail"),
         arguments: argumentsValue
       })
@@ -195,7 +195,7 @@ describe("the encrypted store", () => {
       const { column, store } = yield* encryptedStore()
       const profile = yield* seedProfile(store)
       const id = yield* newApprovalId
-      yield* freezeCall(store, profile.id, { id, alias: Alias.make("org___gmail___work") })
+      yield* freezeCall(store, profile.id, { id, alias: Alias.make("shared__gmail__work") })
       yield* store.claimApproval({ tenantId: defaultTenantId, id, decidedBy: "sebastian" })
       yield* store.settleApproval({
         tenantId: defaultTenantId,

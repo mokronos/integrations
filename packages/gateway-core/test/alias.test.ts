@@ -9,6 +9,12 @@ const org = (integration: string, name: string): ConnectionRef => ({
   name: ConnectionName.make(name)
 })
 
+const own = (integration: string, name: string): ConnectionRef => ({
+  owner: "user",
+  integration: IntegrationSlug.make(integration),
+  name: ConnectionName.make(name)
+})
+
 const user = (subject: string, integration: string, name: string): ConnectionRef => ({
   owner: "user",
   subject: SubjectId.make(subject),
@@ -17,28 +23,28 @@ const user = (subject: string, integration: string, name: string): ConnectionRef
 })
 
 describe("naming a connection", () => {
-  test("reads as its parts, separated by the joiner", () => {
-    expect(String(aliasForConnection(org("linear", "work")))).toBe("org___linear___work")
-    expect(String(aliasForConnection(user("sebastian", "linear", "work")))).toBe("user___sebastian___linear___work")
+  test("is the bare service for its only account", () => {
+    expect(String(aliasForConnection(org("mcp_linear_app", "default")))).toBe("mcp_linear_app")
   })
 
-  test("carries an underscore inside a part through as itself", () => {
-    expect(String(aliasForConnection(org("mcp_linear_app", "default")))).toBe("org___mcp_linear_app___default")
+  test("marks a shared account and leaves the caller's own unmarked", () => {
+    expect(String(aliasForConnection(own("linear", "work")))).toBe("linear__work")
+    expect(String(aliasForConnection(org("linear", "work")))).toBe("shared__linear__work")
+    expect(String(aliasForConnection(user("sebastian", "linear", "work")))).toBe("user__sebastian__linear__work")
   })
 
-  test("widens a hyphen, which is not addressable in generated code", () => {
-    expect(String(aliasForConnection(org("linear", "client-x")))).toBe("org___linear___client__x")
-    expect(String(aliasForConnection(org("github-mcp", "default")))).toBe("org___github__mcp___default")
+  test("carries an underscore or a hyphen inside a part through as itself", () => {
+    expect(String(aliasForConnection(own("github-mcp", "client_x")))).toBe("github-mcp__client_x")
   })
 
   test("escapes a subject, because an identity provider chose it", () => {
     expect(String(aliasForConnection(user("local-operator", "linear", "work")))).toBe(
-      "user___local__2doperator___linear___work"
+      "user__local_2doperator__linear__work"
     )
     // An escaped leading byte merges with the joiner. No part can ever *end*
     // in an underscore, and the subject is the only part that can begin with
     // one, so the longer run still marks exactly one boundary.
-    expect(String(aliasForConnection(user("A1", "linear", "work")))).toBe("user_____411___linear___work")
+    expect(String(aliasForConnection(user("A1", "linear", "work")))).toBe("user___411__linear__work")
   })
 
   test("refuses a part that could grow the joiner", () => {
@@ -57,9 +63,11 @@ describe("naming a connection", () => {
       return out
     }
     const candidates = grow("", 3, [])
-    const slugs = candidates.filter((value) => Schema.is(IntegrationSlug)(value))
+    const slugs = [...candidates, "default", "private", "shared", "user"].filter((value) =>
+      Schema.is(IntegrationSlug)(value)
+    )
     const subjects = candidates.filter((value) => Schema.is(SubjectId)(value))
-    const shortSlugs = slugs.filter((value) => value.length <= 2)
+    const shortSlugs = slugs.filter((value) => value.length <= 2 || value === "default")
     expect(slugs.length).toBeGreaterThan(20)
 
     const owners = new Map<string, string>()
@@ -73,11 +81,7 @@ describe("naming a connection", () => {
     for (const integration of slugs) {
       for (const name of slugs) {
         claim(org(integration, name))
-        claim({
-          owner: "user",
-          integration: IntegrationSlug.make(integration),
-          name: ConnectionName.make(name)
-        })
+        claim(own(integration, name))
       }
     }
     for (const subject of subjects) {

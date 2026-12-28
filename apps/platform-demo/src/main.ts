@@ -26,7 +26,7 @@ import {
   unattributedOrigin
 } from "@integragents/gateway-core"
 import type { GatewayCoreServices } from "@integragents/gateway-core"
-import { ConnectionName, IntegrationSlug } from "@integragents/contracts"
+import { ConnectionName, IntegrationSlug, onlyAccount } from "@integragents/contracts"
 import { AuthTemplateSlug, BlobStore, defaultUrlPolicy, Egress, Integrations } from "@integragents/integrations"
 import { nativeConnect } from "@integragents/integrations/native-egress"
 import { page } from "./page.ts"
@@ -104,11 +104,18 @@ const addIntegration = Effect.fn("Platform.addIntegration")(function* (input: {
   const connection = yield* integrations.createConnection({
     owner: "org",
     integration,
-    name: ConnectionName.make("default"),
+    name: onlyAccount,
     template: AuthTemplateSlug.make(input.template === "" ? "none" : input.template),
     ...whenPresent("value", input.token === "" ? undefined : input.token)
   })
-  yield* includeConnectionTools({ store, integrations, tenantId, integration, connection: connection.name })
+  yield* includeConnectionTools({
+    store,
+    integrations,
+    tenantId,
+    owner: connection.owner,
+    integration,
+    connection: connection.name
+  })
 })
 
 /**

@@ -18,7 +18,7 @@ describe("gateway approval settlement", () => {
         template: true,
         connections: [{ integration: "gmail", name: "work" }]
       })
-      const body = { alias: "user___gmail___work", tool: "sendEmail", arguments: { to: "a@b.c" } }
+      const body = { alias: "gmail__work", tool: "sendEmail", arguments: { to: "a@b.c" } }
       const frozen = yield* call("POST", "/v1/execute", {
         secret: yield* keyFor(call, profile.id, "sebastian"),
         body
@@ -262,7 +262,7 @@ describe("gateway approval settlement", () => {
         capabilities: ["provision_connections", "administer_gateway"]
       })
       const frozen = yield* call("POST", "/v1/execute", {
-        body: { alias: "user___sebastian___gmail___work", tool: "sendEmail", arguments: { to: "a@b.c" } }
+        body: { alias: "user__sebastian__gmail__work", tool: "sendEmail", arguments: { to: "a@b.c" } }
       })
       const approvalId = String(frozen.body["approvalId"])
 
@@ -291,7 +291,7 @@ describe("gateway approval settlement", () => {
       })
       const send = (to: string) =>
         call("POST", "/v1/execute", {
-          body: { alias: "user___sebastian___gmail___work", tool: "sendEmail", arguments: { to } }
+          body: { alias: "user__sebastian__gmail__work", tool: "sendEmail", arguments: { to } }
         })
 
       const denied = yield* send("everyone@b.c")
@@ -310,7 +310,7 @@ describe("gateway approval settlement", () => {
     Effect.gen(function* () {
       const { call, calls } = yield* setup({ decision: "require_approval" })
       const frozen = yield* call("POST", "/v1/execute", {
-        body: { alias: "user___sebastian___gmail___work", tool: "sendEmail", arguments: { to: "everyone@b.c" } }
+        body: { alias: "user__sebastian__gmail__work", tool: "sendEmail", arguments: { to: "everyone@b.c" } }
       })
       const approvalId = String(frozen.body["approvalId"])
 
@@ -339,7 +339,7 @@ describe("gateway approval settlement", () => {
       const { call, calls } = yield* setup({ decision: "require_approval" })
       const freeze = (to: string) =>
         call("POST", "/v1/execute", {
-          body: { alias: "user___sebastian___gmail___work", tool: "sendEmail", arguments: { to, subject: "Launch" } }
+          body: { alias: "user__sebastian__gmail__work", tool: "sendEmail", arguments: { to, subject: "Launch" } }
         })
       const first = String((yield* freeze("a@b.c")).body["approvalId"])
       const second = String((yield* freeze("d@e.f")).body["approvalId"])
@@ -370,7 +370,7 @@ describe("gateway approval settlement", () => {
       const other = yield* profileWithKey(store, "other-agent", [sendEmailOn(connection, "require_approval")])
       const send = (argumentsValue: typeof Schema.Json.Type) =>
         call("POST", "/v1/execute", {
-          body: { alias: "user___sebastian___gmail___work", tool: "sendEmail", arguments: argumentsValue }
+          body: { alias: "user__sebastian__gmail__work", tool: "sendEmail", arguments: argumentsValue }
         })
       const first = String((yield* send({ to: "a@b.c", subject: "Launch" })).body["approvalId"])
       const second = String((yield* send({ to: "d@e.f", subject: "Launch" })).body["approvalId"])
@@ -397,7 +397,7 @@ describe("gateway approval settlement", () => {
       expect(calls).toHaveLength(3)
       const fromOther = yield* call("POST", "/v1/execute", {
         body: {
-          alias: "user___sebastian___gmail___work",
+          alias: "user__sebastian__gmail__work",
           tool: "sendEmail",
           arguments: { to: "g@h.i", subject: "Launch" }
         },
@@ -428,7 +428,7 @@ describe("gateway approval settlement", () => {
     Effect.gen(function* () {
       const { call } = yield* setup({ decision: "require_approval" })
       const frozen = yield* call("POST", "/v1/execute", {
-        body: { alias: "user___sebastian___gmail___work", tool: "sendEmail", arguments: { to: "a@b.c" } }
+        body: { alias: "user__sebastian__gmail__work", tool: "sendEmail", arguments: { to: "a@b.c" } }
       })
       const approvalId = String(frozen.body["approvalId"])
 
@@ -446,7 +446,7 @@ describe("gateway approval settlement", () => {
     Effect.gen(function* () {
       const { call, calls, store, profile } = yield* setup({ decision: "require_approval" })
       const stale = yield* call("POST", "/v1/execute", {
-        body: { alias: "user___sebastian___gmail___work", tool: "sendEmail", arguments: { to: "a@b.c" } }
+        body: { alias: "user__sebastian__gmail__work", tool: "sendEmail", arguments: { to: "a@b.c" } }
       })
       yield* store.replaceProfileTools(profile.id, [])
       expect(

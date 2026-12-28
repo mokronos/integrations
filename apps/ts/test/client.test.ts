@@ -45,7 +45,7 @@ const transportOf = (protocolVersion: number | "unavailable", busyFor = 0) => {
         })
       }
       ran += 1
-      return Response.json({ connections: [] })
+      return Response.json({ connections: [], subject: null })
     }
     return Response.json({ error: "not found" }, { status: 404 })
   }

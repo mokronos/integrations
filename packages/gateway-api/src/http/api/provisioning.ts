@@ -15,6 +15,7 @@ import {
   IntegrationOverview,
   PositiveInt,
   PositiveIntFromString,
+  SubjectId,
   Tool,
   ToolSummary
 } from "@integragents/contracts"
@@ -23,23 +24,29 @@ import { RequiredAccess } from "../identity.ts"
 
 const DiscoverBody = Schema.Struct({
   url: Schema.String,
-  connection: Schema.optional(ConnectionName),
   slug: Schema.optional(IntegrationSlug),
   name: Schema.optional(Schema.String)
 })
 
 const RenameIntegrationBody = Schema.Struct({ name: Schema.String })
 
+const account = {
+  /** `private` when absent; a shared account has to be named. */
+  connection: Schema.optional(ConnectionName),
+  /** Everyone on the gateway uses the account, rather than only the person connecting it. */
+  shared: Schema.optional(Schema.Boolean)
+}
+
 const ConnectBody = Schema.Struct({
   integration: Schema.String,
-  connection: Schema.optional(ConnectionName),
+  ...account,
   template: Schema.optional(Schema.String),
   values: Schema.optional(Schema.Record(Schema.String, Schema.String))
 })
 
 const OAuthStartBody = Schema.Struct({
   integration: Schema.String,
-  connection: Schema.optional(ConnectionName),
+  ...account,
   template: Schema.optional(Schema.String),
   clientId: Schema.optional(Schema.String),
   clientSecret: Schema.optional(Schema.String),
@@ -118,7 +125,11 @@ export const ProvisioningGroup = HttpApiGroup.make("provisioning")
   )
   .add(
     HttpApiEndpoint.get("listConnections", "/v1/connections", {
-      success: Schema.Struct({ connections: Schema.Array(Connection) })
+      success: Schema.Struct({
+        connections: Schema.Array(Connection),
+        /** The person asking, whose own accounts are those `user:<subject>` owns. */
+        subject: Schema.NullOr(SubjectId)
+      })
     }).annotate(RequiredAccess, "provisioning")
   )
   .add(
@@ -196,7 +207,7 @@ export const ProvisioningGroup = HttpApiGroup.make("provisioning")
     HttpApiEndpoint.delete("removeConnection", "/v1/connections/:integration/:name", {
       params: { integration: Schema.String, name: Schema.String },
       query: {
-        owner: ConnectionOwner.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed("org" as const)))
+        owner: ConnectionOwner
       },
       success: Schema.Struct({
         removed: Schema.Literal(true),

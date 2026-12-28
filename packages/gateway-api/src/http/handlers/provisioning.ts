@@ -5,18 +5,12 @@ import { Cause, Effect } from "effect"
 import { NotFound, NotImplemented } from "@integragents/contracts"
 import { HttpServerRequest } from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
-import {
-  clientMetadataPath,
-  connectionRefOf,
-  pageIntegration,
-  providerRefusalOf,
-  GatewayStoreService
-} from "@integragents/gateway-core"
+import { clientMetadataPath, pageIntegration, providerRefusalOf, GatewayStoreService } from "@integragents/gateway-core"
 import type { FailurePage } from "@integragents/gateway-core"
 import { GatewayApi } from "../api.ts"
 import { browserPageResponse } from "../browser-page.ts"
 import { listIntegrationSkills } from "../skills.ts"
-import { callerProfileId, requireTenant } from "../identity.ts"
+import { callerProfileId, callerSubject, requireTenant } from "../identity.ts"
 import { GatewayConfig } from "../services.ts"
 import { OAuthFlowSessions } from "@integragents/gateway-core"
 import { capture, currentTraceId, undeclaredFailure } from "../observability.ts"
@@ -31,7 +25,7 @@ import {
   validateReference
 } from "../operations.ts"
 
-const requireProvisioner = Effect.all({ tenantId: requireTenant, profileId: callerProfileId })
+const requireProvisioner = Effect.all({ tenantId: requireTenant, profileId: callerProfileId, subject: callerSubject })
 
 export const ProvisioningLayer = HttpApiBuilder.group(GatewayApi, "provisioning", (handlers) =>
   Effect.gen(function* () {
@@ -54,7 +48,6 @@ export const ProvisioningLayer = HttpApiBuilder.group(GatewayApi, "provisioning"
           const provisioner = yield* requireProvisioner
           return yield* asCallerFailure(
             discoverIntegration(provisioner, request.payload.url, {
-              ...whenPresent("connection", request.payload.connection),
               ...whenPresent("slug", request.payload.slug),
               ...whenPresent("name", request.payload.name)
             })
@@ -107,7 +100,10 @@ export const ProvisioningLayer = HttpApiBuilder.group(GatewayApi, "provisioning"
         })
       )
       .handle("listConnections", () =>
-        Effect.map(capture(integrations.listConnections()), (connections) => ({ connections }))
+        Effect.gen(function* () {
+          const subject = (yield* callerSubject) ?? null
+          return { connections: yield* capture(integrations.listConnections()), subject }
+        })
       )
       .handle("connect", (request) =>
         Effect.gen(function* () {
@@ -237,8 +233,10 @@ export const ProvisioningLayer = HttpApiBuilder.group(GatewayApi, "provisioning"
           const tenantId = yield* requireTenant
           const { slug } = yield* requireIntegration(request.params["slug"])
           const owned = yield* capture(integrations.listConnections({ integration: slug }))
-          yield* Effect.forEach(owned, (connection) =>
-            capture(store.removeProfileConnection(tenantId, connectionRefOf(connection.owner, slug, connection.name)))
+          const held = yield* capture(store.listProfileConnections(tenantId))
+          yield* Effect.forEach(
+            held.filter((connection) => connection.integration === slug),
+            (connection) => capture(store.removeProfileConnection(tenantId, connection))
           )
           yield* capture(integrations.removeIntegration(slug))
           return {

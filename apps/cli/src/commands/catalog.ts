@@ -17,7 +17,7 @@ import { Effect, Option, Schema, Struct } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { jsonOutput, largeListing, page, pageFields, withNext, writeStdoutLine } from "../output.ts"
 import type { GatewayTask } from "../tasks.ts"
-import { connectionFlag, limitFlag, listing, offsetFlag, sortedBy, verboseFlag, window } from "./listing.ts"
+import { limitFlag, listing, offsetFlag, sortedBy, verboseFlag, window } from "./listing.ts"
 
 const encodeDiscovery = Schema.encodeSync(IntegrationDiscovery)
 const encodeOverview = Schema.encodeSync(IntegrationOverview)
@@ -27,7 +27,6 @@ export const discoverCommand = (runGateway: GatewayTask) =>
     "discover",
     {
       url: Argument.String("url").pipe(Argument.withDescription("MCP endpoint or OpenAPI document URL")),
-      connection: connectionFlag(),
       slug: Flag.String("slug").pipe(
         Flag.withSchema(IntegrationSlug),
         Flag.optional,
@@ -39,7 +38,7 @@ export const discoverCommand = (runGateway: GatewayTask) =>
       ),
       verbose: verboseFlag()
     },
-    ({ url, connection, slug: chosenSlug, name, verbose }) =>
+    ({ url, slug: chosenSlug, name, verbose }) =>
       runGateway((client) =>
         Effect.flatMap(
           HttpApiClient.endpoint(AgentApi, { ...client, group: "provisioning", endpoint: "discover" }),
@@ -47,7 +46,6 @@ export const discoverCommand = (runGateway: GatewayTask) =>
             discover({
               payload: {
                 url,
-                connection,
                 ...whenPresent("slug", Option.getOrUndefined(chosenSlug)),
                 ...whenPresent("name", Option.getOrUndefined(name))
               }

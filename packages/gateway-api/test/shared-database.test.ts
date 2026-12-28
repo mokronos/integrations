@@ -44,7 +44,7 @@ describe("a database another process writes to", () => {
     Effect.gen(function* () {
       const { call, calls, sql } = yield* setup()
       const execute = call("POST", "/v1/execute", {
-        body: { alias: "user___sebastian___gmail___work", tool: "sendEmail", arguments: { to: "a@b.c" } }
+        body: { alias: "user__sebastian__gmail__work", tool: "sendEmail", arguments: { to: "a@b.c" } }
       })
       const writer = yield* otherWriter(sql)
 

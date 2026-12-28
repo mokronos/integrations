@@ -12,17 +12,15 @@ credential, and you never approve a call yourself.
 
 ## Your tools
 
-What you see depends on the profile:
+Every enabled tool is an MCP tool of its own; call it directly. Its name says
+whose account it uses:
 
-- **Each tool on its own.** Every enabled tool is an MCP tool named
-  \`<connection alias>__<tool>\`. Call it directly.
-- **Through a search.** \`search_tools\` finds what you may call,
-  \`describe_tools\` shows arguments and results for several tools at once, and
-  \`call_tool\` calls one by its name. \`check_approval\` holds until a human
-  decided a waiting call.
+- \`gmail__work__send_email\`: your user's own account \`work\` at Gmail.
+- \`shared__gmail__team__send_email\`: the account \`team\`, which everybody on
+  this gateway uses.
+- \`openmeteo__forecast\`: a service with only one account.
 
-The names are the same in both, so anything \`describe_tools\` and \`call_tool\`
-know works even when your own list does not show it yet.
+Prompts are named the same way.
 
 ## When you have no tool for a service
 
@@ -37,7 +35,9 @@ Only if you have \`search_services\` and \`connect_service\`:
 4. \`connected\` lists the tools you gained. Carry on with the task.
 
 Never ask the user for a password, key or token, and never open the link
-yourself. For a second account of the same service, name it with \`account\`.
+yourself. The account you connect is your user's own, called \`private\`. For a
+second one, name it with \`account\`. Set \`shared\` only when your user wants
+everybody on the gateway to use the account.
 
 ## Calling a tool
 
@@ -61,7 +61,7 @@ yourself. For a second account of the same service, name it with \`account\`.
 
 Images arrive inline. Larger files and documents arrive as resource links; read
 them with \`resources/read\`. The resources each connection's server offers are
-listed alongside them.
+listed alongside them, and its templates tell you how to address more.
 
 ## Working from a terminal
 

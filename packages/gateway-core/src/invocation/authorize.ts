@@ -1,5 +1,5 @@
-import { aliasForConnection, ApiKey, connectionSubject, isDelegationTemplate, Profile } from "../domain.ts"
-import type { Authorization, Authorized, ConnectionRef, ProfileTool, SubjectId, ToolName } from "../domain.ts"
+import { aliasForConnection, ApiKey, connectionFor, connectionSubject, Profile } from "../domain.ts"
+import type { Authorization, Authorized, ProfileTool, SubjectId, ToolName } from "../domain.ts"
 import { hashApiKey } from "../keys.ts"
 import { Effect, Schema } from "effect"
 import { profileActsFor, type CryptoServices } from "@integragents/contracts"
@@ -36,18 +36,19 @@ const notEnabled = (
     : `This profile has no connection ${alias}. The aliases it can call are: ${held.join(", ")}`
 }
 
-/** An enabled tool on the connection it runs on: a delegated one on that of the person the call is for. */
-export const authorizedTool = (profile: Profile, profileTool: ProfileTool, subject: SubjectId | null): Authorized => {
-  const held = profileTool.connection
-  const connection: ConnectionRef =
-    isDelegationTemplate(held) && subject !== null
-      ? { owner: "user", subject, integration: held.integration, name: held.name }
-      : held
+/** An enabled tool on the connection it runs on; none for a delegated one when the call is for nobody. */
+export const authorizedTool = (
+  profile: Profile,
+  profileTool: ProfileTool,
+  subject: SubjectId | null
+): Authorized | undefined => {
+  const connection = connectionFor(profileTool.connection, subject ?? undefined)
+  if (connection === undefined) return undefined
   return {
     status: "authorized",
     profile,
     profileTool,
-    alias: aliasForConnection(held),
+    alias: aliasForConnection(profileTool.connection),
     connection,
     subject: connectionSubject(connection) ?? subject,
     decision: profileTool.decision
@@ -95,13 +96,12 @@ export const authorizeProfileInvocation = Effect.fn("Authorization.authorizeProf
     }
   }
 
-  if (isDelegationTemplate(profileTool.connection) && input.subject === undefined) {
-    return {
+  return (
+    authorizedTool(profile, profileTool, input.subject ?? null) ?? {
       status: "not-authorized",
       alias: input.alias,
       tool: input.tool,
       message: `${input.alias}.${input.tool} acts for one person, and this credential is not bound to a subject`
     }
-  }
-  return authorizedTool(profile, profileTool, input.subject ?? null)
+  )
 })

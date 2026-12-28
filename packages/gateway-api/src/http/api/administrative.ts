@@ -17,7 +17,6 @@ import {
   ApprovalId,
   AuditOutcome,
   AuditRecord,
-  McpSurface,
   ApiKeyId,
   ApiKeyView,
   GatewayEvent,
@@ -58,7 +57,6 @@ const PageQuery = {
 export const ProfileSettingsBody = Schema.Struct({
   capabilities: Schema.Array(ProfileCapability),
   approvalMethod: ApprovalMethod,
-  mcpSurface: McpSurface,
   approvalGroupWindowMinutes: ApprovalGroupWindowMinutes,
   includeNewTools: Schema.Boolean,
   /** Null lets calls wait until someone decides. */
@@ -73,7 +71,6 @@ export const CreateProfileBody = Schema.Struct({
   tools: Schema.optional(Schema.Array(ProfileToolInput)),
   capabilities: Schema.optional(Schema.Array(ProfileCapability)),
   approvalMethod: Schema.optional(ApprovalMethod),
-  mcpSurface: Schema.optional(McpSurface),
   approvalGroupWindowMinutes: Schema.optional(ApprovalGroupWindowMinutes),
   includeNewTools: Schema.optional(Schema.Boolean),
   approvalExpiryMinutes: Schema.optional(Schema.NullOr(ApprovalExpiryMinutes)),
@@ -243,7 +240,8 @@ export const AdministrativeGroup = HttpApiGroup.make("administrative")
       payload: Schema.Struct({
         name: Schema.String,
         /** The one person every call with the key acts for. Without one, the key reaches no delegated tool. */
-        subject: Schema.optional(SubjectId)
+        /** The person the key acts for: whoever issues it when absent, nobody when null. */
+        subject: Schema.optional(Schema.NullOr(SubjectId))
       }),
       success: HttpApiSchema.status(201)(
         Schema.Struct({

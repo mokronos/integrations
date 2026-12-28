@@ -1,4 +1,4 @@
-import { whenPresent } from "@integragents/contracts"
+import { whenPresent, withoutReply } from "@integragents/contracts"
 import type { CredentialIdentity } from "@integragents/contracts"
 import { BlobStore, Integrations } from "@integragents/integrations"
 import { Effect, Stream } from "effect"
@@ -38,6 +38,7 @@ export const DelegatedLayer = HttpApiBuilder.group(GatewayApi, "delegated", (han
             listEffectiveTools(store, profile.id, {
               schemas: request.query["schemas"],
               integrations,
+              subject,
               ...whenPresent("integration", request.query["integration"]),
               ...whenPresent("connection", request.query["connection"]),
               ...whenPresent("tool", request.query["tool"])
@@ -48,7 +49,8 @@ export const DelegatedLayer = HttpApiBuilder.group(GatewayApi, "delegated", (han
       )
       .handle("execute", (request) =>
         Effect.gen(function* () {
-          const { profile, origin, subject } = yield* requireProfileCaller
+          const caller = yield* requireProfileCaller
+          const { profile, origin, subject } = caller
           const call = {
             alias: request.payload.alias,
             tool: request.payload.tool,
@@ -64,40 +66,42 @@ export const DelegatedLayer = HttpApiBuilder.group(GatewayApi, "delegated", (han
               ...whenPresent("idempotencyKey", request.payload.idempotencyKey)
             })
           )
-          return yield* withAppSession(profile, origin, call, outcome)
+          const shown = yield* withAppSession(caller, call, outcome)
+          if (shown.status === "succeeded") return withoutReply(shown)
+          return shown.status === "failed" ? withoutReply(shown) : shown
         })
       )
       .handle("listResources", () =>
         Effect.gen(function* () {
-          const { profile } = yield* requireProfileCaller
-          return { resources: yield* listProfileResources(yield* profileConnections(profile)) }
+          const caller = yield* requireProfileCaller
+          return { resources: yield* listProfileResources(yield* profileConnections(caller)) }
         })
       )
       .handle("readResource", (request) =>
         Effect.gen(function* () {
-          const { profile } = yield* requireProfileCaller
+          const caller = yield* requireProfileCaller
           return {
-            contents: yield* readProfileResource(yield* profileConnections(profile), request.query["uri"])
+            contents: yield* readProfileResource(yield* profileConnections(caller), request.query["uri"])
           }
         })
       )
       .handle("listSkills", () =>
         Effect.gen(function* () {
-          const { profile } = yield* requireProfileCaller
-          return { skills: yield* listProfileSkills(yield* profileConnections(profile)) }
+          const caller = yield* requireProfileCaller
+          return { skills: yield* listProfileSkills(yield* profileConnections(caller)) }
         })
       )
       .handle("listEventTypes", () =>
         Effect.gen(function* () {
-          const { profile } = yield* requireProfileCaller
-          return { eventTypes: yield* listProfileEventTypes(yield* profileConnections(profile)) }
+          const caller = yield* requireProfileCaller
+          return { eventTypes: yield* listProfileEventTypes(yield* profileConnections(caller)) }
         })
       )
       .handle("pollEvents", (request) =>
         Effect.gen(function* () {
-          const { profile } = yield* requireProfileCaller
+          const caller = yield* requireProfileCaller
           const { alias, ...poll } = request.payload
-          return yield* pollProfileEvents(yield* profileConnections(profile), alias, poll)
+          return yield* pollProfileEvents(yield* profileConnections(caller), alias, poll)
         })
       )
       .handle("blob", (request) =>
@@ -129,7 +133,7 @@ export const DelegatedLayer = HttpApiBuilder.group(GatewayApi, "delegated", (han
         Effect.gen(function* () {
           const id = request.params["id"]
           const { profile } = yield* requireProfileCaller
-          return yield* awaitProfileApproval(profile, id, request.query["wait"] ?? 0)
+          return withoutReply(yield* awaitProfileApproval(profile, id, request.query["wait"] ?? 0))
         })
       )
   })

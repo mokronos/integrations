@@ -11,7 +11,8 @@ import {
   ToolName,
   defaultApprovalExpiryMinutes,
   defaultApprovalGroupWindowMinutes,
-  defaultApprovalMethod
+  defaultApprovalMethod,
+  defaultLocalSubjectId
 } from "../domain.ts"
 import type {
   ApiKeyHash,
@@ -20,7 +21,6 @@ import type {
   ApprovalExpiryMinutes,
   ApprovalGroupWindowMinutes,
   ApprovalMethod,
-  McpSurface,
   TenantId,
   ConnectionRef,
   ProfileTool,
@@ -36,7 +36,6 @@ export interface CreateProfileInput {
   readonly name: string
   readonly capabilities: ReadonlyArray<ProfileCapability>
   readonly approvalMethod?: ApprovalMethod
-  readonly mcpSurface?: McpSurface
   readonly approvalGroupWindowMinutes?: ApprovalGroupWindowMinutes
   readonly includeNewTools?: boolean
   /** A day when absent; null lets calls wait until someone decides. */
@@ -49,7 +48,6 @@ export interface CreateProfileInput {
 export interface ProfileSettings {
   readonly capabilities: ReadonlyArray<ProfileCapability>
   readonly approvalMethod: ApprovalMethod
-  readonly mcpSurface: McpSurface
   readonly approvalGroupWindowMinutes: ApprovalGroupWindowMinutes
   readonly includeNewTools: boolean
   readonly approvalExpiryMinutes: ApprovalExpiryMinutes | null
@@ -145,7 +143,6 @@ export const ProfileRow = Schema.Struct({
   Schema.encodeKeys({
     tenantId: "tenant_id",
     approvalMethod: "approval_method",
-    mcpSurface: "mcp_surface",
     approvalGroupWindowMinutes: "approval_group_window_minutes",
     includeNewTools: "include_new_tools",
     approvalExpiryMinutes: "approval_expiry_minutes",
@@ -229,16 +226,15 @@ export const profileStore = (db: StoreQueries): ProfileStore => {
           yield* db.batch([
             {
               sql: `INSERT INTO gateway_profile
-                  (id, tenant_id, name, capabilities, approval_method, mcp_surface, approval_group_window_minutes,
+                  (id, tenant_id, name, capabilities, approval_method, approval_group_window_minutes,
                    include_new_tools, approval_expiry_minutes, subjects, created_at, revoked_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
               args: [
                 input.id,
                 input.tenantId,
                 input.name,
                 JSON.stringify(input.capabilities),
                 input.approvalMethod ?? defaultApprovalMethod,
-                input.mcpSurface ?? "tools",
                 input.approvalGroupWindowMinutes ?? defaultApprovalGroupWindowMinutes,
                 input.includeNewTools === true ? 1 : 0,
                 input.approvalExpiryMinutes === undefined ? defaultApprovalExpiryMinutes : input.approvalExpiryMinutes,
@@ -324,13 +320,12 @@ export const profileStore = (db: StoreQueries): ProfileStore => {
         Effect.gen(function* () {
           yield* db.run(
             `UPDATE gateway_profile
-            SET capabilities = ?, approval_method = ?, mcp_surface = ?, approval_group_window_minutes = ?,
+            SET capabilities = ?, approval_method = ?, approval_group_window_minutes = ?,
                 include_new_tools = ?, approval_expiry_minutes = ?, subjects = ?
           WHERE tenant_id = ? AND id = ? AND revoked_at IS NULL`,
             [
               JSON.stringify(settings.capabilities),
               settings.approvalMethod,
-              settings.mcpSurface,
               settings.approvalGroupWindowMinutes,
               settings.includeNewTools ? 1 : 0,
               settings.approvalExpiryMinutes,
@@ -443,6 +438,14 @@ export const profileStore = (db: StoreQueries): ProfileStore => {
       operation(
         "addApiKey",
         Effect.gen(function* () {
+          if (input.subjectId === defaultLocalSubjectId) {
+            yield* db.run(
+              `INSERT INTO gateway_subject (id, tenant_id, created_at)
+               SELECT ?, tenant_id, ? FROM gateway_profile WHERE id = ?
+               ON CONFLICT (id) DO NOTHING`,
+              [defaultLocalSubjectId, yield* now, input.profileId]
+            )
+          }
           yield* db.run(
             `INSERT INTO gateway_api_key (id, profile_id, name, hash, subject_id, created_at, last_used_at, revoked_at)
          VALUES (?, ?, ?, ?, ?, ?, NULL, NULL)`,

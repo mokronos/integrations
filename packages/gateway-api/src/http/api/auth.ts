@@ -93,7 +93,8 @@ const MeView = Schema.Union([
     authenticated: Schema.Literal(true),
     kind: Schema.Literal("local"),
     profileId: ProfileId,
-    tenantId: Schema.String
+    tenantId: Schema.String,
+    subjectId: SubjectId
   }),
   Schema.Struct({ authenticated: Schema.Literal(false) })
 ])

@@ -121,11 +121,18 @@ export const executeAuthorized = Effect.fn("Invocation.executeAuthorized")(funct
     return failed
   }
   const execution = invocation.success
+  if (execution.kind === "refused") {
+    const { error, reply } = execution
+    const failed = { status: "failed" as const, message: error.message, error, reply }
+    yield* record("failed", error.message).pipe(savingOutcome(tool, failed))
+    return failed
+  }
   if (execution.kind === "complete") {
     const succeeded = {
       status: "succeeded" as const,
       result: execution.result,
-      ...whenTrue(execution.attachments.length > 0, () => ({ attachments: execution.attachments }))
+      ...whenTrue(execution.attachments.length > 0, () => ({ attachments: execution.attachments })),
+      ...whenPresent("reply", execution.reply)
     }
     yield* record("succeeded", approved?.message ?? null).pipe(savingOutcome(tool, succeeded))
     return succeeded

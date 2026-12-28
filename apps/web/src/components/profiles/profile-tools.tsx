@@ -3,7 +3,7 @@ import { useMemo, useState } from "react"
 import { toast } from "sonner"
 import {
   connectionRefKey,
-  connectionRefOf,
+  profileConnectionRef,
   sameConnectionRef,
   type ApprovalRule,
   type ConnectionRef,
@@ -43,7 +43,7 @@ const matchesShown = 100
 
 const routeKey = (connection: ConnectionRef, tool: string) => `${connectionRefKey(connection)}\u0000${tool}`
 
-/** Every org tool the gateway reaches, plus whatever the profile enables that the catalog does not list, such as tools that act for each user. */
+/** Every tool of the accounts the gateway holds, plus whatever the profile enables that they do not list, such as those of an account nobody connected yet. */
 const rowsOf = (
   integrations: ReadonlyArray<IntegrationOverview>,
   enabled: ReadonlyArray<ProfileToolInput>
@@ -51,10 +51,9 @@ const rowsOf = (
   const rows = new Map<string, Row>()
   for (const integration of integrations) {
     for (const connection of integration.connections) {
-      if (connection.owner !== "org") continue
-      const ref = connectionRefOf(connection.owner, connection.integration, connection.name)
+      const ref = profileConnectionRef(connection.owner, connection.integration, connection.name)
       for (const tool of integration.tools) {
-        if (tool.owner !== "org" || tool.connection !== connection.name) continue
+        if (tool.owner !== connection.owner || tool.connection !== connection.name) continue
         rows.set(routeKey(ref, tool.name), {
           key: routeKey(ref, tool.name),
           connection: ref,

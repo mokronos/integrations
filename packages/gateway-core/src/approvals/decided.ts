@@ -20,9 +20,15 @@ export const approvalOutcome = (approval: PendingApproval): ApprovalOutcome | un
         ? {
             status: "succeeded",
             result: approval.result,
-            ...whenTrue(approval.attachments.length > 0, () => ({ attachments: approval.attachments }))
+            ...whenTrue(approval.attachments.length > 0, () => ({ attachments: approval.attachments })),
+            ...whenPresent("reply", approval.reply)
           }
-        : { status: "failed", message: approval.error, ...whenPresent("error", approval.failure ?? undefined) }
+        : {
+            status: "failed",
+            message: approval.error,
+            ...whenPresent("error", approval.failure ?? undefined),
+            ...whenPresent("reply", approval.reply)
+          }
     case "denied":
       return {
         status: "denied",

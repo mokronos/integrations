@@ -1,6 +1,7 @@
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useCallback, useEffect } from "react"
-import type { GatewayResource, ProfileId, ToolAddress, ToolSummary } from "@integragents/contracts"
+import { userOwner } from "@integragents/contracts"
+import type { ConnectionOwner, GatewayResource, ProfileId, ToolAddress, ToolSummary } from "@integragents/contracts"
 
 import * as gateway from "@/lib/gateway"
 import type { AuditQuery, PageRange } from "@/lib/gateway"
@@ -27,6 +28,12 @@ export const keys = {
 }
 
 export const useMe = () => useQuery({ queryKey: keys.me, queryFn: gateway.fetchMe })
+
+/** What owns the accounts of the person using the dashboard, as opposed to those everybody shares. */
+export const useOwnOwner = (): ConnectionOwner | undefined => {
+  const { data } = useMe()
+  return data?.authenticated === true && "subjectId" in data ? userOwner(data.subjectId) : undefined
+}
 
 export const useAuthProviders = () => useQuery({ queryKey: keys.authProviders, queryFn: gateway.fetchAuthProviders })
 
