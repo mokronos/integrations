@@ -23,7 +23,12 @@ export const verifyMcpConformance = Effect.fnUntraced(function* (target: McpConf
   expect(tool?.description?.length).toBeGreaterThan(0)
   expect(tool?.inputSchema).toBeDefined()
 
-  const result = yield* host.callTool(server, target.credential, target.expectedTool, {})
+  const result = yield* host.callTool(
+    server,
+    target.credential,
+    { name: target.expectedTool, inputSchema: tool?.inputSchema },
+    {}
+  )
   expect(result.kind).toBe("complete")
   if (result.kind !== "complete") return
   expect(property(result.result, "isError")).not.toBe(true)

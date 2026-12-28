@@ -84,7 +84,7 @@ const stubMcp = (
         ]
       })
     },
-    callTool: (_endpoint, credential, tool) => {
+    callTool: (_endpoint, credential, { name: tool }) => {
       options.onCall?.(
         tool,
         Option.map(credential, (value) => value.headerValue)
@@ -576,7 +576,7 @@ describe("tools", () => {
           eventTypes: Option.none(),
           tools: [{ name: renamed ? "SearchNotes" : "search_notes", description: "" }]
         }),
-      callTool: (_server, _credential, tool) =>
+      callTool: (_server, _credential, { name: tool }) =>
         Effect.succeed({
           kind: "complete",
           declined: [],

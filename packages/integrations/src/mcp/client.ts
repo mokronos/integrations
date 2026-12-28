@@ -1,5 +1,5 @@
-import { ProtocolErrorCode } from "@modelcontextprotocol/client"
-import type { Client } from "@modelcontextprotocol/client"
+import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/client"
+import type { CallToolRequest, Client, RequestOptions, Tool } from "@modelcontextprotocol/client"
 import { SkillsClient } from "@modelcontextprotocol/client/ext/skills"
 import { Context, Duration, Effect, Layer, Option, Schema } from "effect"
 import { HttpClient, HttpClientRequest } from "effect/http"
@@ -8,7 +8,7 @@ import type { EventsRefused } from "../errors.ts"
 import { Egress, gatewayUserAgent } from "../egress/egress.ts"
 import { OAuthProtocol } from "../oauth/protocol.ts"
 import { whenPresent } from "@integragents/contracts"
-import { isJsonObject, type Json, type JsonObject } from "@integragents/contracts"
+import { asJson, isJsonObject, objectEntries, type Json, type JsonObject } from "@integragents/contracts"
 import {
   BlobResourceContents,
   FilledPrompt,
@@ -114,6 +114,43 @@ const ListingFreshness = Schema.Struct({ ttlMs: Schema.optional(Schema.Number) }
 const decodeFreshness = Schema.decodeUnknownOption(ListingFreshness)
 
 const callArguments = (input: Json): JsonObject | undefined => (isJsonObject(input) ? input : undefined)
+
+/** A tool as the catalog keeps it; its schema says which arguments also travel as headers. */
+export interface CalledTool {
+  readonly name: string
+  readonly inputSchema: Json | undefined
+}
+
+/** What the SDK reads those headers from. The output schema stays out: judging the answer is the caller's part. */
+const toolDefinitionOf = ({ name, inputSchema }: CalledTool): Tool => {
+  const declared = inputSchema !== undefined && isJsonObject(inputSchema) ? objectEntries(inputSchema) : undefined
+  return { name, inputSchema: { ...declared, type: "object" } }
+}
+
+/** JSON-RPC's `HeaderMismatch`: the headers sent are not those the tool's current schema calls for. */
+const headerMismatch = -32020
+
+/** Sends the call, and once more by the tool's current schema when the server says the stored one is out of date. */
+const callWithHeaders = async (
+  open: Client,
+  tool: CalledTool,
+  params: CallToolRequest["params"],
+  options: RequestOptions & { readonly allowInputRequired: true }
+) => {
+  const send = (definition: Tool) => open.callTool(params, { ...options, toolDefinition: definition })
+  try {
+    return await send(toolDefinitionOf(tool))
+  } catch (cause) {
+    if (!(cause instanceof ProtocolError) || cause.code !== headerMismatch) throw cause
+    const { tools } = await open.listTools(undefined, {
+      ...whenPresent("signal", options.signal),
+      cacheMode: "refresh"
+    })
+    const current = tools.find(({ name }) => name === tool.name)
+    if (current === undefined) throw cause
+    return await send(toolDefinitionOf({ name: current.name, inputSchema: asJson(current.inputSchema) }))
+  }
+}
 
 /** A tool call's outcome: its result, or a round of input it needs first (MCP 2026-07-28 `input_required`). */
 export type McpCallResult =
@@ -258,7 +295,7 @@ export class McpClient extends Context.Service<
     readonly callTool: (
       server: McpServer,
       credential: Option.Option<McpCredential>,
-      tool: string,
+      tool: CalledTool,
       input: Json,
       answer?: InputAnswer
     ) => Effect.Effect<McpCallResult, McpError>
@@ -410,7 +447,7 @@ export class McpClient extends Context.Service<
         (
           server: McpServer,
           credential: Option.Option<McpCredential>,
-          tool: string,
+          tool: CalledTool,
           input: Json,
           answer?: InputAnswer
         ) =>
@@ -418,9 +455,11 @@ export class McpClient extends Context.Service<
             sessions.withClient(server, credential, (session) =>
               session
                 .run((open, signal) =>
-                  open.callTool(
+                  callWithHeaders(
+                    open,
+                    tool,
                     {
-                      name: tool,
+                      name: tool.name,
                       ...whenPresent("arguments", callArguments(input)),
                       ...whenPresent("inputResponses", answer?.inputResponses),
                       ...whenPresent("requestState", answer?.requestState)
@@ -437,12 +476,12 @@ export class McpClient extends Context.Service<
                   Effect.catchTag("SessionFailure", (failed) =>
                     Option.match(failed.refusal, {
                       onSome: (message) => Effect.succeed(refusalResult(message)),
-                      onNone: () => asMcpError(server.endpoint, Option.some(`tools/call ${tool}`))(failed)
+                      onNone: () => asMcpError(server.endpoint, Option.some(`tools/call ${tool.name}`))(failed)
                     })
                   ),
                   Effect.flatMap((result) =>
                     decodeJson(result).pipe(
-                      Effect.mapError(unreadable(server.endpoint, `tools/call ${tool} returned a non-JSON result`))
+                      Effect.mapError(unreadable(server.endpoint, `tools/call ${tool.name} returned a non-JSON result`))
                     )
                   ),
                   Effect.map((result) => callResultOf(result, session.declined))
