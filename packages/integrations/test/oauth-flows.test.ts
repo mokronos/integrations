@@ -122,6 +122,37 @@ describe("discovery", () => {
     )
   )
 
+  it.effect("finds an issuer with a path whose metadata is only at the OIDC location before that path", () =>
+    withServer({ issuerPath: "/tenant" }, (fake) =>
+      Effect.gen(function* () {
+        const setup = yield* (yield* OAuthFlows).discover({ discoveryUrl: fake.endpoint })
+        expect(setup.server.issuer).toBe(`${fake.origin}/tenant`)
+      })
+    )
+  )
+
+  it.effect.each([
+    { challengeMethods: null, says: "nothing about PKCE" },
+    { challengeMethods: ["plain"], says: "only the plain method" }
+  ])("refuses an MCP server whose authorization server says $says", ({ challengeMethods }) =>
+    withServer({ challengeMethods }, (fake) =>
+      Effect.gen(function* () {
+        const failure = yield* Effect.flip((yield* OAuthFlows).discover({ discoveryUrl: fake.endpoint }))
+        expect(reasonOf(failure)).toBe("unsupported")
+      })
+    )
+  )
+
+  it.effect("takes an OAuth API at its published metadata, though that says nothing about PKCE", () =>
+    withServer({ challengeMethods: null }, (fake) =>
+      Effect.gen(function* () {
+        const discoveryUrl = `${fake.origin}/.well-known/oauth-authorization-server`
+        const setup = yield* (yield* OAuthFlows).discover({ discoveryUrl })
+        expect(setup.server.issuer).toBe(fake.origin)
+      })
+    )
+  )
+
   it.effect("never reaches a private address, configured or discovered", () =>
     Effect.gen(function* () {
       const oauth = yield* OAuthFlows

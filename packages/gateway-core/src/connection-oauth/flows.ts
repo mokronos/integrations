@@ -164,7 +164,17 @@ export const prepareFlow = Effect.fn("OAuth.prepareFlow")(function* (
       `Could not read the OAuth client for ${input.integration}`,
       findOAuthClient(suppliedSlug)
     )
-    if (Option.isSome(supplied)) return supplied.value.slug
+    if (Option.isSome(supplied)) {
+      const { issuer, slug } = supplied.value
+      if (!setup.discovered || issuer === undefined || issuer === setup.server.issuer) return slug
+      return yield* new OAuthFlowError({
+        stage: "configure",
+        reason: "client_required",
+        detail:
+          `${input.integration} now signs in at ${setup.server.issuer}, and its OAuth client was created at ${issuer}. ` +
+          `Create one at ${setup.server.issuer} with this redirect URI, and enter its client ID:\n  ${redirectUri}`
+      })
+    }
 
     const metadataClientId = metadataDocumentClientId(setup, publicUrl, redirectUri)
     const slug = yield* registeredClientSlug({ integration: input.integration, redirectUri, setup, metadataClientId })

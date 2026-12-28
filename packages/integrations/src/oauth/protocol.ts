@@ -16,7 +16,7 @@ import * as oauth from "oauth4webapi"
 import type { ClientAuthMethod } from "../catalog/store.ts"
 import { DestinationRefused, Egress, gatewayUserAgent } from "../egress/egress.ts"
 import type { FetchLike } from "../egress/egress.ts"
-import { parseDestination } from "../egress/url-policy.ts"
+import { isLoopbackHostname, parseDestination } from "../egress/url-policy.ts"
 import type { UrlPolicy } from "../egress/url-policy.ts"
 import { OAuthError } from "../errors.ts"
 
@@ -522,26 +522,31 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
   const processedServer = (issuer: URL, response: Response) =>
     request("discover", () => oauth.processDiscoveryResponse(issuer, response))
 
-  /** Authorization server metadata for `issuer`, RFC 8414 first and OIDC discovery second. */
+  /**
+   * Authorization server metadata for `issuer`, from the first location that has it: RFC 8414's, then OpenID
+   * Connect's with the issuer's path at its end, then with it in front. All are asked at once.
+   */
   const authorizationServer = (issuer: URL) =>
     Effect.gen(function* () {
-      const asking = yield* Effect.forkScoped(
-        request("discover", (settings) => oauth.discoveryRequest(issuer, { ...settings, algorithm: "oidc" })),
-        { startImmediately: true }
+      const asked = yield* Effect.forEach(
+        [
+          request("discover", (settings) => oauth.discoveryRequest(issuer, { ...settings, algorithm: "oauth2" })),
+          ...(issuer.pathname === "/"
+            ? []
+            : [metadataDocument("discover", new URL(`/.well-known/openid-configuration${issuer.pathname}`, issuer))]),
+          request("discover", (settings) => oauth.discoveryRequest(issuer, { ...settings, algorithm: "oidc" }))
+        ],
+        (asking) => Effect.forkScoped(asking, { startImmediately: true })
       )
-      const oauth2 = yield* request("discover", (settings) =>
-        oauth.discoveryRequest(issuer, { ...settings, algorithm: "oauth2" })
-      ).pipe(Effect.flatMap(answered))
-      if (oauth2.status !== 404) return yield* processedServer(issuer, oauth2)
-      const oidc = yield* Effect.flatMap(Fiber.join(asking), answered)
-      if (oidc.status === 404) {
-        return yield* new OAuthError({
-          stage: "discover",
-          reason: "metadata_missing",
-          detail: `${issuer.href} publishes no authorization server metadata`
-        })
+      for (const asking of asked) {
+        const response = yield* Effect.flatMap(Fiber.join(asking), answered)
+        if (response.status < 400) return yield* processedServer(issuer, response)
       }
-      return yield* processedServer(issuer, oidc)
+      return yield* new OAuthError({
+        stage: "discover",
+        reason: "metadata_missing",
+        detail: `${issuer.href} publishes no authorization server metadata`
+      })
     }).pipe(Effect.scoped)
 
   const checkServerEndpoints = (server: oauth.AuthorizationServer) =>
@@ -620,6 +625,7 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
             {
               client_name: "integrations gateway",
               redirect_uris: [input.redirectUri],
+              application_type: isLoopbackHostname(new URL(input.redirectUri).hostname) ? "native" : "web",
               token_endpoint_auth_method: input.tokenAuthMethod,
               grant_types: ["authorization_code", "refresh_token"],
               response_types: ["code"],

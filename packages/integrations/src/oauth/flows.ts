@@ -188,12 +188,17 @@ export class OAuthFlows extends Context.Service<
           } satisfies OAuthSetup
         }
         const found = yield* protocol.discoverServer(settings.discoveryUrl)
-        const methods = found.server.code_challenge_methods_supported
-        if (methods !== undefined && !methods.includes("S256")) {
-          return yield* failure("discover", "unsupported", "The authorization server does not support PKCE with S256")
-        }
         const resource = Option.getOrUndefined(found.resource)
         const challenge = Option.getOrUndefined(found.challenge)
+        const methods = found.server.code_challenge_methods_supported
+        // MCP requires the server behind a protected endpoint to say so; metadata an OAuth API publishes may not.
+        if (methods === undefined ? challenge !== undefined : !methods.includes("S256")) {
+          return yield* failure(
+            "discover",
+            "unsupported",
+            "The authorization server does not say it supports PKCE with S256"
+          )
+        }
         const requested = settings.scopes ?? challenge?.scopes ?? resource?.scopes_supported ?? []
         const scopes =
           found.server.scopes_supported?.includes(offlineAccessScope) === true &&

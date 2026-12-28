@@ -118,6 +118,38 @@ describe("choosing the OAuth client", () => {
     ).pipe(Effect.provide(services))
   )
 
+  it.effect("registers as a native app for a redirect to this machine, and as a web app otherwise", () =>
+    withServer({}, (fake) =>
+      Effect.gen(function* () {
+        yield* prepare(fake, "http://127.0.0.1:4100/oauth/callback")
+        yield* prepare(fake, "https://gateway.example/v1/oauth/callback")
+        expect(fake.registrations.map((registration) => registration["application_type"])).toEqual(["native", "web"])
+      })
+    ).pipe(Effect.provide(services))
+  )
+
+  it.effect("asks for a new client when the service moved to another authorization server", () =>
+    withServer({}, (before) =>
+      withServer({}, (after) =>
+        Effect.gen(function* () {
+          const redirectUri = "https://gateway.example/v1/oauth/callback"
+          const connect = (fake: FakeAuthorizationServer, supplied: { readonly clientId?: string } = {}) =>
+            prepareFlow(
+              { integration: "provider", connection: "default", authMethod: oauthMethod(fake), ...supplied },
+              redirectUri
+            )
+          yield* connect(before, { clientId: "made-at-the-old-server" })
+
+          const refused = yield* Effect.flip(connect(after))
+
+          expect(refused.reason).toBe("client_required")
+          expect(refused.detail).toContain(before.origin)
+          expect(refused.detail).toContain(after.origin)
+        })
+      )
+    ).pipe(Effect.provide(services))
+  )
+
   it.effect("uses its client metadata document instead of registering where the server accepts one", () =>
     withServer({ cimd: true }, (fake) =>
       Effect.gen(function* () {
