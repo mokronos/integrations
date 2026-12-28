@@ -52,7 +52,7 @@ hints and `handler`) and catalogs it on one org connection with no credential;
 registering again replaces the tools. Calling one goes to the `HostTools`
 service the host provides, through `integrationLayer({ hostTools })`, with the
 handler, the arguments and the `ToolCallContext` the caller passed to
-`execute`. Without an executor the call fails with `HostToolError`.
+`execute`. Without an executor the call fails with `ToolCallFailed`.
 
 ## Tool hints
 

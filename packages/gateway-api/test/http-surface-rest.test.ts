@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { delegationTemplateOf, OAuthScopeRequired, whenPresent } from "@integragents/contracts"
-import { EventsRefused, InvocationError } from "@integragents/integrations"
+import { delegationTemplateOf, OAuthScopeRequired, ToolCallFailed, whenPresent } from "@integragents/contracts"
+import { EventsRefused } from "@integragents/integrations"
 import { testServices } from "./fixtures.ts"
 import { ConnectionName, defaultTenantId, generateApiKey, IntegrationSlug, ProfileId, ToolName } from "./gateway.ts"
 import type { ConnectionRef } from "./gateway.ts"
@@ -529,7 +529,13 @@ describe("gateway http surface", () => {
   it.effect("reports a vendor failure as 502 rather than a denial", () =>
     Effect.gen(function* () {
       const { call } = yield* setup({
-        failWith: new InvocationError({ code: "upstream_status", status: 500, detail: "vendor exploded" })
+        failWith: new ToolCallFailed({
+          tool: "sendEmail",
+          reason: "unavailable",
+          detail: "vendor exploded",
+          upstreamStatus: 500,
+          mayHaveWritten: true
+        })
       })
 
       const response = yield* call("POST", "/v1/execute", {

@@ -1,13 +1,6 @@
-import {
-  InvalidInput,
-  McpServerFailed,
-  OAuthFailed,
-  SpecInvalid,
-  ToolCallFailed,
-  whenPresent
-} from "@integragents/contracts"
+import { InvalidInput, McpServerFailed, OAuthFailed, SpecInvalid, whenPresent } from "@integragents/contracts"
 import type { DiscoveryFailed, IntegrationError, RegistryUnavailable } from "@integragents/contracts"
-import { fromInvocationError, fromOAuthError } from "@integragents/integrations"
+import { fromOAuthError } from "@integragents/integrations"
 import type { IntegrationFailure, StorageError } from "@integragents/integrations"
 import type { OAuthFlowError } from "./connection-oauth/flows.ts"
 
@@ -55,15 +48,6 @@ export const toGatewayError = (failure: CallerFailure, integration?: string): In
         stage: failure.stage,
         reason: failure.reason,
         detail: failure.detail
-      })
-    case "InvocationError":
-      return fromInvocationError(failure, { name: integration ?? "the tool", readOnly: false })
-    case "HostToolError":
-      return new ToolCallFailed({
-        tool: failure.handler,
-        reason: "tool_error",
-        detail: failure.detail,
-        mayHaveWritten: false
       })
     default:
       return failure
