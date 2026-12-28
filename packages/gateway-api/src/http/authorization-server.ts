@@ -196,8 +196,6 @@ export const gatewayApiResource = mcpOAuthIssuer
 export interface McpOAuthAuthentication {
   readonly profile: Profile
   readonly actor: OAuthActor
-  readonly expiresAt: Date
-  readonly scope: "mcp"
 }
 
 export interface McpOAuthHandle {
