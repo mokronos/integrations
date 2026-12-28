@@ -38,10 +38,3 @@ export const IntegrationSkillsResponse = Schema.Struct({
   error: Schema.optional(Schema.String)
 })
 export type IntegrationSkillsResponse = typeof IntegrationSkillsResponse.Type
-
-export const IntegrationsResponse = Schema.Struct({
-  generatedAt: Schema.String,
-  integrations: Schema.Array(IntegrationOverview),
-  error: Schema.optional(Schema.String)
-})
-export type IntegrationsResponse = typeof IntegrationsResponse.Type

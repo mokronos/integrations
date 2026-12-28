@@ -6,20 +6,12 @@ import { HttpApiClient } from "effect/http-api"
 // — handlers, store, MCP — into every consumer of this client.
 import { AgentApi } from "@integragents/gateway-api/agent-definition"
 import {
-  Connection,
   GatewayIncompatible,
   GatewayMetadata,
   gatewayProtocolVersion,
   GatewayUnavailable,
   protocolVersionHeader,
-  UnexpectedResponse,
-  Integration,
-  IntegrationDiscovery,
-  IntegrationOverview,
-  IntegrationSearchResponse,
-  IntegrationValidationReport,
-  Tool,
-  ToolSummary
+  UnexpectedResponse
 } from "@integragents/contracts"
 
 export type GatewayCredential =
@@ -111,34 +103,13 @@ const makeEndpoints = (transport: GatewayTransport) => HttpApiClient.makeWith(Ag
 
 export interface GatewayClient extends GatewayEndpoints {
   readonly url: string
-  readonly metadata: Effect.Effect<GatewayMetadata, GatewayIncompatible | GatewayUnavailable | UnexpectedResponse>
-  readonly health: Effect.Effect<boolean>
 }
 
 export const makeGatewayClient = Effect.fn("GatewayClient.make")(function* (
   options: GatewayClientOptions
 ): Effect.fn.Return<GatewayClient, never, HttpClient.HttpClient> {
-  const http = yield* HttpClient.HttpClient
   const transport = yield* gatewayTransport(options)
-  const metadata = readGatewayMetadata(transport.baseUrl).pipe(Effect.provideService(HttpClient.HttpClient, http))
-  return {
-    ...(yield* makeEndpoints(transport)),
-    url: transport.baseUrl,
-    metadata,
-    health: Effect.match(metadata, { onFailure: () => false, onSuccess: () => true })
-  }
+  return { ...(yield* makeEndpoints(transport)), url: transport.baseUrl }
 })
 
-export {
-  AgentApi,
-  Connection,
-  GatewayMetadata,
-  gatewayProtocolVersion,
-  Integration,
-  IntegrationDiscovery,
-  IntegrationOverview,
-  IntegrationSearchResponse,
-  IntegrationValidationReport,
-  Tool,
-  ToolSummary
-}
+export { AgentApi }

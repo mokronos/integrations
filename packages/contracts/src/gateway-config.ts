@@ -70,18 +70,6 @@ export interface ClientConnection {
   readonly apiKey: string
 }
 
-export const resolveClientConnection = async (
-  environment: NodeJS.ProcessEnv = process.env
-): Promise<ClientConnection | undefined> => {
-  const url = environment["INTEGRATIONS_URL"]
-  const apiKey = environment["INTEGRATIONS_API_KEY"]
-  if (url !== undefined && url.length > 0 && apiKey !== undefined && apiKey.length > 0) {
-    return { url, apiKey }
-  }
-  const config = await readGatewayConfig(integrationsHome(environment))
-  return config === undefined ? undefined : { url: config.url, apiKey: config.apiKey }
-}
-
 export const resolveOperatorConnection = async (
   environment: NodeJS.ProcessEnv = process.env
 ): Promise<ClientConnection | undefined> => {

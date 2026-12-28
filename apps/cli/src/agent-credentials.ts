@@ -1,4 +1,4 @@
-import { AgentApi, gatewayTransport, resolveClientConnection } from "@integragents/client"
+import { AgentApi, gatewayTransport } from "@integragents/client"
 import { HttpApiClient } from "effect/http-api"
 import { chmod, mkdir, open, rm, stat } from "node:fs/promises"
 import { hostname } from "node:os"
@@ -9,7 +9,7 @@ import type { HttpClient } from "effect/http"
 import type { ClientConnection, GatewayTransport } from "@integragents/client"
 import { GatewayUnavailable, whenPresent } from "@integragents/contracts"
 import type { CredentialIdentity } from "@integragents/contracts"
-import { integrationsHome } from "@integragents/contracts/gateway-config"
+import { integrationsHome, readGatewayConfig } from "@integragents/contracts/gateway-config"
 import { attempt, cliError, IntegrationsCliError, thrownMessage } from "./connection.ts"
 
 /**
@@ -409,7 +409,8 @@ export const connectToGateway = Effect.fn("Cli.connectToGateway")(function* (): 
   const apiKey = process.env["INTEGRATIONS_API_KEY"]
   const configured: ClientConnection | undefined =
     url !== undefined && url.length > 0 && apiKey !== undefined && apiKey.length > 0 ? { url, apiKey } : undefined
-  const connection = configured ?? (yield* loggedIn()) ?? (yield* Effect.promise(() => resolveClientConnection()))
+  const connection =
+    configured ?? (yield* loggedIn()) ?? (yield* Effect.promise(() => readGatewayConfig(integrationsHome())))
   if (connection === undefined) {
     return yield* cliError(
       "No integrations gateway configured. Run `i login --url <gateway>`, set INTEGRATIONS_URL and INTEGRATIONS_API_KEY, or start the local gateway with `ii serve`."

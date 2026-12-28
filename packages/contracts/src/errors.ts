@@ -98,7 +98,6 @@ export const Resource = Schema.Literals([
   "oauth-session",
   "oauth-request",
   "oauth-application",
-  "oauth-grant",
   "route",
   "resource",
   "app-session",
@@ -937,7 +936,6 @@ export interface ErrorPresentation {
   readonly retryable: boolean
   readonly category: ErrorCategory
   readonly traceId: string | undefined
-  readonly field: string | undefined
   readonly issues: ReadonlyArray<Issue>
 }
 
@@ -964,7 +962,6 @@ export const presentError = (error: GatewayError): ErrorPresentation => {
     retryable: error.retryable,
     category: categoryOf(error, status),
     traceId: error._tag === "GatewayFailure" || error._tag === "CallNotRecorded" ? error.traceId : undefined,
-    field: error._tag === "InvalidInput" ? error.field : undefined,
     issues: error._tag === "InvalidInput" ? (error.issues ?? []) : []
   }
 }

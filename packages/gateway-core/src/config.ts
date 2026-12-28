@@ -6,7 +6,6 @@ export {
   operatorGatewayConfigPath,
   readGatewayConfig,
   readOperatorGatewayConfig,
-  resolveClientConnection,
   resolveOperatorConnection,
   writeGatewayConfig,
   writeOperatorGatewayConfig
