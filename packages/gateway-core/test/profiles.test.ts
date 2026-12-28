@@ -10,7 +10,6 @@ import {
   ToolName,
   SubjectId,
   defaultTenantId,
-  forgetConnection,
   includeConnectionTools,
   listEffectiveTools,
   makeGatewayEvents,
@@ -272,7 +271,7 @@ describe("profiles", () => {
         }))
       })
 
-      yield* forgetConnection({ store: gateway, tenantId: defaultTenantId, connection: ada })
+      yield* gateway.removeProfileConnection(defaultTenantId, ada)
 
       expect((yield* gateway.listProfileTools(profile.id)).map((row) => row.connection)).toEqual(
         expect.arrayContaining([template, grace])

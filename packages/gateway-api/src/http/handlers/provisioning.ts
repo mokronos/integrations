@@ -8,7 +8,6 @@ import { HttpApiBuilder } from "effect/http-api"
 import {
   clientMetadataPath,
   connectionRefOf,
-  forgetConnection,
   pageIntegration,
   providerRefusalOf,
   GatewayStoreService
@@ -239,11 +238,7 @@ export const ProvisioningLayer = HttpApiBuilder.group(GatewayApi, "provisioning"
           const { slug } = yield* requireIntegration(request.params["slug"])
           const owned = yield* capture(integrations.listConnections({ integration: slug }))
           yield* Effect.forEach(owned, (connection) =>
-            forgetConnection({
-              store,
-              tenantId,
-              connection: connectionRefOf(connection.owner, slug, connection.name)
-            }).pipe(capture)
+            capture(store.removeProfileConnection(tenantId, connectionRefOf(connection.owner, slug, connection.name)))
           )
           yield* capture(integrations.removeIntegration(slug))
           return {
