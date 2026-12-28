@@ -10,7 +10,6 @@ import { Effect } from "effect"
 import {
   ConnectionName,
   connectionRefKey,
-  type ConnectionRef,
   type IntegrationSlug,
   type ProfileId,
   type ProfileToolInput,
@@ -76,15 +75,6 @@ export const includeConnectionTools = Effect.fn("Profiles.includeConnection")(fu
     connection: input.connection
   })
   yield* Effect.forEach(profiles, (profile) => store.addProfileTools(profile.id, added), { discard: true })
-})
-
-/** Drops the tools that named exactly this connection. A user's connection leaving keeps the template. */
-export const forgetConnection = Effect.fn("Profiles.forgetConnection")(function* (input: {
-  readonly store: ProfileStore
-  readonly tenantId: TenantId
-  readonly connection: ConnectionRef
-}): Effect.fn.Return<void, GatewayStoreError> {
-  yield* input.store.removeProfileConnection(input.tenantId, input.connection)
 })
 
 /**

@@ -100,7 +100,10 @@ export interface ProfileStore {
   listProfileConnections(tenantId: TenantId): Effect.Effect<ReadonlyArray<ConnectionRef>, GatewayStoreError>
   /** The connections the profile has a tool on, each once, in the order its tools name them. */
   listHeldConnections(id: ProfileId): Effect.Effect<ReadonlyArray<ConnectionRef>, GatewayStoreError>
-  /** Takes the tools that name exactly this connection out of every profile that is not revoked; how many went. */
+  /**
+   * Takes the tools that name exactly this connection out of every profile that is not revoked; how many went.
+   * A person's connection leaving keeps the template.
+   */
   removeProfileConnection(tenantId: TenantId, connection: ConnectionRef): Effect.Effect<number, GatewayStoreError>
 
   addApiKey(input: {

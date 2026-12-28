@@ -36,7 +36,6 @@ import {
   boundToolAddress,
   coreInvokeDependencies,
   deliverDueApprovalNotifications,
-  forgetConnection,
   GatewayEvents,
   GatewayStoreService,
   includeConnectionTools,
@@ -300,13 +299,7 @@ export const removeConnectionByName = Effect.fn("Gateway.removeConnection")(func
       name: match.name
     })
   )
-  yield* capture(
-    forgetConnection({
-      store,
-      tenantId,
-      connection: connectionRefOf(match.owner, match.integration, match.name)
-    })
-  )
+  yield* capture(store.removeProfileConnection(tenantId, connectionRefOf(match.owner, match.integration, match.name)))
   return { removed: true as const, owner, integration, connection: match.name }
 })
 
