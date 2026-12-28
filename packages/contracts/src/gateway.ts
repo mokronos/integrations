@@ -5,10 +5,11 @@ import {
   ConnectionName,
   ConnectionOwner,
   IntegrationSlug,
+  onlyAccount,
   ProfileCapability,
   ToolName
 } from "./vocabulary.ts"
-import { Attachment } from "./attachment.ts"
+import { Attachment, ToolReply } from "./attachment.ts"
 import { OAuthSessionView } from "./oauth.ts"
 import { ArgumentPattern } from "./argument-paths.ts"
 import { InputQuestion } from "./input.ts"
@@ -83,47 +84,56 @@ export const connectionRefOf = (
   owner === "org"
     ? { owner: "org", integration, name }
     : { owner: "user", subject: SubjectId.make(owner.slice(userOwnerPrefix.length)), integration, name }
+/** The connection a reference stands for when `subject` calls; none for a template and a caller that is no person. */
+export const connectionFor = (connection: ConnectionRef, subject: SubjectId | undefined): ConnectionRef | undefined =>
+  isDelegationTemplate(connection)
+    ? subject === undefined
+      ? undefined
+      : connectionRefOf(userOwner(subject), connection.integration, connection.name)
+    : connection
 /** The template with the subject removed, which is how policy names a delegated tool. */
 export const delegationTemplateOf = (connection: ConnectionRef): ConnectionRef =>
   connection.owner === "org"
     ? connection
     : { owner: "user", integration: connection.integration, name: connection.name }
+/** How a profile names a connection the integration host holds: a person's own by its template. */
+export const profileConnectionRef = (
+  owner: ConnectionOwner,
+  integration: IntegrationSlug,
+  name: ConnectionName
+): ConnectionRef => delegationTemplateOf(connectionRefOf(owner, integration, name))
 export const connectionRefKey = (connection: ConnectionRef): string =>
   [connection.owner, connectionSubject(connection) ?? "", connection.integration, connection.name].join("\u0000")
 export const sameConnectionRef = (left: ConnectionRef, right: ConnectionRef): boolean =>
   connectionRefKey(left) === connectionRefKey(right)
 const utf8 = new TextEncoder()
-/**
- * Segments are joined by three underscores, so each one keeps its own runs to
- * at most two and the joiner stays unambiguous. Slugs already arrive with
- * single internal separators, so a `_` is carried through as itself and only
- * `-` has to widen; that keeps the readable part of a name readable.
- */
-const aliasJoiner = "___"
-const aliasSlugPart = (value: string): string => value.replaceAll("-", "__")
+const aliasJoiner = "__"
 /** Subject ids come from an identity provider, so nothing about them is assumed. */
 const aliasSubjectPart = (value: string): string =>
   Array.from(utf8.encode(value), (byte) =>
     (byte >= 0x61 && byte <= 0x7a) || (byte >= 0x30 && byte <= 0x39)
       ? String.fromCharCode(byte)
-      : `__${byte.toString(16).padStart(2, "0")}`
+      : `_${byte.toString(16).padStart(2, "0")}`
   ).join("")
+const aliasPrefix = (connection: ConnectionRef): ReadonlyArray<string> => {
+  if (connection.owner === "org") return ["shared"]
+  return connection.subject === undefined ? [] : ["user", aliasSubjectPart(connection.subject)]
+}
+/**
+ * `<service>__<account>` for the caller's own account, `shared__` in front of
+ * one everyone uses, and the bare service when everyone uses its only account.
+ * How many parts there are tells the forms apart, so no two connections share
+ * an alias.
+ */
 export const aliasForConnection = (connection: ConnectionRef): Alias =>
   Alias.make(
-    [
-      connection.owner,
-      ...(connection.owner === "user" && connection.subject !== undefined
-        ? [aliasSubjectPart(connection.subject)]
-        : []),
-      aliasSlugPart(connection.integration),
-      aliasSlugPart(connection.name)
-    ].join(aliasJoiner)
+    connection.owner === "org" && connection.name === onlyAccount
+      ? connection.integration
+      : [...aliasPrefix(connection), connection.integration, connection.name].join(aliasJoiner)
   )
 
 export const ApprovalMethod = Schema.Literals(["elicitation", "link", "none"])
 export type ApprovalMethod = typeof ApprovalMethod.Type
-export const McpSurface = Schema.Literals(["tools", "discovery"])
-export type McpSurface = typeof McpSurface.Type
 /** How a profile treats one enabled tool. A tool that is off has no decision at all. */
 export const ToolDecision = Schema.Literals(["allow", "require_approval"])
 export type ToolDecision = typeof ToolDecision.Type
@@ -153,7 +163,6 @@ export const Profile = Schema.Struct({
   name: Schema.String,
   capabilities: Schema.Array(ProfileCapability),
   approvalMethod: ApprovalMethod,
-  mcpSurface: McpSurface,
   approvalGroupWindowMinutes: ApprovalGroupWindowMinutes,
   /** Tools of newly connected services are enabled with their default decision. */
   includeNewTools: Schema.Boolean,
@@ -253,6 +262,8 @@ export const PendingApproval = Schema.Struct({
   result: Schema.NullOr(Schema.Json),
   /** What the approved call returned beside its result. */
   attachments: Schema.Array(Attachment),
+  /** The answer as an MCP server gave it, whether the call succeeded or failed. */
+  reply: Schema.optional(ToolReply),
   /** Why the call failed or was denied, as a person reads it. */
   error: Schema.NullOr(Schema.String),
   /** The failure behind `error` when the approved call failed, with its hint and fields. */
@@ -363,6 +374,8 @@ export const InvocationSucceeded = Schema.Struct({
   result: Schema.Json,
   /** Media, files and resources the tool returned beside its result. */
   attachments: Schema.optional(Schema.Array(Attachment)),
+  /** The answer as an MCP server gave it; absent for every other kind of tool. */
+  reply: Schema.optional(ToolReply),
   /** The MCP App its result renders in, for a human to open. */
   app: Schema.optional(AppSessionLink)
 })
@@ -380,7 +393,9 @@ export type InvocationDenied = typeof InvocationDenied.Type
 export const InvocationFailed = Schema.Struct({
   status: Schema.Literal("failed"),
   message: Schema.String,
-  error: Schema.optional(GatewayError)
+  error: Schema.optional(GatewayError),
+  /** What an MCP server answered along with saying the call failed. */
+  reply: Schema.optional(ToolReply)
 })
 export type InvocationFailed = typeof InvocationFailed.Type
 /** The longest a read of an approval is held open for its decision. */

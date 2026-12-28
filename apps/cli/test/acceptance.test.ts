@@ -4,14 +4,22 @@ import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer, Schema } from "effect"
 import { Base64Url } from "effect/encoding"
 import { FetchHttpClient, HttpBody, HttpClient, HttpClientRequest } from "effect/http"
-import { aliasForConnection, ConnectionName, IntegrationSlug } from "@integragents/contracts"
+import { aliasForConnection, onlyAccount, ConnectionName, IntegrationSlug } from "@integragents/contracts"
 import { agentCli, freePort, operatorCli, repoRoot, run, temporaryDirectory, testServices } from "./fixtures.ts"
 
 const services = Layer.merge(testServices, FetchHttpClient.layer)
 
 const parseOutput = <A>(schema: Schema.Codec<A>, text: string): A => Schema.decodeUnknownSync(schema)(JSON.parse(text))
 
-const orgAlias = (integration: string, name: string): string =>
+/** The alias of an account its own user calls, or of the only one a service without a login has. */
+const aliasOf = (integration: string, name: string): string =>
+  aliasForConnection({
+    owner: name === onlyAccount ? "org" : "user",
+    integration: IntegrationSlug.make(integration),
+    name: ConnectionName.make(name)
+  })
+
+const sharedAlias = (integration: string, name: string): string =>
   aliasForConnection({
     owner: "org",
     integration: IntegrationSlug.make(integration),
@@ -591,7 +599,7 @@ describe("integrations CLI acceptance", { concurrent: true }, () => {
         const listed = parseOutput(ConnectionsOutput, (yield* integrations(["connections"])).stdout)
         const address = listed.connections[0]?.address ?? ""
         const connectionName = listed.connections[0]?.name ?? ""
-        const alias = orgAlias(slug, connectionName)
+        const alias = aliasOf(slug, connectionName)
 
         expect(toolsOutput.connections).toMatchObject([{ alias, connection: connectionName }])
         expect(toolNames(toolsOutput)).toEqual(["tickets.create"])
@@ -600,7 +608,7 @@ describe("integrations CLI acceptance", { concurrent: true }, () => {
         const schema = yield* integrations(["schema", alias, "tickets.create"])
         expect(schema.exitCode, schema.stderr).toBe(0)
         expect(schema.stdout).toContain("title")
-        expect(address).toMatch(new RegExp(`^tools\\.${slug}\\.org\\.`))
+        expect(address).toMatch(new RegExp(`^tools\\.${slug}\\.user:local-operator\\.private`))
 
         yield* loginOperator(gateway)
         const operator = (args: ReadonlyArray<string>) =>
@@ -622,14 +630,14 @@ describe("integrations CLI acceptance", { concurrent: true }, () => {
           agentCli,
           [
             "execute",
-            orgAlias(slug, connectionName),
+            aliasOf(slug, connectionName),
             "tickets.create",
             JSON.stringify({ body: { title: "Connected" } })
           ],
           { ...gateway.environment, INTEGRATIONS_API_KEY: key.secret }
         )
-        expect(executed.exitCode, executed.stderr).toBe(0)
-        expect(executed.stdout).toContain("pending")
+        expect(executed.exitCode).not.toBe(0)
+        expect(executed.stdout + executed.stderr).toContain("cannot be authorized on behalf of")
         expect(vendor.invocations()).toBe(0)
       }).pipe(Effect.provide(services)),
     60_000
@@ -652,8 +660,8 @@ describe("integrations CLI acceptance", { concurrent: true }, () => {
         }
         const { connections } = parseOutput(ConnectionsOutput, (yield* integrations(["connections"])).stdout)
         expect(connections).toHaveLength(2)
-        const subject = orgAlias("subject", connections[0]?.name ?? "")
-        const summary = orgAlias("summary", connections[1]?.name ?? "")
+        const subject = aliasOf("subject", connections[0]?.name ?? "")
+        const summary = aliasOf("summary", connections[1]?.name ?? "")
 
         const found = yield* schemaOf(summary, "tickets.create")
         expect(found.exitCode, found.stderr).toBe(0)
@@ -670,10 +678,10 @@ describe("integrations CLI acceptance", { concurrent: true }, () => {
           error: { resource: "tool", id: `${summary}.tickets.delete`, known: ["tickets.create"] }
         })
 
-        const wrongAlias = yield* schemaOf("summary", "tickets.create")
+        const wrongAlias = yield* schemaOf("summaries", "tickets.create")
         expect(wrongAlias.exitCode).toBe(2)
         expect(JSON.parse(wrongAlias.stderr)).toMatchObject({
-          error: { resource: "connection", id: "summary", known: [subject, summary] }
+          error: { resource: "connection", id: "summaries", known: [subject, summary] }
         })
       }).pipe(Effect.provide(services)),
     60_000
@@ -693,7 +701,7 @@ describe("integrations CLI acceptance", { concurrent: true }, () => {
 
         const discovered = parseOutput(DiscoveredOutput, (yield* clientCli(["discover", vendor.specUrl])).stdout)
         const slug = discovered.integration.slug
-        yield* clientCli(["connect", slug, "--credential-env", "ACCEPTANCE_TOKEN"])
+        yield* clientCli(["connect", slug, "--shared", "--connection", "team", "--credential-env", "ACCEPTANCE_TOKEN"])
         const connections = parseOutput(ConnectionsOutput, (yield* clientCli(["connections"])).stdout)
         const connectionName = connections.connections[0]?.name ?? ""
         const operatorCatalog = yield* operator(["integrations"])
@@ -730,11 +738,11 @@ describe("integrations CLI acceptance", { concurrent: true }, () => {
         )
         expect(toolNames(visible)).toEqual(["tickets.create"])
         expect(visible.connections[0]?.connection).toBe(connectionName)
-        expect(visible.connections[0]?.alias).toBe(orgAlias(slug, connectionName))
-        expect(visible.next).toBe(`i schema ${orgAlias(slug, connectionName)} tickets.create`)
-        const visibleSchema = yield* clientCli(["schema", orgAlias(slug, connectionName), "tickets.create"], sandbox)
+        expect(visible.connections[0]?.alias).toBe(sharedAlias(slug, connectionName))
+        expect(visible.next).toBe(`i schema ${sharedAlias(slug, connectionName)} tickets.create`)
+        const visibleSchema = yield* clientCli(["schema", sharedAlias(slug, connectionName), "tickets.create"], sandbox)
         expect(visibleSchema.exitCode, visibleSchema.stderr).toBe(0)
-        const hiddenSchema = yield* clientCli(["schema", orgAlias(slug, connectionName), "tickets.delete"], sandbox)
+        const hiddenSchema = yield* clientCli(["schema", sharedAlias(slug, connectionName), "tickets.delete"], sandbox)
         expect(hiddenSchema.exitCode).toBe(2)
         expect(hiddenSchema.stderr).toContain("Unknown tool")
         expect(hiddenSchema.stderr).toContain("tickets.create")
@@ -742,7 +750,7 @@ describe("integrations CLI acceptance", { concurrent: true }, () => {
         const executed = yield* clientCli(
           [
             "execute",
-            orgAlias(slug, connectionName),
+            sharedAlias(slug, connectionName),
             "tickets.create",
             JSON.stringify({ body: { title: "Delegated" } })
           ],
@@ -752,7 +760,10 @@ describe("integrations CLI acceptance", { concurrent: true }, () => {
         expect(executed.stdout).toContain("succeeded")
         expect(vendor.seenKeys()).toEqual(["acceptance-secret"])
 
-        const refused = yield* clientCli(["execute", orgAlias(slug, connectionName), "tickets.delete", "{}"], sandbox)
+        const refused = yield* clientCli(
+          ["execute", sharedAlias(slug, connectionName), "tickets.delete", "{}"],
+          sandbox
+        )
         expect(refused.exitCode).toBe(2)
 
         const audit = parseOutput(AuditOutput, (yield* operator(["audit", "--profile", profile.id])).stdout)
@@ -834,10 +845,10 @@ describe("integrations CLI acceptance", { concurrent: true }, () => {
 
         const discovered = parseOutput(DiscoveredOutput, (yield* clientCli(["discover", vendor.specUrl])).stdout)
         const slug = discovered.integration.slug
-        yield* clientCli(["connect", slug, "--credential-env", "ACCEPTANCE_TOKEN"])
+        yield* clientCli(["connect", slug, "--shared", "--connection", "team", "--credential-env", "ACCEPTANCE_TOKEN"])
         const connections = parseOutput(ConnectionsOutput, (yield* clientCli(["connections"])).stdout)
         const connectionName = connections.connections[0]?.name ?? ""
-        const alias = orgAlias(slug, connectionName)
+        const alias = sharedAlias(slug, connectionName)
         const profile = parseOutput(IdOutput, (yield* operator(["profile", "sandbox"])).stdout)
         yield* operator(["profile-tool", profile.id, slug, "tickets.create", "ask", "--connection", connectionName])
         const copy = parseOutput(
@@ -903,7 +914,7 @@ describe("integrations CLI acceptance", { concurrent: true }, () => {
         yield* integrations(["connect", "fixture"])
         const { connections } = parseOutput(ConnectionsOutput, (yield* integrations(["connections"])).stdout)
         const name = connections[0]?.name ?? ""
-        const alias = orgAlias("fixture", name)
+        const alias = aliasOf("fixture", name)
         const downloads = yield* temporaryDirectory("integrations-out-")
         const isImage = (file: string) =>
           Effect.promise(async () => (await Bun.file(file).bytes()).slice(1, 4)).pipe(

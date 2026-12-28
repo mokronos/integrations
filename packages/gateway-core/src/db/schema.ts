@@ -325,6 +325,8 @@ export const gatewayPendingApproval = sqliteTable(
     result: text("result"),
     /** What the call returned beside its result, sealed like it. */
     attachments: text("attachments"),
+    /** The answer as an MCP server gave it, sealed like the result. */
+    reply: text("reply"),
     error: text("error"),
     /** The typed failure behind an approved call's `error`, sealed like its result. */
     failure: text("failure"),
@@ -508,6 +510,8 @@ export const gatewayAppSession = sqliteTable(
     oauthApplicationId: text("oauth_application_id"),
     credentialName: text("credential_name"),
     agent: text("agent"),
+    /** The person the call acted for, whose connections the view reaches. */
+    subjectId: text("subject_id"),
     alias: text("alias").notNull(),
     tool: text("tool").notNull(),
     /** Sealed, like an approval's: the arguments and result are the caller's data. */

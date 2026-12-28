@@ -45,7 +45,7 @@ const app = (key: string) => (tool: string, input: Schema.Json, attempt?: string
     [
       agent,
       "execute",
-      "org___fjel___default",
+      "fjel",
       tool,
       JSON.stringify(input),
       ...(attempt === undefined ? [] : ["--idempotency-key", attempt])

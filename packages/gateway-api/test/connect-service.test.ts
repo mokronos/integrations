@@ -9,15 +9,19 @@ import { nativeConnect } from "@integragents/integrations/native-egress"
 import { temporaryDirectory, testEncryption, testServices } from "./fixtures.ts"
 import {
   createGatewayHandler,
+  defaultTenantId,
   gatewayCoreLayer,
   GatewayEvents,
   GatewayStoreService,
   libsqlLayer,
   OAuthFlowSessions
 } from "./gateway.ts"
+import { SubjectId } from "@integragents/contracts"
 import { mcpClient, mcpJson, profileWithKey } from "./http-support.ts"
 
 const publicUrl = "http://gateway.test"
+const ada = SubjectId.make("ada")
+const grace = SubjectId.make("grace")
 
 /** How a service lets callers in: anyone, whoever signs in, or whoever holds its key. */
 type Entry = "open" | "oauth" | "key"
@@ -143,9 +147,10 @@ const gateway = Effect.fnUntraced(function* (registryUrl: string = unreachable) 
     dashboardUrl: () => publicUrl,
     registryUrl
   })
+  yield* Effect.forEach([ada, grace], (id) => store.createSubject({ id, tenantId: defaultTenantId }), { discard: true })
   /** A profile whose agent may connect services, and takes no tools it did not ask for. */
-  const agent = Effect.fnUntraced(function* (name: string) {
-    const { profile, key } = yield* profileWithKey(store, name, [])
+  const agent = Effect.fnUntraced(function* (name: string, person: SubjectId = ada) {
+    const { profile, key } = yield* profileWithKey(store, name, [], person)
     return { profile, secret: key.secret }
   })
   /** The user, at the provider: approves, and follows the redirect back to the gateway. */
@@ -163,6 +168,8 @@ const gateway = Effect.fnUntraced(function* (registryUrl: string = unreachable) 
 const Connection = Schema.Struct({
   status: Schema.String,
   service: Schema.String,
+  account: Schema.String,
+  shared: Schema.optional(Schema.Boolean),
   url: Schema.optional(Schema.String),
   tools: Schema.optional(Schema.Array(Schema.Struct({ name: Schema.String, needsApproval: Schema.Boolean })))
 })
@@ -201,11 +208,9 @@ describe("an agent connecting a service", () => {
 
       expect(asked).toHaveLength(1)
       expect(connected.status).toBe("connected")
-      const alias = sorted(connected)[0]?.name.replace("__add_note", "") ?? ""
+      const alias = `${connected.service}__private`
       expect(sorted(connected)).toEqual(toolsOn(alias))
-      const read = yield* Effect.promise(() =>
-        client.callTool({ name: "call_tool", arguments: { name: `${alias}__list_notes` } })
-      )
+      const read = yield* Effect.promise(() => client.callTool({ name: `${alias}__list_notes`, arguments: {} }))
       expect(read.content).toMatchObject([{ type: "text", text: expect.stringContaining("milk") }])
       const listed = (yield* Effect.promise(() => client.listTools())).tools.map((tool) => tool.name)
       expect(listed).toContain(`${alias}__list_notes`)
@@ -284,6 +289,37 @@ describe("an agent connecting a service", () => {
     }).pipe(Effect.provide(core))
   )
 
+  it.effect("keeps an account its user signed in to from everybody else, and shares one it was asked to share", () =>
+    Effect.gen(function* () {
+      const url = yield* service("oauth")
+      const { agent, handle, signIn } = yield* gateway()
+      const signingIn = {
+        action: "accept" as const,
+        asked: new Array<string>(),
+        modes: { form: false, url: true },
+        open: signIn
+      }
+      const adas = yield* mcpClient(handle, (yield* agent("adas")).secret, signingIn)
+      const graces = yield* mcpClient(handle, (yield* agent("graces", grace)).secret)
+      const accountsSeenBy = (client: typeof adas, slug: string) =>
+        Effect.map(mcpJson(client, "search_services", { query: slug }), ({ known }) => known)
+
+      const own = decodeConnection(yield* mcpJson(adas, "connect_service", { service: url }))
+      const { service: slug } = own
+      expect([own.account, own.shared]).toEqual(["private", undefined])
+      expect(yield* accountsSeenBy(graces, slug)).toMatchObject([{ accounts: [] }])
+
+      const team = decodeConnection(
+        yield* mcpJson(adas, "connect_service", { service: slug, account: "team", shared: true })
+      )
+      expect([team.account, team.shared]).toEqual(["team", true])
+      expect(sorted(team)).toEqual(toolsOn(`shared__${slug}__team`))
+      expect(yield* accountsSeenBy(graces, slug)).toMatchObject([
+        { accounts: [{ account: "team", shared: true, status: "not_allowed" }] }
+      ])
+    }).pipe(Effect.provide(core))
+  )
+
   it.effect("sends the user to allow a connection the profile did not make, instead of taking it", () =>
     Effect.gen(function* () {
       const url = yield* service("oauth")
@@ -301,13 +337,13 @@ describe("an agent connecting a service", () => {
       const client = yield* mcpClient(handle, other.secret)
       const known = yield* mcpJson(client, "search_services", { query: slug })
       expect(known["known"]).toMatchObject([
-        { service: slug, accounts: [{ account: "default", status: "not_allowed" }] }
+        { service: slug, accounts: [{ account: "private", status: "not_allowed" }] }
       ])
       const refused = decodeConnection(yield* mcpJson(client, "connect_service", { service: slug }))
 
       expect(refused).toMatchObject({
         status: "waiting_for_user",
-        url: `${publicUrl}/integrations/${slug}?allow=${other.profile.id}&account=default`
+        url: `${publicUrl}/integrations/${slug}?allow=${other.profile.id}&account=private`
       })
       expect(yield* store.listProfileTools(other.profile.id)).toEqual([])
     }).pipe(Effect.provide(core))
@@ -324,7 +360,7 @@ describe("an agent connecting a service", () => {
 
       expect(waiting).toMatchObject({
         status: "waiting_for_user",
-        url: `${publicUrl}/integrations/${waiting.service}?allow=${profile.id}&account=default`
+        url: `${publicUrl}/integrations/${waiting.service}?allow=${profile.id}&account=private`
       })
     }).pipe(Effect.provide(core))
   )

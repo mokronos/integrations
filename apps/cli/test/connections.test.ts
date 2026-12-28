@@ -48,7 +48,7 @@ const gateway = Effect.acquireRelease(
         url.endsWith("/v1/integrations")
           ? Response.json({ integrations })
           : url.endsWith("/v1/connections")
-            ? Response.json({ connections })
+            ? Response.json({ connections, subject: null })
             : new Response("", { status: 404 })
     })
   ),
@@ -81,7 +81,9 @@ layer(testServices)("a connection that needs authorizing again", (it) => {
 
   it.effect("does not hide the others from the list of connections, and says why", () =>
     Effect.gen(function* () {
-      expect((yield* list("connections")).connections).toEqual(connections)
+      expect((yield* list("connections")).connections).toEqual(
+        connections.map((entry) => ({ ...entry, owner: "shared" }))
+      )
     })
   )
 

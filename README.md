@@ -361,17 +361,25 @@ const invoke = Effect.gen(function* () {
 
 ## Delegated access
 
-A tool can act for the person the agent is serving rather than for the
-organisation. The administrator enables it on a delegation template: a
-user-owned connection with no subject, so its alias reads `user___gmail___work`
-rather than naming anyone. Such a tool acts for the subject, the gateway's id
-for a person, that the caller's credential belongs to; no call names one. A
+An account belongs to the person who connected it, unless they share it. Its
+tools go by the service and the account, such as `gmail__private__send_email`,
+and act for whoever calls: a profile enables them once, and everyone who uses
+the profile reaches their own account of that name. An account shared with
+everybody on the gateway is marked in the name:
+`shared__gmail__team__send_email`. A service without a login has one account,
+which everybody uses, and needs neither: `openmeteo__forecast`.
+
+Who calls is the person the caller's credential belongs to; no call names one. A
 login through `i login` or an MCP client belongs to whoever approved it. An API
-key belongs to the subject it was issued for (`POST /v1/profiles/:id/keys` with
-`subject`), which an administrator mirrors from the application's own users
-through `POST /v1/subjects`. A credential without a subject does not see
-delegated tools. An embedding host that identifies its users itself passes the
-subject to `invokeAsProfile`.
+key belongs to the person who issued it, or to the subject it was issued for
+(`POST /v1/profiles/:id/keys` with `subject`), which an administrator mirrors
+from the application's own users through `POST /v1/subjects`; `"subject": null`
+issues one for nobody. A credential for nobody sees shared accounts alone. An
+embedding host that identifies its users itself passes the subject to
+`invokeAsProfile`.
+
+In the HTTP API, the owner of a shared account reads `org` and that of a
+personal one `user:<subject>`.
 
 The first call for a subject who has not connected yet does not fail. The
 gateway starts the OAuth flow bound to that subject and answers
@@ -405,24 +413,35 @@ profile. What the server advertises depends on the profile's settings, made in
 the dashboard. Calls are attributed to the key or OAuth application and to
 the name the MCP client reports about itself.
 
-**Finding tools.** By default the server lists that profile's tools under
-`<connection-alias>__<tool-name>`, so tools from multiple enabled connections
-remain distinct, and leaves searching them and composing them in code to the
-app. A connection alias spells out the whole reference — `org___github___work`,
-or `user___sebastian___github___work` for a connection held on one person's
-behalf — so no two connections can share one. For an app that loads every tool
-into the conversation, a profile can serve `search_tools`, `describe_tools`,
-`call_tool`, and `check_approval` instead.
+**Tools.** The server lists every tool the profile enables, named
+`<service>__<account>__<tool>` as described under
+[Delegated access](#delegated-access). Searching them, loading them on demand and
+composing them in code is the app's work, and the gateway offers no tools for
+it. An app that loads every tool into the conversation is not a good fit.
 
-**Connecting services.** Either way, a profile that holds `provision_connections`
-also gets `search_services` and `connect_service`. An agent that lacks a service
-finds it, asks to connect it, and its user signs in through the browser; the
-agent is then told which tools it gained, and can call them right away with
-`call_tool` when its app does not refresh its tool list. The agent never carries
-a credential: a service that takes a key sends the user to the dashboard to enter
-it. A connection some other profile made is not the agent's to take either; its
-user has to allow it there.
+**What passes through.** A tool's answer reaches the client as its server gave
+it: content, structured content, `_meta`, and the same for a call that failed.
+So do the server's instructions, its prompts (named like tools), its resources
+and resource templates, its skills, the progress of a running call, and the
+questions a 2026-07-28 server asks. Three things change on the way: files over
+2 MB become links to the gateway's copy, output schemas over 64 KB are left out,
+and a server of an older protocol version that asks something in the middle of a
+call is told that nobody can answer.
 
-Two things stay CLI-only for now: a tool result carrying a blob handle comes
-back as the handle rather than the bytes, and local file arguments are refused
-instead of uploaded. Both say so in the result.
+Claude Code cuts a server's instructions after 4,096 characters. Have it read
+them in full (v2.1.280 or later) in `~/.claude/settings.json`:
+
+```json
+{ "env": { "CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH": "16384" } }
+```
+
+**Connecting services.** A profile that holds `provision_connections` also gets
+`search_services` and `connect_service`. An agent that lacks a service finds it,
+asks to connect it, and its user signs in through the browser; the new tools
+then join the app's list. The account is the user's own unless the agent asks for
+a shared one. The agent never carries a credential: a service that takes a key
+sends the user to the dashboard to enter it. A connection some other profile
+made is not the agent's to take either; its user has to allow it there.
+
+One thing stays CLI-only for now: local file arguments are refused instead of
+uploaded, and the result says so.

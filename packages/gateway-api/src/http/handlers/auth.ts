@@ -9,7 +9,13 @@ import {
   googleIdentityCallbackUrl,
   resolveGoogleIdentity
 } from "@integragents/gateway-core"
-import { generateLoginHandoff, hashLoginHandoff, newSubjectId, newTenantId } from "@integragents/gateway-core"
+import {
+  defaultLocalSubjectId,
+  generateLoginHandoff,
+  hashLoginHandoff,
+  newSubjectId,
+  newTenantId
+} from "@integragents/gateway-core"
 import { generateSessionToken, hashPassword, verifyPassword } from "@integragents/gateway-core"
 import type { GatewayStore, PasswordHash } from "@integragents/gateway-core"
 import { GatewayStoreService } from "@integragents/gateway-core"
@@ -329,7 +335,8 @@ export const AuthLayer = HttpApiBuilder.group(GatewayApi, "auth", (handlers) =>
               authenticated: true as const,
               kind: "local" as const,
               profileId: caller.profile.id,
-              tenantId: caller.profile.tenantId
+              tenantId: caller.profile.tenantId,
+              subjectId: defaultLocalSubjectId
             }
           }
           return { authenticated: false as const }

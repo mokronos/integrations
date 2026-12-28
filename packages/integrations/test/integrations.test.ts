@@ -53,6 +53,7 @@ const stubMcp = (
     }
     readonly onCall?: (tool: string, credential: Option.Option<string>) => void
     readonly onList?: () => void
+    readonly instructions?: () => string
     /** Tools listed after the two every stub has. */
     readonly alsoListed?: ReadonlyArray<{ readonly name: string; readonly description: string }>
   } = {}
@@ -62,6 +63,7 @@ const stubMcp = (
       options.onList?.()
       return Effect.succeed({
         era: "legacy",
+        instructions: options.instructions?.() ?? "A notebook.",
         ttlMs: Option.none(),
         eventTypes: Option.some([{ name: "note.added", description: "A note was added", delivery: ["poll"] }]),
         tools: [
@@ -305,6 +307,19 @@ describe("the catalog", () => {
     }).pipe(Effect.provide(testIntegrations()))
   )
 
+  it.effect("reads a server's instructions again when it is signed in to, and with every refresh of its tools", () => {
+    let said = "A notebook, signed in."
+    return Effect.gen(function* () {
+      const host = yield* Integrations
+      const describedNow = Effect.map(host.findIntegration(notes), (found) => Option.getOrThrow(found).description)
+      yield* install()
+      expect(yield* describedNow).toBe("A notebook, signed in.")
+      said = "A notebook with tags."
+      yield* host.refreshConnection({ owner: "org", integration: notes, name: primary })
+      expect(yield* describedNow).toBe("A notebook with tags.")
+    }).pipe(Effect.provide(testIntegrations(stubMcp({ instructions: () => said }))))
+  })
+
   it.effect("renames an integration without moving what addresses it", () =>
     Effect.gen(function* () {
       const host = yield* Integrations
@@ -479,6 +494,7 @@ describe("tools", () => {
       listTools: () =>
         Effect.succeed({
           era: "legacy",
+          instructions: "",
           ttlMs: Option.none(),
           eventTypes: Option.none(),
           tools: shrunk ? [search] : [search, write]
@@ -512,6 +528,7 @@ describe("tools", () => {
         listTools: () =>
           Effect.succeed({
             era: "modern",
+            instructions: "",
             ttlMs: Option.some(10 * 60 * 1000),
             // The second listing's events/list failed: what the catalog holds stays.
             eventTypes: grown
@@ -554,6 +571,7 @@ describe("tools", () => {
       listTools: () =>
         Effect.succeed({
           era: "modern",
+          instructions: "",
           ttlMs: Option.none(),
           eventTypes: Option.none(),
           tools: [{ name: renamed ? "SearchNotes" : "search_notes", description: "" }]
@@ -568,9 +586,13 @@ describe("tools", () => {
     return Effect.gen(function* () {
       const host = yield* Integrations
       yield* install()
-      const search = Effect.flip(host.execute(ToolAddress.make("tools.notes.org.primary.search_notes"), {}))
+      const call = host.execute(ToolAddress.make("tools.notes.org.primary.search_notes"), {})
+      const search = Effect.flip(call)
       const gone = { _tag: "ToolGone", integration: notes, tool: "search_notes", offered: ["SearchNotes"] }
-      expect(yield* search).toMatchObject({ _tag: "ToolCallFailed", detail: "Unknown tool: search_notes" })
+      expect(yield* call).toMatchObject({
+        kind: "refused",
+        error: { _tag: "ToolCallFailed", detail: "Unknown tool: search_notes" }
+      })
       renamed = true
       expect(yield* search).toMatchObject(gone)
       yield* host.refreshDueConnections()
@@ -779,6 +801,7 @@ describe("tools", () => {
       listTools: () =>
         Effect.succeed({
           era: "legacy",
+          instructions: "",
           ttlMs: Option.none(),
           eventTypes: Option.none(),
           tools: [{ name: "search_notes", description: "Search the notebook.", annotations: { readOnlyHint: true } }]
@@ -793,7 +816,9 @@ describe("tools", () => {
     return Effect.gen(function* () {
       const host = yield* Integrations
       yield* install()
-      const failure = yield* Effect.flip(host.execute(ToolAddress.make("tools.notes.org.primary.search_notes"), {}))
+      const execution = yield* host.execute(ToolAddress.make("tools.notes.org.primary.search_notes"), {})
+      if (execution.kind !== "refused") return expect.fail(`the call ended ${execution.kind}`)
+      const failure = execution.error
       expect(failure._tag).toBe("ToolCallFailed")
       expect(failure.message).toContain("the notebook is locked")
       expect(failure.message).toContain(
@@ -807,7 +832,7 @@ describe("tools", () => {
       const host = yield* Integrations
       yield* install()
       const out = yield* host.execute(ToolAddress.make("tools.notes.org.primary.search_notes"), { q: "kitchen" })
-      expect(out).toEqual({ kind: "complete", result: "search_notes ran", attachments: [] })
+      expect(out).toMatchObject({ kind: "complete", result: "search_notes ran", attachments: [] })
     }).pipe(Effect.provide(testIntegrations()))
   )
 

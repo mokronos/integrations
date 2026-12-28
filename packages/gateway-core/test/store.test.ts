@@ -155,7 +155,6 @@ describe("gateway store", () => {
       const updated = yield* gateway.updateProfileSettings(defaultTenantId, profile.id, {
         capabilities: ["administer_gateway"],
         approvalMethod: "none",
-        mcpSurface: "discovery",
         approvalGroupWindowMinutes: 15,
         includeNewTools: true,
         approvalExpiryMinutes: null,
@@ -164,7 +163,6 @@ describe("gateway store", () => {
 
       expect(updated.capabilities).toEqual(["administer_gateway"])
       expect(updated.approvalMethod).toBe("none")
-      expect(updated.mcpSurface).toBe("discovery")
       expect(updated.approvalGroupWindowMinutes).toBe(15)
       expect(updated.includeNewTools).toBe(true)
       expect(updated.approvalExpiryMinutes).toBeNull()
@@ -504,7 +502,7 @@ describe("gateway store", () => {
         profileId: profile.id,
         caller,
         authorizedBySubjectId: subject.id,
-        alias: Alias.make("org___gmail___work"),
+        alias: Alias.make("shared__gmail__work"),
         tool: ToolName.make("sendEmail"),
         connection,
         decision: "require_approval",

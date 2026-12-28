@@ -7,7 +7,7 @@ import { BlobStore, CatalogStore, integrationLayer, Integrations } from "@integr
 import type { Egress, HostTools, IntegrationServices, StorageError } from "@integragents/integrations"
 import { deliverDueApprovalNotifications } from "./approvals/webhooks.ts"
 import { includeConnectionTools, pruneProfileTools } from "./profiles.ts"
-import { ConnectionName, IntegrationSlug } from "./domain.ts"
+import { ConnectionName, IntegrationSlug, userOwner } from "./domain.ts"
 import type { Encryption } from "./crypto.ts"
 import { maintenanceLoop } from "./maintenance.ts"
 import { createOAuthSessions, OAuthSessionError, sqlOAuthSessionStore } from "./connection-oauth/sessions.ts"
@@ -94,6 +94,7 @@ const oauthSessionsLayer = (
                     store,
                     integrations: Context.get(host, Integrations),
                     tenantId: session.request.bindingTenant,
+                    owner: session.request.subject === undefined ? "org" : userOwner(session.request.subject),
                     integration: IntegrationSlug.make(session.integration),
                     connection: ConnectionName.make(session.connection),
                     requestedBy: session.request.requestedBy

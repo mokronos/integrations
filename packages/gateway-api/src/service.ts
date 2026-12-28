@@ -1,5 +1,6 @@
 import {
   defaultArgumentRetentionDays,
+  defaultLocalSubjectId,
   defaultTenantId,
   gatewayCoreLayer,
   GatewayStoreError,
@@ -355,7 +356,13 @@ export const ensureLocalCredential = Effect.fn("Gateway.ensureLocalCredential")(
       if (key.revokedAt === null) yield* store.revokeApiKey(defaultTenantId, key.id)
     }
     const key = yield* generateApiKey
-    yield* store.addApiKey({ id: key.id, profileId: profile.id, name: localKeyName, hash: key.hash })
+    yield* store.addApiKey({
+      id: key.id,
+      profileId: profile.id,
+      name: localKeyName,
+      hash: key.hash,
+      subjectId: defaultLocalSubjectId
+    })
     return key.secret
   })
   const operatorSecret = yield* credentialFor(localProfileName, ["provision_connections", "administer_gateway"])

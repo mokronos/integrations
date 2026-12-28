@@ -14,8 +14,8 @@ export type {
   OAuthFlowRecord,
   ToolFilter
 } from "./catalog/store.ts"
-export { McpClient } from "./mcp/client.ts"
-export type { McpCallResult, McpCredential, McpServer, McpToolListing } from "./mcp/client.ts"
+export { McpClient, ProgressListener } from "./mcp/client.ts"
+export type { CallProgress, McpCallResult, McpCredential, McpServer, McpToolListing } from "./mcp/client.ts"
 export {
   generateWebhookSecret,
   receiveWebhook,

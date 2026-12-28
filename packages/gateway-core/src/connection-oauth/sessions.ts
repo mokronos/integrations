@@ -72,6 +72,8 @@ export interface RequestedConnection {
   readonly requestedBy: ProfileId
   readonly integration: string
   readonly connection: string
+  /** The person it is for; nobody for a shared one. */
+  readonly subject: SubjectId | undefined
 }
 
 const asksFor =
@@ -79,7 +81,8 @@ const asksFor =
   (session: OAuthSession): boolean =>
     session.request.requestedBy === wanted.requestedBy &&
     session.integration === wanted.integration &&
-    session.connection === wanted.connection
+    session.connection === wanted.connection &&
+    session.request.subject === wanted.subject
 
 export interface OAuthSessionStore {
   put(session: OAuthSession): Effect.Effect<void, OAuthSessionError>

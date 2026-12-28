@@ -13,7 +13,7 @@ describe("provisioning surface", () => {
       })
 
       const report = yield* call("POST", "/v1/validate", {
-        body: { node: { source: { kind: "gateway", alias: "user___sebastian___gmail___work", tool: "sendEmail" } } }
+        body: { node: { source: { kind: "gateway", alias: "user__sebastian__gmail__work", tool: "sendEmail" } } }
       })
 
       expect(report.status).toBe(200)
@@ -31,7 +31,7 @@ describe("provisioning surface", () => {
 
       const report = yield* call("POST", "/v1/validate", {
         body: {
-          node: { source: { kind: "gateway", alias: "user___sebastian___gmail___work", tool: "deleteEverything" } }
+          node: { source: { kind: "gateway", alias: "user__sebastian__gmail__work", tool: "deleteEverything" } }
         }
       })
 
@@ -47,19 +47,19 @@ describe("provisioning surface", () => {
         connections: [{ integration: "gmail", owner: "org", name: "my-work" }]
       })
 
-      const alike = yield* call("DELETE", "/v1/connections/gmail/mywork")
+      const alike = yield* call("DELETE", "/v1/connections/gmail/mywork?owner=org")
       expect(alike.status).toBe(404)
       expect(alike.body["known"]).toEqual(["my-work"])
       expect(removed).toEqual([])
 
-      const response = yield* call("DELETE", "/v1/connections/gmail/my-work")
+      const response = yield* call("DELETE", "/v1/connections/gmail/my-work?owner=org")
       expect(response.status).toBe(200)
       expect(response.body["connection"]).toBe("my-work")
       expect(removed).toEqual([{ owner: "org", integration: "gmail", name: "my-work" }])
     }).pipe(Effect.provide(testServices))
   )
 
-  it.effect("removes the connection of the owner it was asked for, and the organization's when none is named", () =>
+  it.effect("removes the connection of the owner it was asked for, not its namesake", () =>
     Effect.gen(function* () {
       const { call, removed } = yield* setup({
         connections: [
@@ -69,7 +69,7 @@ describe("provisioning surface", () => {
       })
 
       const alices = yield* call("DELETE", "/v1/connections/gmail/default?owner=user:alice")
-      const shared = yield* call("DELETE", "/v1/connections/gmail/default")
+      const shared = yield* call("DELETE", "/v1/connections/gmail/default?owner=org")
       const missing = yield* call("DELETE", "/v1/connections/gmail/default?owner=user:bob")
 
       expect(alices.body).toMatchObject({ owner: "user:alice", connection: "default" })
@@ -90,8 +90,8 @@ describe("provisioning surface", () => {
         ]
       })
 
-      expect((yield* call("DELETE", "/v1/connections/gmail/mywork")).status).toBe(200)
-      expect((yield* call("DELETE", "/v1/connections/gmail/MyWork")).status).toBe(404)
+      expect((yield* call("DELETE", "/v1/connections/gmail/mywork?owner=org")).status).toBe(200)
+      expect((yield* call("DELETE", "/v1/connections/gmail/MyWork?owner=org")).status).toBe(404)
       expect(removed.map(({ name }) => name)).toEqual(["mywork"])
     }).pipe(Effect.provide(testServices))
   )
@@ -157,7 +157,7 @@ describe("provisioning surface", () => {
         connections: [{ owner: "org", integration: "gmail", name: "work" }]
       })
 
-      const response = yield* call("DELETE", "/v1/connections/gmail/personal")
+      const response = yield* call("DELETE", "/v1/connections/gmail/personal?owner=org")
 
       expect(response.status).toBe(404)
       expect(response.body).toMatchObject({ _tag: "NotFound", resource: "connection", known: ["work"] })
@@ -226,11 +226,11 @@ describe("provisioning surface", () => {
       const { call, store, profile } = yield* setup({ capabilities: ["provision_connections", "administer_gateway"] })
       const other = yield* profileWithKey(store, "other-agent", [sendEmailOn(connection, "allow")])
       yield* call("POST", "/v1/execute", {
-        body: { alias: "user___sebastian___gmail___work", tool: "sendEmail", arguments: { to: "a@b.c" } }
+        body: { alias: "user__sebastian__gmail__work", tool: "sendEmail", arguments: { to: "a@b.c" } }
       })
-      yield* call("POST", "/v1/execute", { body: { alias: "user___sebastian___gmail___work", tool: "nope" } })
+      yield* call("POST", "/v1/execute", { body: { alias: "user__sebastian__gmail__work", tool: "nope" } })
       yield* call("POST", "/v1/execute", {
-        body: { alias: "user___sebastian___gmail___work", tool: "sendEmail", arguments: { to: "a@b.c" } },
+        body: { alias: "user__sebastian__gmail__work", tool: "sendEmail", arguments: { to: "a@b.c" } },
         secret: other.key.secret
       })
 

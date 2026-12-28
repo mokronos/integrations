@@ -1,26 +1,40 @@
 import { Effect, Schema } from "effect"
 import {
-  ConnectionName,
-  connectionOwner,
-  IntegrationSlug,
-  isDelegationTemplate,
-  PositiveInt,
+  connectionFor,
+  connectionRefKey,
+  connectionRefOf,
+  onlyAccount,
+  sameConnectionRef,
   summarize,
+  userOwner,
   whenPresent,
-  whenPresentMap
+  whenPresentMap,
+  whenTrue
 } from "@integragents/contracts"
-import type { Connection, IntegrationOverview, Profile } from "@integragents/contracts"
+import type {
+  Connection,
+  ConnectionName,
+  Integration,
+  IntegrationOverview,
+  IntegrationSlug,
+  PositiveInt,
+  Profile,
+  SubjectId
+} from "@integragents/contracts"
 import { Integrations, listIntegrationOverviews, searchIntegrations } from "@integragents/integrations"
 import { GatewayStoreService, listEffectiveTools, OAuthFlowSessions } from "@integragents/gateway-core"
 import type { EffectiveTool, OAuthSession } from "@integragents/gateway-core"
 import { capture } from "./observability.ts"
 import {
+  accountOf,
   asCallerFailure,
   discoverIntegration,
   readUntil,
   requireIntegration,
   startOAuthConnection
 } from "./operations.ts"
+import type { Account } from "./operations.ts"
+import type { Reach } from "./resources.ts"
 import { GatewayConfig } from "./services.ts"
 
 /**
@@ -29,28 +43,32 @@ import { GatewayConfig } from "./services.ts"
  * credential, and never gives itself a connection somebody else made.
  */
 
-const defaultAccount = ConnectionName.make("default")
-
 /** Listing more tools than this gives their names alone. */
 const describedTools = 50
 
 /** One tool by the name it is called with, the same one an app lists it under. */
 export const qualifiedName = (tool: Pick<EffectiveTool, "alias" | "tool">): string => `${tool.alias}__${tool.tool}`
 
-export const ToolBrief = Schema.Struct({
+const ToolBrief = Schema.Struct({
   name: Schema.String,
   description: Schema.optional(Schema.String),
   needsApproval: Schema.Boolean
 })
 
-export const toolBriefs = (tools: ReadonlyArray<EffectiveTool>): ReadonlyArray<typeof ToolBrief.Type> =>
+const toolBriefs = (tools: ReadonlyArray<EffectiveTool>): ReadonlyArray<typeof ToolBrief.Type> =>
   tools.map((tool) => ({
     name: qualifiedName(tool),
     ...whenPresentMap("description", tools.length > describedTools ? undefined : tool.description, summarize),
     needsApproval: tool.decision === "require_approval"
   }))
 
-const AccountStatus = Schema.Literals(["connected", "not_allowed", "needs_sign_in"])
+/** An account of a service; `shared` when everyone on the gateway uses it rather than only this user. */
+const accountFields = { account: Schema.String, shared: Schema.optional(Schema.Boolean) }
+
+const accountView = ({ owner, name }: Account) => ({
+  account: name,
+  ...whenTrue(owner === "org", () => ({ shared: true }))
+})
 
 export const ServiceSearch = Schema.Struct({
   /** Services this gateway already knows; one without accounts is not connected yet. */
@@ -59,7 +77,9 @@ export const ServiceSearch = Schema.Struct({
       service: Schema.String,
       name: Schema.String,
       description: Schema.String,
-      accounts: Schema.Array(Schema.Struct({ account: Schema.String, status: AccountStatus }))
+      accounts: Schema.Array(
+        Schema.Struct({ ...accountFields, status: Schema.Literals(["connected", "not_allowed", "needs_sign_in"]) })
+      )
     })
   ),
   /** Services from the public registry; connect one by its `url`. */
@@ -74,7 +94,7 @@ export const ServiceSearch = Schema.Struct({
   registryProblem: Schema.optional(Schema.String)
 })
 
-export const wordsOf = (query: string): ReadonlyArray<string> =>
+const wordsOf = (query: string): ReadonlyArray<string> =>
   query
     .toLowerCase()
     .split(/[^\p{L}\p{N}]+/u)
@@ -85,26 +105,33 @@ const describes = (integration: IntegrationOverview, words: ReadonlyArray<string
   return words.some((word) => text.includes(word))
 }
 
-const reachedBy = (tools: ReadonlyArray<EffectiveTool>, connection: Connection): boolean =>
-  tools.some(
-    (tool) =>
-      !isDelegationTemplate(tool.connection) &&
-      connectionOwner(tool.connection) === connection.owner &&
-      tool.connection.integration === connection.integration &&
-      tool.connection.name === connection.name
+const isOwn = ({ owner }: Connection, subject: SubjectId | undefined): boolean =>
+  subject !== undefined && owner === userOwner(subject)
+
+/** The connections the profile has a tool on, as the person it acts for reaches them. */
+const reachedConnections = Effect.fnUntraced(function* ({ profile, subject }: Reach) {
+  const store = yield* GatewayStoreService
+  const held = yield* capture(store.listHeldConnections(profile.id))
+  const reached = new Set(
+    held.flatMap((entry) => {
+      const connection = connectionFor(entry, subject)
+      return connection === undefined ? [] : [connectionRefKey(connection)]
+    })
   )
+  return ({ owner, integration, name }: Pick<Connection, "owner" | "integration" | "name">): boolean =>
+    reached.has(connectionRefKey(connectionRefOf(owner, integration, name)))
+})
 
 export const searchServices = Effect.fn("Gateway.searchServices")(function* (
-  profile: Profile,
+  reach: Reach,
   input: { readonly query: string; readonly limit: PositiveInt }
 ) {
-  const store = yield* GatewayStoreService
   const config = yield* GatewayConfig
   const words = wordsOf(input.query)
-  const [overviews, tools, registry] = yield* Effect.all(
+  const [overviews, reached, registry] = yield* Effect.all(
     [
       capture(listIntegrationOverviews()),
-      capture(listEffectiveTools(store, profile.id)),
+      reachedConnections(reach),
       searchIntegrations({ q: input.query, limit: input.limit }, whenPresent("registryUrl", config.registryUrl)).pipe(
         Effect.map(({ results }) => ({ results, problem: undefined })),
         Effect.catch((failure) => Effect.succeed({ results: [], problem: failure.message }))
@@ -127,13 +154,13 @@ export const searchServices = Effect.fn("Gateway.searchServices")(function* (
       name: overview.name,
       description: summarize(overview.description || (listed.get(overview.displayUrl ?? "") ?? "")),
       accounts: overview.connections
-        .filter((connection) => connection.owner === "org" || reachedBy(tools, connection))
+        .filter((connection) => connection.owner === "org" || isOwn(connection, reach.subject) || reached(connection))
         .map((connection) => ({
-          account: connection.name,
+          ...accountView(connection),
           status:
             connection.status === "reauthorization_required"
               ? ("needs_sign_in" as const)
-              : reachedBy(tools, connection)
+              : reached(connection)
                 ? ("connected" as const)
                 : ("not_allowed" as const)
         }))
@@ -152,7 +179,7 @@ export const searchServices = Effect.fn("Gateway.searchServices")(function* (
 export const ServiceConnection = Schema.Struct({
   status: Schema.Literals(["connected", "waiting_for_user", "declined", "failed"]),
   service: Schema.String,
-  account: Schema.String,
+  ...accountFields,
   /** What the connection lets you call, once it is connected. */
   tools: Schema.optional(Schema.Array(ToolBrief)),
   /** Where the user finishes connecting. */
@@ -164,12 +191,12 @@ export type ServiceConnection = typeof ServiceConnection.Type
 const isUrl = (service: string): boolean => /^https?:\/\//i.test(service)
 
 /** The integration behind a service id or a URL, registered on the way when the URL is new. */
-const resolveService = Effect.fn("Gateway.resolveService")(function* (profile: Profile, service: string) {
+const resolveService = Effect.fn("Gateway.resolveService")(function* ({ profile, subject }: Reach, service: string) {
   if (!isUrl(service)) return yield* requireIntegration(service)
   const integrations = yield* Integrations
   const known = (yield* capture(integrations.listIntegrations())).find(({ displayUrl }) => displayUrl === service)
   if (known !== undefined) return known
-  const provisioner = { tenantId: profile.tenantId, profileId: profile.id }
+  const provisioner = { tenantId: profile.tenantId, profileId: profile.id, subject }
   return (yield* asCallerFailure(discoverIntegration(provisioner, service, {}))).integration
 })
 
@@ -183,23 +210,45 @@ type Standing =
   | "disconnected"
 
 const standingOf = Effect.fn("Gateway.standingOf")(function* (
-  profile: Profile,
+  reach: Reach,
   integration: IntegrationSlug,
-  account: ConnectionName
-) {
-  const store = yield* GatewayStoreService
+  account: Account
+): Effect.fn.Return<Standing, never, GatewayStoreService | Integrations> {
   const integrations = yield* Integrations
-  const held = (yield* capture(integrations.listConnections({ integration, owner: "org" }))).find(
-    (connection) => connection.name === account
+  const held = (yield* capture(integrations.listConnections({ integration, owner: account.owner }))).find(
+    (connection) => connection.name === account.name
   )
-  if (held?.status === "reauthorization_required") return "disconnected" satisfies Standing
-  const enabled = (yield* capture(store.listProfileTools(profile.id))).some(
-    ({ connection }) => connection.integration === integration && connection.name === account
+  if (held === undefined || held.status === "reauthorization_required") return "disconnected"
+  if ((yield* reachedConnections(reach))(held)) return "allowed"
+  const offered = yield* capture(
+    integrations.toolSummaries({ integration, owner: account.owner, connection: account.name })
   )
-  if (enabled) return "allowed" satisfies Standing
-  if (held === undefined) return "disconnected" satisfies Standing
-  const offered = yield* capture(integrations.toolSummaries({ integration, connection: account }))
-  return offered.length === 0 ? ("empty" satisfies Standing) : ("not_allowed" satisfies Standing)
+  return offered.length === 0 ? "empty" : "not_allowed"
+})
+
+/**
+ * The account a request means. One it names, or any the service has when it
+ * names none, the user's own and those the profile reaches first; else a new
+ * one, the user's own unless it asks to share it.
+ */
+const requestedAccount = Effect.fn("Gateway.requestedAccount")(function* (
+  reach: Reach,
+  integration: Integration,
+  asked: { readonly account: ConnectionName | undefined; readonly shared: boolean | undefined }
+) {
+  const { slug, authMethods } = integration
+  if (authMethods.every((method) => method.kind === "none")) {
+    return { owner: "org", name: onlyAccount } satisfies Account
+  }
+  const integrations = yield* Integrations
+  const reached = yield* reachedConnections(reach)
+  const own = (connection: Connection) => isOwn(connection, reach.subject)
+  const [existing] = (yield* capture(integrations.listConnections({ integration: slug })))
+    .filter((connection) => own(connection) || connection.owner === "org")
+    .filter(({ name }) => asked.account === undefined || name === asked.account)
+    .filter(({ owner }) => asked.shared === undefined || (owner === "org") === asked.shared)
+    .toSorted((left, right) => Number(reached(right)) - Number(reached(left)) || Number(own(right)) - Number(own(left)))
+  return existing ?? (yield* accountOf(slug, reach.subject, { connection: asked.account, shared: asked.shared }))
 })
 
 /** Where a person continues an authorization that waits for them. */
@@ -211,12 +260,13 @@ const dashboardLinkOf = (
   origin: string | undefined,
   profile: Profile,
   integration: IntegrationSlug,
-  account: ConnectionName
+  account: Account
 ): string | undefined => {
   if (origin === undefined) return undefined
   const url = new URL(`/integrations/${integration}`, origin)
   url.searchParams.set("allow", profile.id)
-  url.searchParams.set("account", account)
+  url.searchParams.set("account", account.name)
+  if (account.owner === "org") url.searchParams.set("shared", "true")
   return url.href
 }
 
@@ -228,21 +278,34 @@ const longestWaitSeconds = 50
  * needs one comes back as a link. With `wait`, holds until the person is done.
  */
 export const connectService = Effect.fn("Gateway.connectService")(function* (
-  profile: Profile,
-  input: { readonly service: string; readonly account: ConnectionName | undefined; readonly wait: boolean }
+  reach: Reach,
+  input: {
+    readonly service: string
+    readonly account: ConnectionName | undefined
+    readonly shared: boolean | undefined
+    readonly wait: boolean
+  }
 ) {
+  const { profile, subject } = reach
   const store = yield* GatewayStoreService
   const integrations = yield* Integrations
   const oauth = yield* OAuthFlowSessions
   const config = yield* GatewayConfig
-  const integration = yield* resolveService(profile, input.service)
+  const integration = yield* resolveService(reach, input.service)
   const { slug, name } = integration
-  const anonymous = integration.authMethods.every((method) => method.kind === "none")
-  const account = anonymous ? defaultAccount : (input.account ?? defaultAccount)
+  const account = yield* requestedAccount(reach, integration, input)
+  const shared = account.owner === "org"
 
   const read = Effect.all({
-    standing: standingOf(profile, slug, account),
-    session: capture(oauth.latest({ requestedBy: profile.id, integration: slug, connection: account }))
+    standing: standingOf(reach, slug, account),
+    session: capture(
+      oauth.latest({
+        requestedBy: profile.id,
+        integration: slug,
+        connection: account.name,
+        subject: shared ? undefined : subject
+      })
+    )
   })
   const { standing, session } = yield* readUntil({
     tenantId: profile.tenantId,
@@ -255,25 +318,29 @@ export const connectService = Effect.fn("Gateway.connectService")(function* (
   })
 
   const connected = Effect.gen(function* () {
-    const tools = yield* capture(
-      listEffectiveTools(store, profile.id, { integrations, integration: slug, connection: account })
+    const target = connectionRefOf(account.owner, slug, account.name)
+    const listed = yield* capture(
+      listEffectiveTools(store, profile.id, { integrations, integration: slug, connection: account.name, subject })
     )
+    const tools = listed.filter((tool) => {
+      const connection = connectionFor(tool.connection, subject)
+      return connection !== undefined && sameConnectionRef(connection, target)
+    })
     return {
       status: "connected",
       service: slug,
-      account,
+      ...accountView(account),
       tools: toolBriefs(tools),
       next:
         tools.length === 0
           ? `${name} is connected and offers no tools.`
-          : "You can call these tools now. If your tool list does not show them yet, read their arguments with " +
-            "describe_tools and call them with call_tool. Calls to those with needsApproval wait for your user."
+          : "These tools are in your tool list now. Calls to those with needsApproval wait for your user."
     } satisfies ServiceConnection
   })
   const waiting = (reason: string, url: string | undefined): ServiceConnection => ({
     status: "waiting_for_user",
     service: slug,
-    account,
+    ...accountView(account),
     ...whenPresent("url", url),
     next: [
       reason,
@@ -298,29 +365,15 @@ export const connectService = Effect.fn("Gateway.connectService")(function* (
     return {
       status: "failed",
       service: slug,
-      account,
+      ...accountView(account),
       next: `${session.state.message}. To start over, call connect_service again without wait.`
     } satisfies ServiceConnection
   }
   const open = input.wait && session !== undefined ? sessionLink(session.state) : undefined
   if (open !== undefined) return waiting(signIn, open)
   const started = yield* startOAuthConnection(
-    { tenantId: profile.tenantId, profileId: profile.id },
-    { integration: slug, connection: account }
+    { tenantId: profile.tenantId, profileId: profile.id, subject },
+    { integration: slug, connection: account.name, shared }
   )
   return started.state.status === "connected" ? yield* connected : waiting(signIn, sessionLink(started.state))
 })
-
-/** The words a search asks for, most of them first; every tool when it asks for none. */
-export const matchingTools = (tools: ReadonlyArray<EffectiveTool>, query: string): ReadonlyArray<EffectiveTool> => {
-  const words = wordsOf(query)
-  if (words.length === 0) return tools
-  return tools
-    .map((tool) => {
-      const text = `${qualifiedName(tool)} ${tool.title ?? ""} ${tool.description ?? ""}`.toLowerCase()
-      return { tool, hits: words.filter((word) => text.includes(word)).length }
-    })
-    .filter(({ hits }) => hits > 0)
-    .toSorted((left, right) => right.hits - left.hits)
-    .map(({ tool }) => tool)
-}

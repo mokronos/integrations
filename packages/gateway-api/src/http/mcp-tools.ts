@@ -4,19 +4,15 @@ import {
   ApprovalId,
   asJson,
   blobHandleKey,
-  briefApproval,
-  briefTool,
   ConnectionName,
-  IntegrationSlug,
   InvalidInput,
   isJsonObject,
   localFileKey,
   longestApprovalWaitSeconds,
-  NotFound,
   NotImplemented,
   objectEntries,
   PositiveInt,
-  ToolName,
+  privateAccount,
   whenPresent,
   whenPresentMap
 } from "@integragents/contracts"
@@ -27,28 +23,12 @@ import type {
   Json,
   JsonEncodable,
   Profile,
-  SubjectId
+  SubjectId,
+  ToolName
 } from "@integragents/contracts"
-import { Integrations } from "@integragents/integrations"
-import {
-  decideWaitingApproval,
-  GatewayStoreService,
-  invokeAsProfile,
-  listEffectiveTools,
-  reachableBy
-} from "@integragents/gateway-core"
-import type { CallOrigin, EffectiveTool, Interaction } from "@integragents/gateway-core"
-import {
-  connectService,
-  matchingTools,
-  qualifiedName,
-  searchServices,
-  ServiceConnection,
-  ServiceSearch,
-  sessionLink,
-  ToolBrief,
-  toolBriefs
-} from "./agent-services.ts"
+import { decideWaitingApproval, invokeAsProfile } from "@integragents/gateway-core"
+import type { CallOrigin, Interaction } from "@integragents/gateway-core"
+import { connectService, searchServices, ServiceConnection, ServiceSearch, sessionLink } from "./agent-services.ts"
 import { mayConnect } from "./mcp-instructions.ts"
 import { capture } from "./observability.ts"
 import { awaitProfileApproval, findProfileApproval, invokeDependencies } from "./operations.ts"
@@ -183,11 +163,6 @@ const agentTool = <S extends Schema.Top & { readonly DecodingServices: never }>(
   }
 }
 
-const inline = (value: string, limit: number): string => {
-  const collapsed = value.replace(/\s+/g, " ").trim()
-  return collapsed.length <= limit ? collapsed : `${collapsed.slice(0, limit)}…`
-}
-
 const mentionsKey = (value: Json, key: string): boolean =>
   Array.isArray(value)
     ? value.some((item) => mentionsKey(item, key))
@@ -204,7 +179,7 @@ export const approvalMessage = (input: {
   readonly alias: string
   readonly tool: ToolName
   readonly arguments: Json
-}): string => `Approve ${input.alias}.${input.tool}?\n\n${inline(JSON.stringify(input.arguments), 2_000)}`
+}): string => `Approve ${input.alias}.${input.tool}?\n\n${JSON.stringify(input.arguments, null, 2)}`
 
 const malformedAnswer = new InvalidInput({
   field: "approval answer",
@@ -271,14 +246,11 @@ const outputOf = Effect.fnUntraced(function* (
     return { kind: "input-required", inputRequests: outcome.inputRequests, requestState: outcome.requestState }
   }
   if (outcome.status === "invalid") return yield* outcome.error
-  if (outcome.status === "failed" && outcome.error !== undefined) return yield* outcome.error
+  if (outcome.status === "failed" && outcome.error !== undefined && outcome.reply === undefined)
+    return yield* outcome.error
   return askToAuthorize(caller, outcome) ?? { kind: "outcome", alias, outcome }
 })
 
-/**
- * The one path every invocation takes, whether the agent called the tool by its
- * own name or reached it through `call_tool`.
- */
 export const invokeTool = (
   caller: McpCaller,
   input: {
@@ -338,8 +310,6 @@ export const invokeTool = (
     return yield* outputOf(caller, input.alias, outcome)
   })
 
-const Limit = (longest: number) => Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: longest })))
-
 const searchServicesTool = agentTool({
   name: "search_services",
   title: "Find a service to connect",
@@ -348,15 +318,14 @@ const searchServicesTool = agentTool({
     "Search by the service's name or domain. `known` are services this gateway holds already, with the accounts " +
     "connected to them; `found` are others you can connect. Connect one with connect_service.",
   annotations: { readOnlyHint: true, openWorldHint: true },
-  input: Schema.Struct({ query: Schema.NonEmptyString, limit: Limit(50) }),
+  input: Schema.Struct({
+    query: Schema.NonEmptyString,
+    limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 50 })))
+  }),
   output: ServiceSearch,
   run: (caller, input) =>
-    Effect.map(searchServices(caller.profile, { query: input.query, limit: PositiveInt.make(input.limit ?? 5) }), ok)
+    Effect.map(searchServices(caller, { query: input.query, limit: PositiveInt.make(input.limit ?? 5) }), ok)
 })
-
-const lacking =
-  "None of your tools does this yet. Search for the service by its name with search_services, then connect it " +
-  "with connect_service."
 
 const connectServiceTool = agentTool({
   name: "connect_service",
@@ -366,12 +335,14 @@ const connectServiceTool = agentTool({
     "search_services gave you. The user signs in through their browser; you never handle a password, key or token. " +
     "When the answer is waiting_for_user, end your turn with its link, and call this again with wait: true once " +
     "they say they are done. " +
-    "`account` names the connection, for a second account of the same service. " +
+    "Without `account` you get the one your user has, or a new one of their own. Name an `account`, such as work, to " +
+    "add a second one. Set `shared` only when your user wants everybody on the gateway to use the account. " +
     "Connecting what is connected already just returns its tools.",
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   input: Schema.Struct({
     service: Schema.String,
     account: Schema.optional(ConnectionName),
+    shared: Schema.optional(Schema.Boolean),
     wait: Schema.optional(Schema.Boolean)
   }),
   output: ServiceConnection,
@@ -382,13 +353,14 @@ const connectServiceTool = agentTool({
         return ok({
           status: "declined",
           service: input.service,
-          account: input.account ?? "default",
+          account: input.account ?? privateAccount,
           next: "Your user chose not to connect it. Do not ask again unless they bring it up."
         } satisfies ServiceConnection)
       }
-      const connection: ServiceConnection = yield* connectService(caller.profile, {
+      const connection: ServiceConnection = yield* connectService(caller, {
         service: input.service,
         account: input.account,
+        shared: input.shared,
         wait: input.wait === true || answer === "accept"
       })
       if (connection.url !== undefined && caller.elicitation.url && answer === undefined && input.wait !== true) {
@@ -403,154 +375,6 @@ const connectServiceTool = agentTool({
     })
 })
 
-const effectiveTools = (
-  caller: McpCaller,
-  filter: {
-    readonly integration?: IntegrationSlug
-    readonly connection?: ConnectionName
-    readonly tool?: ToolName
-  } = {},
-  schemas = false
-) =>
-  Effect.gen(function* () {
-    const store = yield* GatewayStoreService
-    const integrations = yield* Integrations
-    const tools = yield* capture(
-      listEffectiveTools(store, caller.profile.id, {
-        schemas,
-        integrations,
-        ...filter
-      })
-    )
-    return tools.filter(reachableBy(caller.subject))
-  })
-
-const searchToolsTool = agentTool({
-  name: "search_tools",
-  title: "Find a tool",
-  description:
-    "Find the tools you may call, by what they do or by their service. The best matches come first; without a query " +
-    "it lists all. Read a tool's arguments with describe_tools before calling it with call_tool.",
-  annotations: { readOnlyHint: true, openWorldHint: false },
-  input: Schema.Struct({
-    query: Schema.optional(Schema.String),
-    service: Schema.optional(IntegrationSlug),
-    limit: Limit(500),
-    offset: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)))
-  }),
-  output: Schema.Struct({
-    tools: Schema.Array(ToolBrief),
-    total: Schema.Int,
-    next: Schema.optional(Schema.String)
-  }),
-  run: (caller, input) =>
-    Effect.map(effectiveTools(caller, whenPresent("integration", input.service)), (tools) => {
-      const matching = matchingTools(tools, input.query ?? "")
-      const offset = input.offset ?? 0
-      return ok({
-        tools: toolBriefs(matching.slice(offset, offset + (input.limit ?? 20))),
-        total: matching.length,
-        ...whenPresent("next", matching.length === 0 && mayConnect(caller.profile) ? lacking : undefined)
-      })
-    })
-})
-
-/** The tool of that name, or which there are instead. */
-const named = (tools: ReadonlyArray<EffectiveTool>, name: string): Effect.Effect<EffectiveTool, NotFound> => {
-  const found = tools.find((tool) => qualifiedName(tool) === name)
-  if (found !== undefined) return Effect.succeed(found)
-  const siblings = tools.filter(({ alias }) => name.startsWith(`${alias}__`)).map(qualifiedName)
-  return Effect.fail(
-    new NotFound({ resource: "tool", id: name, ...whenPresent("known", siblings.length === 0 ? undefined : siblings) })
-  )
-}
-
-const describeToolsTool = agentTool({
-  name: "describe_tools",
-  title: "Show how to call tools",
-  description:
-    "Show how to call one or more tools: their arguments, the fields their result has (`?` can be missing), and " +
-    "whether their calls wait for a human. Describe every tool you are about to use in one call.",
-  annotations: { readOnlyHint: true, openWorldHint: false },
-  input: Schema.Struct({ names: Schema.NonEmptyArray(Schema.String).check(Schema.isMaxLength(20)) }),
-  output: Schema.Struct({
-    tools: Schema.Array(
-      Schema.Struct({
-        ...ToolBrief.fields,
-        inputSchema: Schema.optional(Schema.Json),
-        returns: Schema.optional(Schema.String)
-      })
-    )
-  }),
-  run: (caller, input) =>
-    Effect.gen(function* () {
-      const tools = yield* effectiveTools(caller)
-      const found = yield* Effect.forEach(input.names, (name) =>
-        Effect.flatMap(named(tools, name), ({ connection, tool }) =>
-          Effect.flatMap(
-            effectiveTools(caller, { integration: connection.integration, connection: connection.name, tool }, true),
-            (described) => named(described, name)
-          )
-        )
-      )
-      return ok({
-        tools: found.map((tool) => ({ name: qualifiedName(tool), needsApproval: false, ...briefTool(tool) }))
-      })
-    })
-})
-
-const callToolTool = agentTool({
-  name: "call_tool",
-  title: "Call a tool by name",
-  description:
-    "Call a tool by its name. Use this for a tool your own tool list does not show, such as one of a service you " +
-    "just connected. Read its arguments with describe_tools first.",
-  annotations: { openWorldHint: true },
-  input: Schema.Struct({
-    name: Schema.String,
-    arguments: Schema.optional(Schema.Record(Schema.String, Schema.Json))
-  }),
-  run: (caller, input) =>
-    Effect.gen(function* () {
-      const store = yield* GatewayStoreService
-      const tools = (yield* capture(listEffectiveTools(store, caller.profile.id))).filter(reachableBy(caller.subject))
-      const { alias, tool } = yield* named(tools, input.name)
-      return yield* invokeTool(caller, { alias, tool, arguments: input.arguments ?? {} })
-    })
-})
-
-const checkApprovalTool = agentTool({
-  name: "check_approval",
-  title: "Follow a call that waits for approval",
-  description:
-    "Read a call that is waiting for a human, and its result once somebody approved it. waitSeconds holds the " +
-    "answer until somebody decides, so there is no need to poll. A `question` means the approved call asks your user " +
-    "something first: call the tool again with the same arguments, and your client puts it to them.",
-  annotations: { readOnlyHint: true, openWorldHint: false },
-  input: Schema.Struct({
-    approvalId: ApprovalId,
-    waitSeconds: Schema.optional(
-      Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: longestApprovalWaitSeconds }))
-    )
-  }),
-  run: (caller, input) =>
-    Effect.map(awaitProfileApproval(caller.profile, input.approvalId, input.waitSeconds ?? 0), (approval) =>
-      ok(briefApproval(approval))
-    )
-})
-
-/**
- * The gateway's own tools for a profile, beside its integrations' tools.
- * Connecting a service works however the profile's tools are found; calling by
- * name also covers an app that never refreshes the tool list it started with.
- */
-export const agentToolsFor = (profile: Profile): ReadonlyArray<AgentTool> => {
-  const connecting = mayConnect(profile)
-  const searching = profile.mcpSurface === "discovery"
-  return [
-    ...(connecting ? [searchServicesTool, connectServiceTool] : []),
-    ...(searching ? [searchToolsTool] : []),
-    ...(connecting || searching ? [describeToolsTool, callToolTool] : []),
-    ...(searching ? [checkApprovalTool] : [])
-  ]
-}
+/** The gateway's own tools for a profile, beside its integrations' tools. */
+export const agentToolsFor = (profile: Profile): ReadonlyArray<AgentTool> =>
+  mayConnect(profile) ? [searchServicesTool, connectServiceTool] : []

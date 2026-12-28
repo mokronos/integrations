@@ -12,9 +12,9 @@ import { AuthTemplateSlug } from "./catalog/ids.ts"
 import type { IntegrationFailure } from "./integrations/access.ts"
 import type { StorageError } from "./errors.ts"
 import {
-  ConnectionName,
   EndpointClassification,
   IntegrationSlug,
+  onlyAccount,
   type DiscoverIntegrationsOptions,
   type Integration,
   type IntegrationDiscovery
@@ -77,20 +77,20 @@ const underFreeSlug = Effect.fn("Integrations.underFreeSlug")(function* (
   return { ...classification, slug: `${classification.slug}_${suffix}` }
 })
 
+/** Connects a service that needs no login, on its only account; whether it is connected so. */
 const ensureConnection = Effect.fn("Integrations.ensureConnection")(function* (
-  integration: Integration,
-  connectionName: ConnectionName
+  integration: Integration
 ): Effect.fn.Return<boolean, IntegrationFailure, Integrations> {
   const host = yield* Integrations
-  const existing = yield* host.listConnections({ integration: integration.slug })
-  if (existing.some((connection) => connection.name === connectionName)) return true
+  const existing = yield* host.listConnections({ integration: integration.slug, owner: "org" })
+  if (existing.some((connection) => connection.name === onlyAccount)) return true
 
   const noAuth = integration.authMethods.find((method) => method.kind === "none")
   if (noAuth === undefined && integration.authMethods.length > 0) return false
   yield* host.createConnection({
     owner: "org",
     integration: integration.slug,
-    name: connectionName,
+    name: onlyAccount,
     template: AuthTemplateSlug.make(noAuth?.template ?? "none"),
     value: ""
   })
@@ -105,14 +105,15 @@ export const provisionIntegration = Effect.fn("Integrations.provision")(function
   const described = named(yield* classify(url), options)
   const classification = options.slug === undefined ? yield* underFreeSlug(described) : described
   const integration = yield* installClassified(classification)
-  const connectionName = ConnectionName.make(options.connection ?? "default")
-  const connected = yield* ensureConnection(integration, connectionName)
+  const connected = yield* ensureConnection(integration)
   return {
     url,
     classification,
     integration,
     requiresAuthentication: requiresAuthentication(integration.authMethods),
     authMethods: integration.authMethods,
-    tools: connected ? yield* host.toolSummaries({ integration: integration.slug, connection: connectionName }) : []
+    tools: connected
+      ? yield* host.toolSummaries({ integration: integration.slug, owner: "org", connection: onlyAccount })
+      : []
   }
 })

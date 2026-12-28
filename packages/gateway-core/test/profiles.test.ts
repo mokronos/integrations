@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Array as Arr, Effect, Stream } from "effect"
 import { ToolAddress } from "@integragents/contracts"
+import type { ConnectionOwner } from "@integragents/contracts"
 import { AuthTemplateSlug } from "@integragents/integrations"
 import type { CatalogStore, Integrations } from "@integragents/integrations"
 import {
@@ -46,12 +47,15 @@ const summary = (integration: string, name: string, tool: string, defaultDecisio
   openWorld: true
 })
 
-const catalog = (tools: ReadonlyArray<ReturnType<typeof summary>>) =>
+const catalog = (
+  tools: ReadonlyArray<Omit<ReturnType<typeof summary>, "owner"> & { readonly owner: ConnectionOwner }>
+) =>
   ({
     toolSummaries: (scope) =>
       Effect.succeed(
         tools.filter(
           (tool) =>
+            (scope?.owner === undefined || tool.owner === scope.owner) &&
             (scope?.integration === undefined || tool.integration === scope.integration) &&
             (scope?.connection === undefined || tool.connection === scope.connection)
         )
@@ -61,7 +65,8 @@ const catalog = (tools: ReadonlyArray<ReturnType<typeof summary>>) =>
 const mailAndCalendar = catalog([
   summary("mail", "primary", "readEmail", "allow"),
   summary("mail", "primary", "sendEmail", "require_approval"),
-  summary("calendar", "primary", "createEvent", "require_approval")
+  summary("calendar", "primary", "createEvent", "require_approval"),
+  ...(["user:ada", "user:grace"] as const).map((owner) => ({ ...summary("mail", "own", "readEmail", "allow"), owner }))
 ])
 
 const mailAndCalendarConnections: Pick<CatalogStore["Service"], "listConnections"> = {
@@ -91,11 +96,18 @@ const createProfile = Effect.fnUntraced(function* (
   })
 })
 
-const connect = (store: GatewayStore, integration: string, name: string, requestedBy?: ProfileId) =>
+const connect = (
+  store: GatewayStore,
+  integration: string,
+  name: string,
+  requestedBy?: ProfileId,
+  owner: ConnectionOwner = "org"
+) =>
   includeConnectionTools({
     store,
     integrations: mailAndCalendar,
     tenantId: defaultTenantId,
+    owner,
     integration: IntegrationSlug.make(integration),
     connection: ConnectionName.make(name),
     requestedBy
@@ -179,19 +191,37 @@ describe("profiles", () => {
     }).pipe(Effect.provide(testServices))
   )
 
-  it.effect("a connection's tools join beside delegated namesakes, and one already decided keeps its decision", () =>
+  it.effect("a person's own connection joins for whoever calls, and once for everybody's", () =>
+    Effect.gen(function* () {
+      const gateway = yield* store
+      const profile = yield* createProfile(gateway, "agent", { includeNewTools: true })
+      const own = { ...connection("mail", "own"), owner: "user" as const }
+
+      yield* connect(gateway, "mail", "own", undefined, "user:ada")
+      yield* gateway.replaceProfileTools(profile.id, [
+        { connection: own, tool: ToolName.make("readEmail"), decision: "require_approval" }
+      ])
+      yield* connect(gateway, "mail", "own", undefined, "user:grace")
+
+      expect(
+        (yield* gateway.listProfileTools(profile.id)).map(({ connection, tool, decision }) => ({
+          connection,
+          tool,
+          decision
+        }))
+      ).toEqual([{ connection: own, tool: "readEmail", decision: "require_approval" }])
+    }).pipe(Effect.provide(testServices))
+  )
+
+  it.effect("a shared connection's tools join beside a personal namesake", () =>
     Effect.gen(function* () {
       const gateway = yield* store
       const readEmail = ToolName.make("readEmail")
-      const template = { ...connection("mail", "primary"), owner: "user" as const }
-      const ada = { ...template, subject: SubjectId.make("ada") }
+      const own = { ...connection("mail", "primary"), owner: "user" as const }
+      const ada = { ...own, subject: SubjectId.make("ada") }
       const profile = yield* createProfile(gateway, "agent", {
         includeNewTools: true,
-        tools: [connection("mail", "primary"), template, ada].map((held) => ({
-          connection: held,
-          tool: readEmail,
-          decision: "require_approval" as const
-        }))
+        tools: [own, ada].map((held) => ({ connection: held, tool: readEmail, decision: "require_approval" as const }))
       })
 
       yield* Effect.all([connect(gateway, "mail", "primary"), connect(gateway, "mail", "primary")], { concurrency: 2 })
@@ -200,9 +230,9 @@ describe("profiles", () => {
       expect(tools).toHaveLength(4)
       expect(tools.map(({ connection, tool, decision }) => ({ connection, tool, decision }))).toEqual(
         expect.arrayContaining([
-          { connection: connection("mail", "primary"), tool: readEmail, decision: "require_approval" },
+          { connection: connection("mail", "primary"), tool: readEmail, decision: "allow" },
           { connection: connection("mail", "primary"), tool: ToolName.make("sendEmail"), decision: "require_approval" },
-          { connection: template, tool: readEmail, decision: "require_approval" },
+          { connection: own, tool: readEmail, decision: "require_approval" },
           { connection: ada, tool: readEmail, decision: "require_approval" }
         ])
       )
@@ -292,14 +322,14 @@ describe("profiles", () => {
 
       expect(yield* listEffectiveTools(gateway, profile.id)).toEqual([
         {
-          alias: Alias.make("org___calendar___primary"),
+          alias: Alias.make("shared__calendar__primary"),
           tool: ToolName.make("createEvent"),
           connection: connection("calendar", "primary"),
           decision: "allow",
           delegated: false
         },
         {
-          alias: Alias.make("user___mail___own"),
+          alias: Alias.make("mail__own"),
           tool: ToolName.make("sendEmail"),
           connection: template,
           decision: "require_approval",

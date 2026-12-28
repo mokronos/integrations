@@ -284,7 +284,6 @@ describe("what a profile may do", () => {
       const updated = yield* store.updateProfileSettings(defaultTenantId, profile.id, {
         capabilities: profile.capabilities,
         approvalMethod: profile.approvalMethod,
-        mcpSurface: profile.mcpSurface,
         approvalGroupWindowMinutes: profile.approvalGroupWindowMinutes,
         includeNewTools: profile.includeNewTools,
         approvalExpiryMinutes: profile.approvalExpiryMinutes,

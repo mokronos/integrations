@@ -5,7 +5,6 @@ import { Option, Schema } from "effect"
 import {
   ApprovalGroupWindowMinutes,
   ApprovalMethod,
-  McpSurface,
   type ApprovalDestination,
   type ApprovalDestinationId,
   ProfileCapability,
@@ -33,25 +32,6 @@ const decodeGroupWindow = (text: string): ApprovalGroupWindowMinutes | undefined
   text.trim() === ""
     ? undefined
     : Schema.decodeUnknownOption(ApprovalGroupWindowMinutes)(Number(text)).pipe(Option.getOrUndefined)
-
-const mcpSurfaceOptions: ReadonlyArray<{
-  readonly value: McpSurface
-  readonly label: string
-  readonly description: string
-}> = [
-  {
-    value: "tools",
-    label: "Every tool in the app's list",
-    description:
-      "Right for apps that search their own tools or write code against them, such as Claude Code, Codex and OpenCode."
-  },
-  {
-    value: "discovery",
-    label: "Through the gateway's search",
-    description:
-      "The app sees four tools to search, describe and call the rest. For apps that load every tool into the conversation, when this profile has many."
-  }
-]
 
 const approvalMethodOptions: ReadonlyArray<{
   readonly value: ApprovalMethod
@@ -152,7 +132,6 @@ type Edits = {
   readonly capabilities: ReadonlyMap<ProfileCapability, boolean>
   readonly destinations: ReadonlyMap<ApprovalDestinationId, boolean>
   readonly approvalMethod?: ApprovalMethod
-  readonly mcpSurface?: McpSurface
   readonly groupWindow?: string
   readonly includeNewTools?: boolean
 }
@@ -176,7 +155,6 @@ function SettingsForm({
   const edit = (change: Partial<Edits>) => setEdits((current) => ({ ...current, ...change }))
   const capabilities = withEdits(profile.capabilities, edits.capabilities)
   const approvalMethod = edits.approvalMethod ?? profile.approvalMethod
-  const mcpSurface = edits.mcpSurface ?? profile.mcpSurface
   const groupWindow = edits.groupWindow ?? String(profile.approvalGroupWindowMinutes)
   const includeNewTools = edits.includeNewTools ?? profile.includeNewTools
   const destinationIds = withEdits(assigned, edits.destinations)
@@ -191,7 +169,6 @@ function SettingsForm({
       await gateway.updateProfileSettings(profile.id, {
         capabilities: ProfileCapability.literals.filter((value) => capabilities.has(value)),
         approvalMethod,
-        mcpSurface,
         approvalGroupWindowMinutes: groupWindowMinutes ?? profile.approvalGroupWindowMinutes,
         includeNewTools
       })
@@ -229,20 +206,6 @@ function SettingsForm({
             disabled={disabled}
             onChange={(checked) => edit({ includeNewTools: checked })}
           />
-        </Setting>
-        <Setting title="Finding tools" description="What an MCP app sees when it connects.">
-          <Select
-            className="w-full sm:w-72"
-            value={mcpSurface}
-            onValueChange={(next) => {
-              if (next !== null) edit({ mcpSurface: Schema.decodeUnknownSync(McpSurface)(next) })
-            }}
-            items={mcpSurfaceOptions}
-            disabled={disabled}
-          />
-          <p className="text-muted-foreground text-xs">
-            {mcpSurfaceOptions.find((option) => option.value === mcpSurface)?.description}
-          </p>
         </Setting>
         <Setting title="Approvals" description="How a call that asks reaches you.">
           <Select

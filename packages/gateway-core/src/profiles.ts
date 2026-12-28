@@ -8,8 +8,12 @@ import type {
 import type { Tool } from "@integragents/contracts"
 import { Effect } from "effect"
 import {
-  ConnectionName,
   connectionRefKey,
+  onlyAccount,
+  profileConnectionRef,
+  sameConnectionRef,
+  type ConnectionName,
+  type ConnectionOwner,
   type IntegrationSlug,
   type ProfileId,
   type ProfileToolInput,
@@ -19,14 +23,22 @@ import type { IdentityStore, ProfileStore, GatewayStoreError } from "./store/ind
 
 type ProfileCatalog = Pick<Integrations["Service"], "toolSummaries">
 
-/** Every org tool the gateway can reach, decided the way its source suggests: reads run, the rest ask. */
+/**
+ * Every shared tool the gateway can reach, or those of one connection, decided
+ * the way their source suggests: reads run, the rest ask. A person's own
+ * connection gives the tools of their delegation template.
+ */
 export const catalogProfileTools = Effect.fn("Profiles.catalogTools")(function* (
   integrations: ProfileCatalog,
-  scope: { readonly integration?: IntegrationSlug; readonly connection?: ConnectionName } = {}
+  scope: {
+    readonly owner?: ConnectionOwner
+    readonly integration?: IntegrationSlug
+    readonly connection?: ConnectionName
+  } = {}
 ) {
-  const summaries = yield* integrations.toolSummaries({ ...scope, owner: "org" })
-  return summaries.map(({ integration, connection, name, defaultDecision }): ProfileToolInput => ({
-    connection: { owner: "org", integration, name: connection },
+  const summaries = yield* integrations.toolSummaries({ owner: "org", ...scope })
+  return summaries.map(({ owner, integration, connection, name, defaultDecision }): ProfileToolInput => ({
+    connection: profileConnectionRef(owner, integration, connection),
     tool: name,
     decision: defaultDecision
   }))
@@ -53,13 +65,15 @@ export const pruneProfileTools = Effect.fn("Profiles.prune")(function* (input: {
 
 /**
  * A connection that just came up joins the profile it was made for and every
- * profile that asked for new tools. Tools a vendor adds later do not: those
- * wait for a human.
+ * profile that asked for new tools, unless the profile has it already, as one
+ * that others connected their own accounts for does. Tools a vendor adds later
+ * do not: those wait for a human.
  */
 export const includeConnectionTools = Effect.fn("Profiles.includeConnection")(function* (input: {
   readonly store: ProfileStore
   readonly integrations: ProfileCatalog
   readonly tenantId: TenantId
+  readonly owner: ConnectionOwner
   readonly integration: IntegrationSlug
   readonly connection: ConnectionName
   /** The profile whose app asked for the connection. */
@@ -71,10 +85,21 @@ export const includeConnectionTools = Effect.fn("Profiles.includeConnection")(fu
   )
   if (profiles.length === 0) return
   const added = yield* catalogProfileTools(input.integrations, {
+    owner: input.owner,
     integration: input.integration,
     connection: input.connection
   })
-  yield* Effect.forEach(profiles, (profile) => store.addProfileTools(profile.id, added), { discard: true })
+  const joining = profileConnectionRef(input.owner, input.integration, input.connection)
+  yield* Effect.forEach(
+    profiles,
+    (profile) =>
+      Effect.gen(function* () {
+        const held = yield* store.listHeldConnections(profile.id)
+        if (held.some((connection) => sameConnectionRef(connection, joining))) return
+        yield* store.addProfileTools(profile.id, added)
+      }),
+    { discard: true }
+  )
 })
 
 /**
@@ -89,7 +114,7 @@ export const registerHostIntegration = Effect.fn("Profiles.registerHostIntegrati
   readonly definition: HostIntegrationDefinition
 }): Effect.fn.Return<ReadonlyArray<Tool>, GatewayStoreError | IntegrationFailure> {
   const { store, integrations, definition } = input
-  const connection = definition.connection ?? ConnectionName.make("default")
+  const connection = definition.connection ?? onlyAccount
   const held = yield* integrations.listConnections({ integration: definition.slug, owner: "org" })
   const tools = yield* integrations.registerHostIntegration(definition)
   if (held.some((entry) => entry.name === connection)) return tools
@@ -101,6 +126,7 @@ export const registerHostIntegration = Effect.fn("Profiles.registerHostIntegrati
         store,
         integrations,
         tenantId: tenant.id,
+        owner: "org",
         integration: definition.slug,
         connection
       }),

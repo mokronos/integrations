@@ -9,12 +9,15 @@ import type {
   EventSubscription,
   EventType,
   EventUnsubscribe,
+  FilledPrompt,
   InputAnswer,
   Integration,
   IntegrationSlug,
   Json,
+  PromptEntry,
   ResourceContents,
   ResourceEntry,
+  ResourceTemplateEntry,
   SkillEntry,
   Tool,
   ToolAddress,
@@ -85,6 +88,18 @@ export class Integrations extends Context.Service<
     readonly listResources: (
       reference: ConnectionReference
     ) => Effect.Effect<ReadonlyArray<ResourceEntry>, IntegrationFailure>
+    readonly listResourceTemplates: (
+      reference: ConnectionReference
+    ) => Effect.Effect<ReadonlyArray<ResourceTemplateEntry>, IntegrationFailure>
+    /** The prompts a connection's server offers; none for an integration that is not MCP. */
+    readonly listPrompts: (
+      reference: ConnectionReference
+    ) => Effect.Effect<ReadonlyArray<PromptEntry>, IntegrationFailure>
+    readonly getPrompt: (
+      reference: ConnectionReference,
+      name: string,
+      input: Readonly<Record<string, string>>
+    ) => Effect.Effect<FilledPrompt, IntegrationFailure>
     readonly readResource: (
       reference: ConnectionReference,
       uri: string

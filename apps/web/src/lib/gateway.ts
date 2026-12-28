@@ -104,6 +104,7 @@ export const renameIntegration = async (input: { readonly slug: string; readonly
 export const createConnection = async (input: {
   readonly integration: string
   readonly connection: string
+  readonly shared: boolean
   readonly template?: string
   readonly values?: Readonly<Record<string, string>>
 }) => {
@@ -114,6 +115,7 @@ export const createConnection = async (input: {
 export const startOAuth = async (input: {
   readonly integration: string
   readonly connection: string
+  readonly shared: boolean
   readonly template?: string
   readonly clientId?: string
   readonly clientSecret?: string

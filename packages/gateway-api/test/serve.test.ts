@@ -225,7 +225,7 @@ describe("gateway service", { concurrent: true }, () => {
           id: yield* newApprovalId,
           profileId: agent?.id ?? (yield* Effect.die("no local agent profile")),
           caller: unattributedOrigin.caller,
-          alias: Alias.make("org___sandbox___default"),
+          alias: Alias.make("sandbox"),
           tool: ToolName.make("deploy"),
           arguments: {},
           expiresAt: null,

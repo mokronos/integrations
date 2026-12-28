@@ -1,7 +1,7 @@
 import { ChevronRight, ExternalLink, RefreshCcw } from "lucide-react"
 import { useNavigate } from "react-router"
 import { toast } from "sonner"
-import { connectionRefOf } from "@integragents/contracts"
+import { connectionRefOf, profileConnectionRef } from "@integragents/contracts"
 
 import { AuthMethodDetails } from "@/components/integrations/auth-method-details"
 import { ErrorNotice } from "@/components/error-notice"
@@ -13,7 +13,7 @@ import { EditableTitle } from "@/components/ui/editable-title"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item"
 import { pluralise, when } from "@/lib/format"
 import * as gateway from "@/lib/gateway"
-import { keys, useInvalidate, useMutation } from "@/lib/queries"
+import { keys, useInvalidate, useMutation, useOwnOwner } from "@/lib/queries"
 import { type Connection, type IntegrationOverview } from "@integragents/contracts"
 import { cn } from "@/lib/utils"
 import { ConnectDialog, ReauthorizeDialog, reauthorizationMethod } from "./connect-dialog"
@@ -99,14 +99,20 @@ function ConnectionRow({
   readonly onDisconnect: () => Promise<void>
   readonly disconnecting: boolean
 }) {
-  const reauthorize = reauthorizationMethod(integration, connection)
+  const ownOwner = useOwnOwner()
+  const reauthorize = reauthorizationMethod(integration, connection, ownOwner)
+  const shared = connection.owner === "org"
   return (
     <li className="min-w-0">
       <Item variant="outline" size="sm">
         <ItemContent>
           <ItemTitle>
             <ConnectionIdentity
-              connection={connectionRefOf(connection.owner, connection.integration, connection.name)}
+              connection={(connection.owner === ownOwner ? profileConnectionRef : connectionRefOf)(
+                connection.owner,
+                connection.integration,
+                connection.name
+              )}
               integration={integration}
               showIntegration={false}
             />
@@ -132,7 +138,11 @@ function ConnectionRow({
           <ConfirmButton
             label="Disconnect"
             title={`Disconnect ${connection.name}?`}
-            description="The stored credential is deleted and every profile loses this connection's tools. Connecting again later starts fresh."
+            description={
+              shared
+                ? "The stored credential is deleted and every profile loses this account's tools. Connecting again later starts fresh."
+                : "The stored credential is deleted. Profiles keep the tools, and an agent that calls one asks for a new sign-in."
+            }
             confirmLabel="Disconnect"
             pendingLabel="Disconnecting…"
             pending={disconnecting}

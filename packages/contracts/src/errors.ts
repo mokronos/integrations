@@ -1,6 +1,6 @@
 import { Option, Predicate, Schema, SchemaAST, SchemaGetter, SchemaIssue } from "effect"
 import type { HttpClientError } from "effect/http"
-import { IntegrationSlug, ProfileCapability } from "./vocabulary.ts"
+import { IntegrationSlug, privateAccount, ProfileCapability } from "./vocabulary.ts"
 
 /**
  * Every failure a gateway caller can receive. Each class carries the fields
@@ -100,6 +100,7 @@ export const Resource = Schema.Literals([
   "oauth-application",
   "route",
   "resource",
+  "prompt",
   "app-session",
   "question"
 ])
@@ -717,7 +718,7 @@ export class OAuthReconnectRequired extends Schema.TaggedError<OAuthReconnectReq
     return `${this.integration}/${this.connection} must be authorized again`
   }
   override get hint(): string | undefined {
-    return `Connect ${this.integration} again${this.connection === "default" ? "" : ` as ${this.connection}`}`
+    return `Connect ${this.integration} again${this.connection === privateAccount ? "" : ` as ${this.connection}`}`
   }
   override get retryable(): boolean {
     return false

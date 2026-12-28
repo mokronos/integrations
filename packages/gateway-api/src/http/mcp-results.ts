@@ -1,5 +1,5 @@
 import type { CallToolResult, ContentBlock } from "@modelcontextprotocol/server"
-import { Effect, Schema } from "effect"
+import { Effect, Option, Schema } from "effect"
 import { Base64 } from "effect/encoding"
 import {
   blobHandleKey,
@@ -9,7 +9,15 @@ import {
   InvocationOutcome,
   whenPresent
 } from "@integragents/contracts"
-import type { Attachment, BlobHandle, BlobId, JsonEncodable } from "@integragents/contracts"
+import type {
+  Attachment,
+  BlobHandle,
+  BlobId,
+  Json,
+  JsonEncodable,
+  ReplyBlock,
+  ToolReply
+} from "@integragents/contracts"
 import { BlobStore } from "@integragents/integrations"
 
 import { sessionLink } from "./agent-services.ts"
@@ -20,6 +28,16 @@ const inlineMediaBytes = 2 * 1024 * 1024
 
 /** Printed as it travelled: the decoded outcome carries a Date, JSON does not. */
 const encodeOutcome = Schema.encodeSync(InvocationOutcome)
+
+const decodeAnnotations = Schema.decodeUnknownOption(
+  Schema.Struct({
+    audience: Schema.optional(Schema.mutable(Schema.Array(Schema.Literals(["user", "assistant"])))),
+    priority: Schema.optional(Schema.Number),
+    lastModified: Schema.optional(Schema.String)
+  })
+)
+
+export const annotationsOf = (marked: Json | undefined) => Option.getOrUndefined(decodeAnnotations(marked))
 
 const textOf = (value: JsonEncodable): ContentBlock => ({ type: "text", text: JSON.stringify(value) })
 
@@ -40,7 +58,7 @@ const mediaContent = (type: "image" | "audio", handle: BlobHandle) =>
         return { type, data: Base64.encode(bytes), mimeType: handle.contentType } satisfies ContentBlock
       }).pipe(Effect.orElseSucceed(() => blobLink(handle)))
 
-const contentOf = (alias: string, attachment: Attachment): Effect.Effect<ContentBlock, never, BlobStore> => {
+const attachmentContent = (alias: string, attachment: Attachment): Effect.Effect<ContentBlock, never, BlobStore> => {
   switch (attachment.type) {
     case "image":
     case "audio":
@@ -60,6 +78,28 @@ const contentOf = (alias: string, attachment: Attachment): Effect.Effect<Content
       return Effect.succeed({ ...attachment, uri: connectionResourceUri(alias, attachment.uri) })
   }
 }
+
+const blockContent = (alias: string, block: ReplyBlock): Effect.Effect<ContentBlock, never, BlobStore> => {
+  const { annotations: marked, meta, ...said } = block
+  const extras = {
+    ...whenPresent("annotations", annotationsOf(marked)),
+    ...whenPresent("_meta", meta)
+  }
+  return said.type === "text"
+    ? Effect.succeed({ ...said, ...extras })
+    : Effect.map(attachmentContent(alias, said), (content) => ({ ...content, ...extras }))
+}
+
+/** An MCP tool's answer as its server gave it, its resources addressed through the gateway. */
+const replyResult = (alias: string, reply: ToolReply): Effect.Effect<CallToolResult, never, BlobStore> =>
+  Effect.map(
+    Effect.forEach(reply.content, (block) => blockContent(alias, block)),
+    (content): CallToolResult => ({
+      content,
+      ...whenPresent("structuredContent", reply.structuredContent),
+      ...whenPresent("_meta", reply.meta)
+    })
+  )
 
 /** What an agent should make of a call that did not produce the tool's result, and what to do next. */
 const explain = (outcome: Exclude<CallOutcome, { readonly status: "succeeded" }>): string => {
@@ -92,13 +132,16 @@ const explain = (outcome: Exclude<CallOutcome, { readonly status: "succeeded" }>
 }
 
 /**
- * A succeeded call answers with the tool's result as structured content and
- * its text rendering, then the media and resources it returned. Any other
- * outcome is an error result carrying the outcome, so the agent reads why and
+ * A call an MCP server answered passes that answer on. Any other succeeded
+ * call answers with the tool's result as structured content and its text
+ * rendering, then the media and resources it returned. Any other outcome is an error result carrying the outcome, so the agent reads why and
  * what to do next, and a client checking the tool's output schema never sees
  * a value that is not the tool's.
  */
 export const outcomeResult = (alias: string, outcome: CallOutcome): Effect.Effect<CallToolResult, never, BlobStore> => {
+  if (outcome.status === "failed" && outcome.reply !== undefined) {
+    return Effect.map(replyResult(alias, outcome.reply), (result) => ({ ...result, isError: true }))
+  }
   if (outcome.status !== "succeeded") {
     const encoded = encodeOutcome(outcome)
     return Effect.succeed({
@@ -107,8 +150,9 @@ export const outcomeResult = (alias: string, outcome: CallOutcome): Effect.Effec
       isError: true
     })
   }
+  if (outcome.reply !== undefined) return replyResult(alias, outcome.reply)
   return Effect.map(
-    Effect.forEach(outcome.attachments ?? [], (attachment) => contentOf(alias, attachment)),
+    Effect.forEach(outcome.attachments ?? [], (attachment) => attachmentContent(alias, attachment)),
     (attachments): CallToolResult => ({
       content: [textOf(outcome.result), ...handlesIn(outcome.result).map(blobLink), ...attachments],
       structuredContent: outcome.result

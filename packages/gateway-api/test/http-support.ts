@@ -242,7 +242,6 @@ export const setup = Effect.fnUntraced(function* (
   options: StubBehaviour & {
     readonly decision?: "allow" | "require_approval"
     readonly capabilities?: ReadonlyArray<"provision_connections" | "administer_gateway">
-    readonly mcpSurface?: "tools" | "discovery"
     readonly dashboardUrl?: string
     readonly mcpUrl?: string
     /** Grant the tool on the delegation template instead of sebastian's connection. */
@@ -276,8 +275,7 @@ export const setup = Effect.fnUntraced(function* (
     tenantId: defaultTenantId,
     name: "support-agent",
     capabilities: options.capabilities ?? ["provision_connections"],
-    tools: [{ connection: granted, tool: ToolName.make("sendEmail"), decision: options.decision ?? "allow" }],
-    ...whenPresent("mcpSurface", options.mcpSurface)
+    tools: [{ connection: granted, tool: ToolName.make("sendEmail"), decision: options.decision ?? "allow" }]
   })
   const key = yield* generateApiKey
   yield* store.addApiKey({ id: key.id, profileId: profile.id, name: "Claude Desktop", hash: key.hash })
@@ -361,7 +359,8 @@ export const keyFor = Effect.fnUntraced(function* (call: Call, profileId: string
 export const profileWithKey = Effect.fnUntraced(function* (
   store: GatewayStore,
   name: string,
-  tools: ReadonlyArray<ProfileToolInput>
+  tools: ReadonlyArray<ProfileToolInput>,
+  subjectId?: SubjectId
 ) {
   const profile = yield* store.createProfile({
     id: yield* newProfileId,
@@ -371,7 +370,13 @@ export const profileWithKey = Effect.fnUntraced(function* (
     tools
   })
   const key = yield* generateApiKey
-  yield* store.addApiKey({ id: key.id, profileId: profile.id, name, hash: key.hash })
+  yield* store.addApiKey({
+    id: key.id,
+    profileId: profile.id,
+    name,
+    hash: key.hash,
+    ...whenPresent("subjectId", subjectId)
+  })
   return { profile, key }
 })
 

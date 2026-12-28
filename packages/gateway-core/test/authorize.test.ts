@@ -64,7 +64,7 @@ const seed = Effect.fnUntraced(function* (
 const invoke = Effect.fnUntraced(function* (
   store: GatewayStore,
   secret: string,
-  alias = "org___sharepoint___default",
+  alias = "sharepoint",
   tool = "getDocument"
 ) {
   const authentication = yield* authenticateKey(store, secret)
@@ -134,7 +134,7 @@ describe("gateway authorization", () => {
       const store = yield* gatewayStore()
       const { key } = yield* seed(store)
 
-      const unauthorizedTool = yield* invoke(store, key.secret, "org___sharepoint___default", "deleteDocument")
+      const unauthorizedTool = yield* invoke(store, key.secret, "sharepoint", "deleteDocument")
       const unknownAlias = yield* invoke(store, key.secret, "nothing_here", "getDocument")
 
       expect(unauthorizedTool.status).toBe("not-authorized")
@@ -156,7 +156,7 @@ describe("gateway authorization", () => {
       ])
 
       expect((yield* invoke(store, key.secret)).status).toBe("not-authorized")
-      expect((yield* invoke(store, key.secret, "user___sebastian___gmail___work", "search")).status).toBe("authorized")
+      expect((yield* invoke(store, key.secret, "user__sebastian__gmail__work", "search")).status).toBe("authorized")
     }).pipe(Effect.provide(testServices))
   )
 
@@ -233,7 +233,7 @@ describe("delegated tools", () => {
         subject: SubjectId.make("sebastian")
       })
 
-      expect(aliasForConnection(delegationTemplate)).toBe("user___gmail___work")
+      expect(aliasForConnection(delegationTemplate)).toBe("gmail__work")
       expect(result.status).toBe("authorized")
       if (result.status !== "authorized") return
       expect(result.connection).toEqual(userConnection)

@@ -5,6 +5,7 @@ import {
   connectionResourceUri,
   declaredUi,
   isDelegationTemplate,
+  userOwner,
   whenPresent,
   whenPresentMap
 } from "@integragents/contracts"
@@ -27,23 +28,33 @@ const hintsOf = (tool: ToolSummary): ToolHints => ({
   description: tool.description
 })
 
-/** A template names no connection of its own; a person's connection of that name describes its tools, or any of the integration. */
-const describingConnection = (template: ConnectionRef, held: ReadonlyArray<Connection>): ConnectionRef | undefined => {
+/**
+ * A template names no connection of its own. The caller's own connection
+ * describes its tools, else another person's of that name, or any of the
+ * integration.
+ */
+const describingConnection = (
+  template: ConnectionRef,
+  held: ReadonlyArray<Connection>,
+  subject: SubjectId | undefined
+): ConnectionRef | undefined => {
   const offered = held.filter(({ integration }) => integration === template.integration)
-  const sample = offered.findLast(({ owner, name }) => owner !== "org" && name === template.name) ?? offered[0]
+  const named = offered.filter(({ owner, name }) => owner !== "org" && name === template.name)
+  const own = named.find(({ owner }) => subject !== undefined && owner === userOwner(subject))
+  const sample = own ?? named.at(-1) ?? offered[0]
   return sample === undefined ? undefined : connectionRefOf(sample.owner, sample.integration, sample.name)
 }
 
-/**
- * A profile's tools with their decisions. Given the integration host, each one
- * also carries what its source says about it, and its schemas when asked for.
- */
 /** A delegated tool acts for the credential's own person, so a credential bound to nobody cannot reach one. */
 export const reachableBy =
   (subject: SubjectId | undefined) =>
   ({ connection }: Pick<EffectiveTool, "connection">): boolean =>
     subject !== undefined || !isDelegationTemplate(connection)
 
+/**
+ * A profile's tools with their decisions. Given the integration host, each one
+ * also carries what its source says about it, and its schemas when asked for.
+ */
 export const listEffectiveTools = Effect.fn("Invocation.listEffectiveTools")(function* (
   store: ProfileStore,
   profileId: ProfileId,
@@ -54,6 +65,8 @@ export const listEffectiveTools = Effect.fn("Invocation.listEffectiveTools")(fun
     readonly connection?: ConnectionName
     readonly alias?: Alias
     readonly tool?: ToolName
+    /** Whose connections describe the delegated tools, before anyone else's. */
+    readonly subject?: SubjectId | undefined
   } = {}
 ): Effect.fn.Return<ReadonlyArray<EffectiveTool>, GatewayStoreError> {
   const enabled = (yield* store.listProfileTools(profileId, options.tool)).filter(
@@ -82,7 +95,7 @@ export const listEffectiveTools = Effect.fn("Invocation.listEffectiveTools")(fun
   const describing = new Map(
     [...connections].map(([key, connection]) => [
       key,
-      isDelegationTemplate(connection) ? describingConnection(connection, held) : connection
+      isDelegationTemplate(connection) ? describingConnection(connection, held, options.subject) : connection
     ])
   )
   const addressed = base.map((entry) => {

@@ -1,5 +1,5 @@
 import { Clock, Effect, Option } from "effect"
-import { ConnectionName, InvalidInput, whenPresent } from "@integragents/contracts"
+import { InvalidInput, onlyAccount, whenPresent } from "@integragents/contracts"
 import type { IntegrationSlug, McpProbe } from "@integragents/contracts"
 import { mcpAuthMethods, openApiAuthMethods } from "../catalog/auth-methods.ts"
 import { captureHostTools } from "../catalog/capture.ts"
@@ -27,8 +27,6 @@ export interface AddOpenApiOptions {
 }
 
 const hostAuthMethod = { id: "none", label: "Run by the host", kind: "none", template: "none" } as const
-
-const defaultHostConnection = ConnectionName.make("default")
 
 export const integrationMethods = (
   removeConnection: (reference: ConnectionReference) => Effect.Effect<void, StorageError>
@@ -91,7 +89,7 @@ export const integrationMethods = (
         })
       }
       const now = yield* Clock.currentTimeMillis
-      const name = definition.connection ?? defaultHostConnection
+      const name = definition.connection ?? onlyAccount
       yield* store.putIntegration({
         slug: definition.slug,
         name: definition.name,

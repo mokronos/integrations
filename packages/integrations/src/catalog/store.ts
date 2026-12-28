@@ -335,6 +335,11 @@ export class CatalogStore extends Context.Service<
     readonly findIntegration: (slug: IntegrationSlug) => Effect.Effect<Option.Option<IntegrationRecord>, StorageError>
     readonly putIntegration: (record: IntegrationRecord) => Effect.Effect<void, StorageError>
     readonly renameIntegration: (slug: IntegrationSlug, name: string) => Effect.Effect<void, StorageError>
+    /** What an MCP server last said about itself. */
+    readonly describeServer: (
+      slug: IntegrationSlug,
+      said: { readonly era: McpEra; readonly instructions: string }
+    ) => Effect.Effect<void, StorageError>
     readonly removeIntegration: (slug: IntegrationSlug) => Effect.Effect<void, StorageError>
 
     readonly listConnections: (
@@ -468,6 +473,14 @@ export class CatalogStore extends Context.Service<
           sql: "UPDATE integration SET name = ? WHERE slug = ?",
           params: [name, slug]
         })
+      )
+
+      const describeServer: CatalogStore["Service"]["describeServer"] = Effect.fn("CatalogStore.describeServer")(
+        (slug, { era, instructions }) =>
+          write({
+            sql: "UPDATE integration SET mcp_era = ?, description = ? WHERE slug = ?",
+            params: [era, instructions, slug]
+          })
       )
 
       const removeIntegration = Effect.fn("CatalogStore.removeIntegration")((slug: IntegrationSlug) =>
@@ -888,6 +901,7 @@ export class CatalogStore extends Context.Service<
         findIntegration,
         putIntegration,
         renameIntegration,
+        describeServer,
         removeIntegration,
         listConnections,
         putConnection,

@@ -107,7 +107,7 @@ i approval approval_...`,
   mcp: `# any MCP-compatible client shares the same catalog
 npx add-mcp http://127.0.0.1:4788/mcp --transport http --name integrations
 
-# tools surface:  <connection-alias>__<tool-name>
+# tools surface:  <service>__<account>__<tool>
 #   org_github_work__createIssue
 # discovery surface: search, discover, connect, execute, approval`
 } as const satisfies Record<CodeTab, string>

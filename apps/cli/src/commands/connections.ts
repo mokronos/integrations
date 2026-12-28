@@ -15,9 +15,14 @@ import {
 } from "@integragents/contracts"
 import { jsonOutput, page, withNext, writeStdoutLine } from "../output.ts"
 import type { GatewayTask } from "../tasks.ts"
-import { connectionFlag, limitFlag, listing, offsetFlag, sortedBy, verboseFlag, window } from "./listing.ts"
+import { connectionFlag, limitFlag, listing, offsetFlag, sharedFlag, sortedBy, verboseFlag, window } from "./listing.ts"
 
 const encodeConnection = Schema.encodeSync(Connection)
+/** A connection as the CLI shows it: whose it is, rather than how the gateway files it. */
+const connectionRow = (connection: Connection) => ({
+  ...encodeConnection(connection),
+  owner: connection.owner === "org" ? "shared" : connection.owner
+})
 
 const environmentValue = (name: string): string => {
   const value = process.env[name]
@@ -48,7 +53,8 @@ export const connectCommand = (runGateway: GatewayTask) =>
     "connect",
     {
       integration: Argument.String("integration"),
-      connection: connectionFlag(),
+      connection: connectionFlag("Name of the account, such as work (default: private)"),
+      shared: sharedFlag("Let everyone on the gateway use the account; name it with --connection"),
       template: Flag.String("template").pipe(Flag.optional),
       credentialEnv: Flag.String("credential-env").pipe(
         Flag.optional,
@@ -109,7 +115,8 @@ export const connectCommand = (runGateway: GatewayTask) =>
             }))({
               payload: {
                 integration: options.integration,
-                connection: options.connection,
+                shared: options.shared,
+                ...whenPresent("connection", Option.getOrUndefined(options.connection)),
                 ...whenPresent("template", template),
                 ...whenPresent("clientId", Option.getOrUndefined(options.clientId)),
                 ...whenPresentMap("clientSecret", secretName, environmentValue),
@@ -179,7 +186,8 @@ export const connectCommand = (runGateway: GatewayTask) =>
           }))({
             payload: {
               integration: options.integration,
-              connection: options.connection,
+              shared: options.shared,
+              ...whenPresent("connection", Option.getOrUndefined(options.connection)),
               ...whenPresent("template", template),
               values
             }
@@ -187,12 +195,7 @@ export const connectCommand = (runGateway: GatewayTask) =>
         })
       ).pipe(
         Effect.flatMap(({ connection: stored, tools }) => {
-          const connection = encodeConnection(stored)
-          if (stored.name !== options.connection) {
-            console.error(
-              `Note: connection stored as "${stored.name}", not "${options.connection}". Use that name from here on.`
-            )
-          }
+          const connection = connectionRow(stored)
           return writeStdoutLine(
             jsonOutput(
               withNext(
@@ -224,7 +227,7 @@ export const connectionsCommand = (runGateway: GatewayTask) =>
           return listing(page(all, window(limit, offset)), {
             key: "connections",
             verbose,
-            row: encodeConnection
+            row: connectionRow
           })
         })
       )
@@ -235,30 +238,75 @@ export const disconnectCommand = (runGateway: GatewayTask) =>
     "disconnect",
     {
       integration: Argument.String("integration"),
-      connection: Flag.String("connection").pipe(
-        Flag.withDefault("default"),
-        Flag.withDescription("Connection name (default: default)")
-      ),
+      connection: connectionFlag("Name of the account; only needed when the service has several"),
+      shared: sharedFlag("Delete the account everyone shares rather than your own"),
       subject: Flag.String("subject").pipe(
         Flag.withSchema(SubjectId),
         Flag.optional,
-        Flag.withDescription("Delete this person's own connection instead of the one everybody shares")
+        Flag.withDescription("Delete this person's own account instead of yours")
       )
     },
-    ({ integration, connection, subject }) =>
+    ({ integration, connection, shared, subject }) =>
       runGateway((client) =>
-        Effect.flatMap(
-          HttpApiClient.endpoint(AgentApi, { ...client, group: "provisioning", endpoint: "removeConnection" }),
-          (removeConnection) =>
-            removeConnection({
-              params: { integration, name: connection },
-              query: { owner: Option.match(subject, { onNone: () => "org" as const, onSome: userOwner }) }
+        Effect.gen(function* () {
+          const listConnections = yield* HttpApiClient.endpoint(AgentApi, {
+            ...client,
+            group: "provisioning",
+            endpoint: "listConnections"
+          })
+          const removeConnection = yield* HttpApiClient.endpoint(AgentApi, {
+            ...client,
+            group: "provisioning",
+            endpoint: "removeConnection"
+          })
+          const listed = yield* listConnections()
+          const own = Option.map(
+            Option.orElse(subject, () => Option.fromNullishOr(listed.subject)),
+            userOwner
+          )
+          const reachable = listed.connections.filter(
+            ({ owner, integration: service }) =>
+              service === integration && (owner === "org" || Option.contains(own, owner))
+          )
+          const asked = reachable.filter(
+            ({ owner, name }) =>
+              (Option.isNone(connection) || connection.value === name) &&
+              (!shared || owner === "org") &&
+              (Option.isNone(subject) || owner !== "org")
+          )
+          const labels = (connections: ReadonlyArray<Connection>) =>
+            connections.map(({ owner, name }) => (owner === "org" ? `${name} (shared)` : name))
+          const [found, ...others] = asked
+          if (found === undefined) {
+            return yield* new NotFound({
+              resource: "connection",
+              id: [integration, ...Option.toArray(connection)].join("/"),
+              known: labels(reachable)
             })
-        )
+          }
+          if (others.length > 0) {
+            return yield* new InvalidInput({
+              field: "--connection",
+              problem: `${integration} has several accounts: ${labels(asked).join(", ")}; name one, with --shared for a shared one`
+            })
+          }
+          return yield* removeConnection({
+            params: { integration, name: found.name },
+            query: { owner: found.owner }
+          })
+        })
       ).pipe(
         Effect.flatMap((removed) =>
           writeStdoutLine(
-            jsonOutput({ disconnected: true, integration, owner: removed.owner, connection: removed.connection }, false)
+            jsonOutput(
+              {
+                disconnected: true,
+                integration,
+                owner: removed.owner === "org" ? "shared" : removed.owner,
+                connection: removed.connection
+              },
+              false
+            )
           )
         )
       )

@@ -30,6 +30,7 @@ import {
   mcpAppMimeType,
   mcpAppsExtension,
   objectEntries,
+  onlyAccount,
   presentError,
   ToolName,
   Unauthorized,
@@ -37,9 +38,9 @@ import {
   whenPresent,
   whenPresentMap
 } from "@integragents/contracts"
-import type { InputRequests, Json, Profile, SubjectId, TenantId } from "@integragents/contracts"
-import { Integrations, unrelayableInputMessage } from "@integragents/integrations"
-import type { IntegrationServices } from "@integragents/integrations"
+import type { ConnectionRef, InputRequests, Json, Profile, SubjectId, TenantId } from "@integragents/contracts"
+import { Integrations, ProgressListener, unrelayableInputMessage } from "@integragents/integrations"
+import type { CallProgress, IntegrationServices } from "@integragents/integrations"
 import {
   authenticateKey,
   GatewayEvents,
@@ -66,9 +67,11 @@ import { outcomeResult, valueResult } from "./mcp-results.ts"
 import { relayedAnswers, relayedRequests } from "./mcp-rounds.ts"
 import { instructionsFor } from "./mcp-instructions.ts"
 import { serveResources } from "./mcp-resources.ts"
+import { servePrompts } from "./mcp-prompts.ts"
 import { serveSkills } from "./mcp-skills.ts"
 import { serveTasks, taskOf, tasksExtension } from "./mcp-tasks.ts"
 import type { ResourceRun } from "./mcp-resources.ts"
+import type { Reach } from "./resources.ts"
 import type { AgentTool, ApprovalPrompt, McpCaller, ToolOutput } from "./mcp-tools.ts"
 import { capture, ErrorCapture, undeclaredFailure } from "./observability.ts"
 import type { McpOAuthHandle } from "./authorization-server.ts"
@@ -245,34 +248,47 @@ const interactionOf = (context: ServerContext): Interaction => {
 
 const relayedRound = (inputRequests: InputRequests, requestState: string, elicitation: McpCaller["elicitation"]) =>
   Option.match(relayedRequests(inputRequests, elicitation, upstreamInputPrefix), {
-    onNone: (): ToolReply => ({
+    onNone: (): CallReply => ({
       content: [{ type: "text", text: unrelayableInputMessage(inputRequests) }],
       isError: true
     }),
     onSome: (relayed) => inputRequired({ inputRequests: relayed, requestState })
   })
 
-type ToolReply = CallToolResult | InputRequiredResult
+type CallReply = CallToolResult | InputRequiredResult
+
+/** The SDK refuses a reply without structured content from a tool that declares an output schema. */
+const missingStructuredContent = { structuredContent: {} }
+
+interface ToolCall {
+  readonly tool: string
+  readonly caller: McpCaller
+  readonly context: ServerContext
+  readonly declaresOutput: boolean
+}
 
 /** A task in the shape `tools/call` answers with: the extension's `resultType`, and the content every result carries. */
 const taskReply = Effect.fnUntraced(function* (caller: McpCaller, approvalId: ApprovalId) {
   const approval = yield* findProfileApproval(caller.profile, approvalId)
   const task = yield* taskOf(caller, approval)
-  // The SDK refuses a reply without structured content from a tool that declares an output schema.
-  return { content: [], structuredContent: {}, ...task, resultType: "task" } satisfies ToolReply
+  return { content: [], ...missingStructuredContent, ...task, resultType: "task" } satisfies CallReply
 })
 
 const replyOf = (
   output: ToolOutput,
-  caller: McpCaller
-): Effect.Effect<ToolReply, GatewayError, GatewayOperationServices> => {
+  { caller, declaresOutput }: ToolCall
+): Effect.Effect<CallReply, GatewayError, GatewayOperationServices> => {
   switch (output.kind) {
     case "task":
       return taskReply(caller, output.approvalId)
     case "result":
       return Effect.succeed(valueResult(output.value))
     case "outcome":
-      return outcomeResult(output.alias, output.outcome)
+      return Effect.map(outcomeResult(output.alias, output.outcome), (result) =>
+        declaresOutput && result.structuredContent === undefined && result.isError !== true
+          ? { ...result, ...missingStructuredContent }
+          : result
+      )
     case "ask-approval":
       return Effect.succeed(
         inputRequired({
@@ -303,16 +319,31 @@ const spanOptionsFor = (request: Request | undefined) =>
       : Option.getOrUndefined(HttpTraceContext.fromHeaders(Headers.fromInput(request.headers)))
   )
 
+/** Passes a call's progress on to a client that asked to hear of it. */
+const progressListenerOf = ({ mcpReq }: ServerContext): ((progress: CallProgress) => void) | undefined => {
+  const progressToken = mcpReq._meta?.progressToken
+  if (progressToken === undefined) return undefined
+  return ({ progress, total, message }) => {
+    mcpReq
+      .notify({
+        method: "notifications/progress",
+        params: { progressToken, progress, ...whenPresent("total", total), ...whenPresent("message", message) }
+      })
+      .catch(() => undefined)
+  }
+}
+
 /** A client that closes the call's stream cancels it: the run is interrupted, and with it the upstream call. */
 const resultOf = (
   runtime: McpRuntime,
-  call: { readonly tool: string; readonly caller: McpCaller; readonly context: ServerContext },
+  call: ToolCall,
   effect: Effect.Effect<ToolOutput, GatewayError, GatewayOperationServices>
-): Promise<ToolReply> =>
+): Promise<CallReply> =>
   runtime.runPromise(
     effect.pipe(
+      Effect.provideService(ProgressListener, progressListenerOf(call.context)),
       Effect.tap((output) => Effect.annotateCurrentSpan("mcp.tool.outcome", output.kind)),
-      Effect.flatMap((output) => replyOf(output, call.caller)),
+      Effect.flatMap((output) => replyOf(output, call)),
       Effect.tapError((failure) =>
         Effect.logInfo("MCP tool call refused", failure).pipe(Effect.annotateLogs({ "error.tag": failure._tag }))
       ),
@@ -347,6 +378,9 @@ const protocolRun =
       .then((result) => {
         if (Result.isSuccess(result)) return result.success
         const error = result.failure
+        if (error._tag === "NotFound" && error.resource === "prompt") {
+          throw new ProtocolError(ProtocolErrorCode.InvalidParams, describeError(error))
+        }
         if (error._tag === "NotFound") throw new ResourceNotFoundError(error.id, describeError(error))
         throw new ProtocolError(ProtocolErrorCode.InternalError, describeError(error))
       })
@@ -405,7 +439,11 @@ const registerAgentTool = (server: McpServer, runtime: McpRuntime, principal: Mc
     },
     async (arguments_, context) => {
       const caller = callerFor(principal, context)
-      return resultOf(runtime, { tool: tool.name, caller, context }, tool.run(caller, asJson(arguments_)))
+      return resultOf(
+        runtime,
+        { tool: tool.name, caller, context, declaresOutput: tool.outputSchema !== undefined },
+        tool.run(caller, asJson(arguments_))
+      )
     }
   )
 }
@@ -477,7 +515,7 @@ const askedBy = async (request: Request): Promise<Asked> => {
 }
 
 /** The profile's tool of that name. Aliases and tool names can both hold the `__` that joins them, so several may fit. */
-const calledTool = Effect.fnUntraced(function* (profile: Profile, name: string) {
+const calledTool = Effect.fnUntraced(function* ({ profile, subject }: Reach, name: string) {
   const store = yield* GatewayStoreService
   const integrations = yield* Integrations
   const connections = yield* capture(store.listHeldConnections(profile.id))
@@ -489,6 +527,7 @@ const calledTool = Effect.fnUntraced(function* (profile: Profile, name: string) 
       listEffectiveTools(store, profile.id, {
         schemas: true,
         integrations,
+        subject,
         alias,
         tool: ToolName.make(name.slice(prefix.length))
       })
@@ -497,21 +536,28 @@ const calledTool = Effect.fnUntraced(function* (profile: Profile, name: string) 
   return found.flat()
 })
 
-const askedTools = Effect.fnUntraced(function* (profile: Profile, tools: Asked["tools"]) {
-  if (tools === "none" || profile.mcpSurface === "discovery") return []
-  if (tools !== "all") return yield* calledTool(profile, tools.called)
+const askedTools = Effect.fnUntraced(function* (reach: Reach, tools: Asked["tools"]) {
+  if (tools === "none") return []
+  if (tools !== "all") return yield* calledTool(reach, tools.called)
   const store = yield* GatewayStoreService
   const integrations = yield* Integrations
-  return yield* capture(listEffectiveTools(store, profile.id, { schemas: true, integrations }))
+  return yield* capture(
+    listEffectiveTools(store, reach.profile.id, { schemas: true, integrations, subject: reach.subject })
+  )
 })
 
-const profileInstructions = Effect.fnUntraced(function* (profile: Profile, subject: SubjectId | undefined) {
+const profileInstructions = Effect.fnUntraced(function* ({ profile, subject }: Reach) {
   const store = yield* GatewayStoreService
   const integrations = yield* Integrations
   const connections = yield* capture(store.listHeldConnections(profile.id))
   const reachable = connections.filter((connection) => reachableBy(subject)({ connection }))
   return instructionsFor(profile, reachable, yield* capture(integrations.listIntegrations()))
 })
+
+const accountLabel = ({ owner, integration, name }: ConnectionRef): string => {
+  if (owner === "org" && name === onlyAccount) return integration
+  return owner === "org" ? `${integration} / ${name}, shared` : `${integration} / ${name}`
+}
 
 /**
  * A tool's metadata as this client should see it: a host that renders Apps
@@ -542,11 +588,11 @@ const serverFor = async (
   asked: Asked
 ): Promise<McpServer> => {
   const profile = principal.profile
-  const subject = subjectOf(principal)
+  const reach: Reach = { profile, subject: subjectOf(principal) }
   const [tools, instructions] = await runtime.runPromise(
     Effect.all([
-      askedTools(profile, asked.tools),
-      asked.instructions ? profileInstructions(profile, subject) : Effect.undefined
+      askedTools(reach, asked.tools),
+      asked.instructions ? profileInstructions(reach) : Effect.undefined
     ]).pipe(Effect.withSpan("Mcp.listTools", { attributes: { "profile.id": profile.id }, ...spanOptionsFor(request) }))
   )
   const server = new McpServer(
@@ -556,26 +602,28 @@ const serverFor = async (
       capabilities: { tools: { listChanged: true }, extensions: { [tasksExtension]: {} } }
     }
   )
-  serveResources(server, protocolRun(runtime), profile)
-  serveSkills(server, protocolRun(runtime), profile)
+  serveResources(server, protocolRun(runtime), reach)
+  servePrompts(server, protocolRun(runtime), reach)
+  serveSkills(server, protocolRun(runtime), reach)
   serveTasks(server, protocolRun(runtime), (context) => callerFor(principal, context))
 
   for (const tool of agentToolsFor(profile)) registerAgentTool(server, runtime, principal, tool)
 
-  for (const tool of tools.filter(reachableBy(subject)).filter((candidate) => listedFor(candidate, asked.apps))) {
+  for (const tool of tools.filter(reachableBy(reach.subject)).filter((candidate) => listedFor(candidate, asked.apps))) {
     const name = ToolName.make(tool.tool)
     const inputSchema =
       tool.inputSchema !== undefined && isJsonObject(tool.inputSchema)
         ? objectEntries(tool.inputSchema)
         : defaultInputSchema
+    const outputSchema = outputSchemaOf(tool.outputSchema)
     server.registerTool(
       qualifiedName(tool),
       {
-        title: `${tool.title ?? tool.tool} (${tool.connection.integration} / ${tool.connection.name})`,
+        title: `${tool.title ?? tool.tool} (${accountLabel(tool.connection)})`,
         ...whenPresent("description", describeEffectiveTool(tool)),
         annotations: hintsOf(tool),
         inputSchema: checkedByGateway(inputSchema),
-        ...whenPresent("outputSchema", outputSchemaOf(tool.outputSchema)),
+        ...whenPresent("outputSchema", outputSchema),
         ...whenPresent(
           "icons",
           tool.icons?.map(({ sizes, ...icon }) => ({
@@ -589,7 +637,7 @@ const serverFor = async (
         const caller = callerFor(principal, context)
         return resultOf(
           runtime,
-          { tool: qualifiedName(tool), caller, context },
+          { tool: qualifiedName(tool), caller, context, declaresOutput: outputSchema !== undefined },
           invokeTool(caller, {
             alias: tool.alias,
             tool: name,
@@ -607,7 +655,7 @@ export interface McpGatewayHandle {
   dispose(): Promise<void>
 }
 
-/** A tenant's profiles decide which tools and resources its clients see; the catalog's tools are everyone's. */
+/** A tenant's profiles decide which tools, resources and prompts its clients see; the catalog's tools are everyone's. */
 const announceChanges = (tenantId: TenantId, handler: McpHttpHandler) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -618,6 +666,7 @@ const announceChanges = (tenantId: TenantId, handler: McpHttpHandler) =>
           if (change.resource !== "profiles" && change.resource !== "integrations") return
           handler.notify.toolsChanged()
           handler.notify.resourcesChanged()
+          handler.notify.promptsChanged()
         })
       )
     })

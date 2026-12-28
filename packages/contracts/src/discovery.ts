@@ -35,7 +35,6 @@ export const IntegrationDiscovery = Schema.Struct({
 export type IntegrationDiscovery = typeof IntegrationDiscovery.Type
 
 export interface DiscoverIntegrationsOptions {
-  readonly connection?: string
   readonly slug?: string
   readonly name?: string
 }

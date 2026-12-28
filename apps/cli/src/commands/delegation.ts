@@ -1,8 +1,10 @@
 import { Effect, Option } from "effect"
 import {
   ApiKeyId,
-  ConnectionName,
+  connectionRefKey,
   IntegrationSlug,
+  privateAccount,
+  profileConnectionRef,
   ProfileId,
   sameConnectionRef,
   SubjectId,
@@ -10,12 +12,12 @@ import {
   whenPresent,
   whenPresentMap
 } from "@integragents/contracts"
-import type { ConnectionRef, ProfileCapability } from "@integragents/contracts"
+import type { ConnectionName, ConnectionRef, ProfileCapability } from "@integragents/contracts"
 import { Argument, Command, Flag } from "effect/cli"
 import { jsonOutput, page, withNext, writeStdoutLine } from "../output.ts"
 import { controlPlaneTask } from "../control-plane.ts"
 import type { ControlPlane } from "../control-plane.ts"
-import { limitFlag, listing, offsetFlag, sortedBy, verboseFlag, window } from "./listing.ts"
+import { connectionFlag, limitFlag, listing, offsetFlag, sharedFlag, sortedBy, verboseFlag, window } from "./listing.ts"
 
 export const profilesCommand = Command.make(
   "profiles",
@@ -119,15 +121,21 @@ export const profileToolsCommand = Command.make(
 const targetConnections = Effect.fn("Cli.targetConnections")(function* (
   api: ControlPlane,
   integration: IntegrationSlug,
-  requested: Option.Option<ConnectionName>
+  requested: { readonly connection: Option.Option<ConnectionName>; readonly shared: boolean }
 ) {
-  const target = (name: ConnectionName): ConnectionRef => ({ owner: "org", integration, name })
-  if (Option.isSome(requested)) return [target(requested.value)]
   const { connections } = yield* api.provisioning.listConnections()
-  const listed = connections
-    .filter((connection) => connection.integration === integration && connection.owner === "org")
-    .map(({ name }) => target(name))
-  return listed.length === 0 ? [target(ConnectionName.make("default"))] : listed
+  const accounts = connections
+    .filter((connection) => connection.integration === integration)
+    .map(({ owner, name }) => profileConnectionRef(owner, integration, name))
+    .filter(
+      ({ owner, name }) =>
+        (Option.isNone(requested.connection) || requested.connection.value === name) &&
+        (!requested.shared || owner === "org")
+    )
+  const targets = [...new Map(accounts.map((account) => [connectionRefKey(account), account])).values()]
+  if (targets.length > 0) return targets
+  const name = Option.getOrElse(requested.connection, () => privateAccount)
+  return [{ owner: requested.shared ? "org" : "user", integration, name } satisfies ConnectionRef]
 })
 
 export const profileToolCommand = Command.make(
@@ -139,18 +147,17 @@ export const profileToolCommand = Command.make(
     setting: Argument.Literals("setting", ["off", "ask", "allow"]).pipe(
       Argument.withDescription("off: not callable; ask: each call waits for approval; allow: runs without asking")
     ),
-    connection: Flag.String("connection").pipe(
-      Flag.withSchema(ConnectionName),
-      Flag.optional,
-      Flag.withDescription("Set the tool on one connection only (default: every org connection of the integration)")
-    )
+    connection: connectionFlag(
+      "Set the tool on accounts of this name only (default: every account of the integration)"
+    ),
+    shared: sharedFlag("Set the tool on shared accounts only")
   },
-  ({ profileId, connection, integration, setting, tool }) =>
+  ({ profileId, connection, integration, setting, shared, tool }) =>
     controlPlaneTask((api) =>
       Effect.gen(function* () {
         const params = { id: profileId }
         const current = yield* api.administrative.profileTools({ params, query: { schemas: false } })
-        const targets = yield* targetConnections(api, integration, connection)
+        const targets = yield* targetConnections(api, integration, { connection, shared })
         const kept = current.tools
           .filter(
             (entry) => entry.tool !== tool || !targets.some((target) => sameConnectionRef(target, entry.connection))
@@ -180,7 +187,7 @@ export const keyCommand = Command.make(
     subject: Flag.String("subject").pipe(
       Flag.withSchema(SubjectId),
       Flag.optional,
-      Flag.withDescription("The one person the key acts for; its delegated tools reach only their connections")
+      Flag.withDescription("The one person the key acts for, whose own accounts it reaches (default: you)")
     )
   },
   ({ name, profileId, subject }) =>

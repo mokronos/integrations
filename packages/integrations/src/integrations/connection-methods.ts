@@ -86,8 +86,8 @@ export const connectionMethods = (access: ConnectionAccess) =>
       credential: Option.Option<ResolvedCredential>
     ) {
       const listing = yield* mcp.listTools(yield* requireMcpServer(integration), mcpCredential(credential))
-      if (integration.mcpEra !== listing.era) {
-        yield* store.putIntegration({ ...integration, mcpEra: listing.era })
+      if (integration.mcpEra !== listing.era || integration.description !== listing.instructions) {
+        yield* store.describeServer(integration.slug, listing)
       }
       return listing
     })

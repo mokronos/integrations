@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import { Attachment, GatewayError, InputQuestion } from "@integragents/contracts"
+import { Attachment, GatewayError, InputQuestion, ToolReply, whenPresent } from "@integragents/contracts"
 import type { DecidedApprovalStatus, NonNegativeInt, PositiveInt } from "@integragents/contracts"
 import {
   ApprovalId,
@@ -112,6 +112,7 @@ export interface ApprovalStore {
     readonly decidedBy: string | null
     readonly result: typeof Schema.Json.Type | null
     readonly attachments?: ReadonlyArray<Attachment>
+    readonly reply?: ToolReply
     readonly error: string | null
     /** The typed failure behind `error`, when the approved call failed. */
     readonly failure?: GatewayError
@@ -161,6 +162,7 @@ const ApprovalRow = Schema.Struct({
   decided_by: Schema.NullOr(Schema.String),
   result: Schema.NullOr(Schema.String),
   attachments: Schema.NullOr(Schema.String),
+  reply: Schema.NullOr(Schema.String),
   error: Schema.NullOr(Schema.String),
   failure: Schema.NullOr(Schema.String),
   question: Schema.NullOr(Schema.String),
@@ -178,6 +180,7 @@ const ApprovalRuleRow = Schema.Struct({
   created_by: Schema.NullOr(Schema.String)
 })
 
+const replyOf = Schema.decodeUnknownEffect(Schema.fromJsonString(ToolReply))
 const questionOf = Schema.decodeUnknownEffect(Schema.fromJsonString(InputQuestion))
 
 /** Reads an approval row back, opening the columns it was sealed in with `open`. */
@@ -205,6 +208,7 @@ const approvalOf = (row: ApprovalRow, open: (sealed: string) => string) =>
         row.attachments === null
           ? []
           : yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(Attachment)))(open(row.attachments)),
+      ...whenPresent("reply", row.reply === null ? undefined : yield* replyOf(open(row.reply))),
       error: row.error,
       failure:
         row.failure === null
@@ -504,7 +508,7 @@ export const approvalStore = (db: StoreQueries): ApprovalStore => {
               : db.seal(yield* Schema.encodeEffect(Schema.fromJsonString(GatewayError))(input.failure))
           const settled = yield* settledRows(
             `UPDATE gateway_pending_approval
-            SET status = ?, decided_at = ?, decided_by = ?, result = ?, attachments = ?, error = ?, failure = ?,
+            SET status = ?, decided_at = ?, decided_by = ?, result = ?, attachments = ?, reply = ?, error = ?, failure = ?,
                 question = ?
           WHERE tenant_id = ? AND id = ? AND status = ?
           RETURNING *`,
@@ -516,6 +520,7 @@ export const approvalStore = (db: StoreQueries): ApprovalStore => {
               input.attachments === undefined || input.attachments.length === 0
                 ? null
                 : db.seal(JSON.stringify(input.attachments)),
+              input.reply === undefined ? null : db.seal(JSON.stringify(input.reply)),
               input.error,
               failure,
               input.question === undefined ? null : db.seal(JSON.stringify(input.question)),

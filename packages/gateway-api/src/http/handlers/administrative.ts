@@ -4,7 +4,8 @@ import {
   NotFound,
   profileActsFor,
   ProfileRevoked,
-  whenPresent
+  whenPresent,
+  withoutReply
 } from "@integragents/contracts"
 import {
   NonNegativeInt,
@@ -45,7 +46,7 @@ import { deliverDueApprovalNotifications } from "@integragents/gateway-core"
 import { GatewayEvents, GatewayStoreService } from "@integragents/gateway-core"
 import type { GatewayResource, GatewayResourceChange } from "@integragents/gateway-core"
 import { GatewayApi } from "../api.ts"
-import { decidedBy, requireTenant } from "../identity.ts"
+import { callerSubject, decidedBy, requireTenant } from "../identity.ts"
 import { GatewayConfig } from "../services.ts"
 import { capture } from "../observability.ts"
 
@@ -93,7 +94,10 @@ export const AdministrativeLayer = HttpApiBuilder.group(GatewayApi, "administrat
         )
       )
       const deliveriesOf = Map.groupBy(deliveries, (delivery) => delivery.approvalId)
-      return approvals.map((approval) => ({ ...approval, deliveries: deliveriesOf.get(approval.id) ?? [] }))
+      return approvals.map((approval) => ({
+        ...withoutReply(approval),
+        deliveries: deliveriesOf.get(approval.id) ?? []
+      }))
     })
     const requireProfile = Effect.fnUntraced(function* (tenantId: TenantId, id: ProfileId) {
       const profile = yield* capture(store.findProfileById(tenantId, id))
@@ -226,7 +230,6 @@ export const AdministrativeLayer = HttpApiBuilder.group(GatewayApi, "administrat
               tools,
               capabilities: body.capabilities ?? source?.capabilities ?? [],
               ...whenPresent("approvalMethod", body.approvalMethod ?? source?.approvalMethod),
-              ...whenPresent("mcpSurface", body.mcpSurface ?? source?.mcpSurface),
               ...whenPresent(
                 "approvalGroupWindowMinutes",
                 body.approvalGroupWindowMinutes ?? source?.approvalGroupWindowMinutes
@@ -276,7 +279,8 @@ export const AdministrativeLayer = HttpApiBuilder.group(GatewayApi, "administrat
             tools: yield* capture(
               listEffectiveTools(store, profile.id, {
                 schemas: request.query["schemas"],
-                integrations
+                integrations,
+                subject: yield* callerSubject
               })
             )
           }
@@ -384,8 +388,10 @@ export const AdministrativeLayer = HttpApiBuilder.group(GatewayApi, "administrat
           const name = request.payload.name.trim()
           if (name.length === 0)
             return yield* new InvalidInput({ field: "name", problem: "name the key after the app that will use it" })
-          const subject = request.payload.subject
-          if (subject !== undefined) {
+          const issuer = yield* callerSubject
+          const own = issuer !== undefined && profileActsFor(profile, issuer) ? issuer : null
+          const subject = request.payload.subject === undefined ? own : request.payload.subject
+          if (subject !== null && subject !== own) {
             const known = yield* capture(store.findSubjectById(subject))
             if (known === undefined || known.tenantId !== tenantId) {
               return yield* new NotFound({ resource: "subject", id: subject })
@@ -401,10 +407,10 @@ export const AdministrativeLayer = HttpApiBuilder.group(GatewayApi, "administrat
               profileId: profile.id,
               name,
               hash: key.hash,
-              ...whenPresent("subjectId", subject)
+              ...whenPresent("subjectId", subject ?? undefined)
             })
           )
-          return { id: key.id, profileId: profile.id, name, subject: subject ?? null, secret: key.secret }
+          return { id: key.id, profileId: profile.id, name, subject, secret: key.secret }
         })
       )
       .handle("listKeys", (request) =>

@@ -1,10 +1,10 @@
 import { useParams, useSearchParams } from "react-router"
 import { Check } from "lucide-react"
-import type { ConnectionRef, IntegrationOverview, Profile } from "@integragents/contracts"
-import { ConnectionName, sameConnectionRef } from "@integragents/contracts"
+import type { Connection, IntegrationOverview, Profile } from "@integragents/contracts"
+import { privateAccount, profileConnectionRef, sameConnectionRef } from "@integragents/contracts"
 
 import { ErrorNotice } from "@/components/error-notice"
-import { ConnectFlow } from "@/components/integrations/connect-dialog"
+import { ConnectFlow, type AccountChoice } from "@/components/integrations/connect-dialog"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
@@ -17,12 +17,20 @@ import {
 } from "@/components/ui/dialog"
 import { pluralise } from "@/lib/format"
 import * as gateway from "@/lib/gateway"
-import { keys, useIntegrations, useInvalidate, useMutation, useProfiles, useProfileTools } from "@/lib/queries"
+import {
+  keys,
+  useIntegrations,
+  useInvalidate,
+  useMutation,
+  useOwnOwner,
+  useProfiles,
+  useProfileTools
+} from "@/lib/queries"
 
 /**
  * An agent never carries a credential and never gives itself a connection it
  * did not make, so `connect_service` sends a person here with
- * `?allow=<profile>&account=<connection>`: to connect the service, and to let
+ * `?allow=<profile>&account=<connection>`, and `&shared=true` for a shared one: to connect the service, and to let
  * the agent's profile use it.
  */
 export function AllowDialog() {
@@ -32,7 +40,12 @@ export function AllowDialog() {
   const profiles = useProfiles()
   const integration = integrations.data?.find((candidate) => candidate.slug === slug)
   const profile = profiles.data?.find((entry) => entry.profile.id === params.get("allow"))?.profile
-  const account = params.get("account") ?? "default"
+  const ownOwner = useOwnOwner()
+  const account: AccountChoice = {
+    name: params.get("account") ?? privateAccount,
+    shared: params.get("shared") === "true"
+  }
+  const owner = account.shared ? "org" : ownOwner
 
   if (!params.has("allow") || integrations.isPending || profiles.isPending) return null
 
@@ -40,11 +53,12 @@ export function AllowDialog() {
     const next = new URLSearchParams(params)
     next.delete("allow")
     next.delete("account")
+    next.delete("shared")
     setParams(next, { replace: true })
   }
 
-  const connected = integration?.connections.some(
-    (connection) => connection.owner === "org" && connection.name === account && connection.status === "connected"
+  const connected = integration?.connections.find(
+    (connection) => connection.owner === owner && connection.name === account.name && connection.status === "connected"
   )
 
   return (
@@ -62,8 +76,8 @@ export function AllowDialog() {
               <Button onClick={close}>Close</Button>
             </DialogFooter>
           </>
-        ) : connected === true ? (
-          <AllowStep integration={integration} profile={profile} account={account} onDone={close} />
+        ) : connected !== undefined ? (
+          <AllowStep integration={integration} profile={profile} account={connected} onDone={close} />
         ) : (
           <ConnectFlow
             integration={integration}
@@ -84,17 +98,13 @@ function AllowStep({
 }: {
   readonly integration: IntegrationOverview
   readonly profile: Profile
-  readonly account: string
+  readonly account: Connection
   readonly onDone: () => void
 }) {
   const invalidate = useInvalidate()
   const enabled = useProfileTools(profile.id)
-  const connection: ConnectionRef = {
-    owner: "org",
-    integration: integration.slug,
-    name: ConnectionName.make(account)
-  }
-  const offered = integration.tools.filter((tool) => tool.owner === "org" && tool.connection === account)
+  const connection = profileConnectionRef(account.owner, account.integration, account.name)
+  const offered = integration.tools.filter((tool) => tool.owner === account.owner && tool.connection === account.name)
   const asking = offered.filter((tool) => tool.defaultDecision === "require_approval").length
   const held = enabled.data?.filter((tool) => sameConnectionRef(tool.connection, connection)) ?? []
 
@@ -146,8 +156,8 @@ function AllowStep({
           Let {profile.name} use {integration.name}?
         </DialogTitle>
         <DialogDescription>
-          An agent asked for this. {integration.name} is connected as {account}; every app on the {profile.name} profile
-          gets it.
+          An agent asked for this. {integration.name} is connected as {account.name}; every app on the {profile.name}{" "}
+          profile gets it.
         </DialogDescription>
       </DialogHeader>
       <ul className="text-muted-foreground list-disc space-y-1 pl-5 text-sm">
