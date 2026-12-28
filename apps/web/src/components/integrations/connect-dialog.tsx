@@ -25,12 +25,6 @@ import { OAuthSetupPanel } from "./oauth-setup-panel"
 const needsClientMessage =
   "This provider needs an OAuth application of its own. Fill in the client ID and secret above, then authorize again."
 
-const credentialNames = (method: AuthMethod): ReadonlyArray<string> => [
-  ...new Set(
-    (method.placements ?? []).flatMap((placement) => (placement.variable === undefined ? [] : [placement.variable]))
-  )
-]
-
 const credentialLabel = (method: AuthMethod): string => {
   const placement = method.placements?.[0]
   if (method.kind === "apikey") return placement?.name ?? "API key"
@@ -140,14 +134,14 @@ export function ConnectFlow({
   const connection = name.trim()
 
   const invalidate = useInvalidate()
-  const [values, setValues] = useState<Readonly<Record<string, string>>>({})
+  const [credential, setCredential] = useState("")
   const connect = useMutation({
     mutationFn: (method: AuthMethod) =>
       gateway.createConnection({
         integration: integration.slug,
         connection,
         template: method.template,
-        ...whenPresent("values", method.kind === "none" ? undefined : values)
+        ...whenPresent("values", method.kind === "none" ? undefined : { token: credential })
       })
   })
 
@@ -160,7 +154,7 @@ export function ConnectFlow({
 
   const selectMethod = (next: string) => {
     setTemplate(next)
-    setValues({})
+    setCredential("")
     connect.reset()
     oauth.reset()
   }
@@ -223,7 +217,7 @@ export function ConnectFlow({
           ) : method.kind === "oauth" ? (
             oauth.fields
           ) : (
-            <CredentialFields method={method} values={values} onChange={setValues} />
+            <CredentialField method={method} value={credential} onChange={setCredential} />
           )}
 
           {connect.error === null ? null : (
@@ -252,7 +246,10 @@ export function ConnectFlow({
               if (method !== undefined) connect.mutate(method)
             }}
             disabled={
-              connect.isPending || connection.length === 0 || method === undefined || !hasCredential(method, values)
+              connect.isPending ||
+              connection.length === 0 ||
+              method === undefined ||
+              (method.kind !== "none" && credential.trim().length === 0)
             }
           >
             {connect.isPending ? "Saving and verifying…" : "Connect and verify"}
@@ -263,22 +260,14 @@ export function ConnectFlow({
   )
 }
 
-const credentialKeys = (method: AuthMethod): ReadonlyArray<string> => {
-  const names = credentialNames(method)
-  return names.length === 0 ? ["token"] : names
-}
-
-const hasCredential = (method: AuthMethod, values: Readonly<Record<string, string>>): boolean =>
-  method.kind === "none" || credentialKeys(method).every((key) => (values[key] ?? "").trim().length > 0)
-
-function CredentialFields({
+function CredentialField({
   method,
-  values,
+  value,
   onChange
 }: {
   readonly method: AuthMethod
-  readonly values: Readonly<Record<string, string>>
-  readonly onChange: (values: Readonly<Record<string, string>>) => void
+  readonly value: string
+  readonly onChange: (value: string) => void
 }) {
   if (method.kind === "none") {
     return (
@@ -289,24 +278,17 @@ function CredentialFields({
       </Alert>
     )
   }
-  const named = credentialNames(method).length > 0
+  const label = credentialLabel(method)
   return (
-    <div className="space-y-3 rounded-lg border p-3">
-      {credentialKeys(method).map((key) => {
-        const label = named ? key : credentialLabel(method)
-        return (
-          <div key={key} className="space-y-1.5">
-            <Label htmlFor={`credential-${key}`}>{label}</Label>
-            <Input
-              id={`credential-${key}`}
-              type="password"
-              value={values[key] ?? ""}
-              onChange={(event) => onChange({ ...values, [key]: event.target.value })}
-              placeholder={`Paste ${named ? key : label.toLowerCase()}`}
-            />
-          </div>
-        )
-      })}
+    <div className="space-y-1.5 rounded-lg border p-3">
+      <Label htmlFor="credential">{label}</Label>
+      <Input
+        id="credential"
+        type="password"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        placeholder={`Paste ${label.toLowerCase()}`}
+      />
     </div>
   )
 }

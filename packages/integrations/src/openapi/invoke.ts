@@ -50,8 +50,6 @@ const applyCredential = (
           case "query":
             url.searchParams.set(placement.name, rendered)
             break
-          case "env":
-            break
         }
       }
       return { url: url.toString(), headers }

@@ -32,12 +32,7 @@ const placementLabel = (method: AuthMethod): string | undefined => {
   if (placements.length === 0) return undefined
   return placements
     .map((placement) => {
-      const carrier =
-        placement.carrier === "header"
-          ? "Header"
-          : placement.carrier === "query"
-            ? "Query parameter"
-            : "Environment variable"
+      const carrier = placement.carrier === "header" ? "Header" : "Query parameter"
       const prefix = placement.prefix.length === 0 ? "" : ` · ${placement.prefix.trim()} prefix`
       return `${carrier}: ${placement.name}${prefix}`
     })
