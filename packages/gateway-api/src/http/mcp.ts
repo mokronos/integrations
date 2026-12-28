@@ -4,7 +4,9 @@ import {
   createMcpHandler,
   inputRequired,
   inputResponse,
+  localhostAllowedOrigins,
   McpServer,
+  originValidationResponse,
   ProtocolError,
   ProtocolErrorCode,
   ResourceNotFoundError
@@ -139,11 +141,11 @@ const declaredBySource = (schema: Record<string, Json>): StandardSchemaWithJSON<
 /** One Stripe tool's output schema can pass a megabyte, which every client would load with its tool list. */
 const longestOutputSchema = 64 * 1024
 
-/** MCP requires an object at an output schema's root; anything else is not advertised, nor is one too long to be read. */
+/** A schema that says nothing is not advertised, nor is one too long to be read. */
 const outputSchemaOf = (schema: Json | undefined): StandardSchemaWithJSON<Json> | undefined =>
   schema !== undefined &&
   isJsonObject(schema) &&
-  schema["type"] === "object" &&
+  Object.keys(schema).length > 0 &&
   JSON.stringify(schema).length <= longestOutputSchema
     ? declaredBySource(objectEntries(schema))
     : undefined
@@ -378,7 +380,7 @@ const protocolRun =
       .then((result) => {
         if (Result.isSuccess(result)) return result.success
         const error = result.failure
-        if (error._tag === "NotFound" && error.resource === "prompt") {
+        if (error._tag === "InvalidInput" || (error._tag === "NotFound" && error.resource === "prompt")) {
           throw new ProtocolError(ProtocolErrorCode.InvalidParams, describeError(error))
         }
         if (error._tag === "NotFound") throw new ResourceNotFoundError(error.id, describeError(error))
@@ -673,6 +675,12 @@ const announceChanges = (tenantId: TenantId, handler: McpHttpHandler) =>
     })
   )
 
+/** The sites whose pages may call the MCP endpoint: the gateway's own, and any on the person's own machine. */
+const allowedOrigins = ({ mcpUrl, dashboardUrl }: GatewaySettings): Array<string> => [
+  ...localhostAllowedOrigins(),
+  ...[mcpUrl?.(), dashboardUrl?.()].flatMap((url) => URL.parse(url ?? "")?.hostname ?? [])
+]
+
 export const createMcpGatewayHandler = (options: McpGatewayOptions): McpGatewayHandle => {
   const runtime: McpRuntime = ManagedRuntime.make(
     Layer.mergeAll(
@@ -724,6 +732,8 @@ export const createMcpGatewayHandler = (options: McpGatewayOptions): McpGatewayH
 
   return {
     handle: async (request) => {
+      const foreign = originValidationResponse(request, allowedOrigins(options.settings))
+      if (foreign !== undefined) return foreign
       const presented = presentedSecret(Object.fromEntries(request.headers))
       if (Option.isNone(presented)) {
         return errorResponse(new Unauthorized({ code: "missing-credential" }), options.oauth.challenge())
