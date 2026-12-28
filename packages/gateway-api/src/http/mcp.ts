@@ -72,6 +72,7 @@ import type { ResourceRun } from "./mcp-resources.ts"
 import type { AgentTool, ApprovalPrompt, McpCaller, ToolOutput } from "./mcp-tools.ts"
 import { capture, ErrorCapture, undeclaredFailure } from "./observability.ts"
 import type { McpOAuthHandle } from "./authorization-server.ts"
+import { oauthAccessTokenPrefix, presentedSecret } from "./authority.ts"
 import { refusedKey } from "./identity.ts"
 import type { ErrorSink } from "./observability.ts"
 import { findProfileApproval } from "./operations.ts"
@@ -90,12 +91,6 @@ const defaultInputSchema = {
   type: "object",
   additionalProperties: true
 } as const
-
-const presentedSecret = (request: Request): string | undefined => {
-  const authorization = request.headers.get("authorization")
-  const bearer = authorization === null ? undefined : /^Bearer\s+(.+)$/i.exec(authorization.trim())?.[1]
-  return bearer ?? request.headers.get("x-api-key") ?? undefined
-}
 
 const encodeError = Schema.encodeSync(GatewayError)
 
@@ -644,7 +639,7 @@ export const createMcpGatewayHandler = (options: McpGatewayOptions): McpGatewayH
       capture(authenticateKey(options.store, secret)).pipe(Effect.withSpan("Mcp.authenticate", spanOptionsFor(request)))
     )
   const resolve = async (secret: string, request: Request | undefined) => {
-    if (secret.startsWith("igoa_")) {
+    if (secret.startsWith(oauthAccessTokenPrefix)) {
       const oauth = await options.oauth.authenticate(secret)
       return oauth === undefined
         ? undefined
@@ -679,10 +674,11 @@ export const createMcpGatewayHandler = (options: McpGatewayOptions): McpGatewayH
 
   return {
     handle: async (request) => {
-      const secret = presentedSecret(request)
-      if (secret === undefined || secret.length === 0) {
+      const presented = presentedSecret(Object.fromEntries(request.headers))
+      if (Option.isNone(presented)) {
         return errorResponse(new Unauthorized({ code: "missing-credential" }), options.oauth.challenge())
       }
+      const secret = presented.value
       const principal = await resolve(secret, request)
       if (principal === undefined) {
         return errorResponse(new Unauthorized({ code: "invalid-token" }), options.oauth.challenge("invalid_token"))
