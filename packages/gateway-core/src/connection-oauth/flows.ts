@@ -1,7 +1,6 @@
 import { Clock, Effect, Option, Schema } from "effect"
 import type { Scope } from "effect"
 import {
-  completeOAuthFlow,
   OAuthError,
   discoverOAuth,
   findOAuthClient,
@@ -238,23 +237,14 @@ export const prepareFlow = Effect.fn("OAuth.prepareFlow")(function* (
   )
 })
 
-export interface RemoteAuthorization extends StartedOAuthFlow {
-  readonly complete: (callback: URLSearchParams) => Effect.Effect<Connection, OAuthFlowError, OAuthOperations>
-}
-
 export const startRemoteAuthorization = Effect.fn("OAuth.startRemote")(function* (
   input: AuthorizationRequest & { readonly publicUrl: string; readonly clientMetadataDocument?: boolean }
-): Effect.fn.Return<RemoteAuthorization, OAuthFlowError, OAuthOperations> {
+): Effect.fn.Return<StartedOAuthFlow, OAuthFlowError, OAuthOperations> {
   const options = yield* decodeAuthorizationRequest(input)
   const origin = trimmedOrigin(input.publicUrl)
-  const prepared = yield* prepareFlow(
+  return yield* prepareFlow(
     options,
     `${origin}${oauthCallbackPath}`,
     input.clientMetadataDocument === false ? undefined : origin
   )
-  return {
-    ...prepared,
-    complete: (callback) =>
-      oauthStep("exchange", `${input.integration} refused the authorization code`, completeOAuthFlow(callback))
-  }
 })
