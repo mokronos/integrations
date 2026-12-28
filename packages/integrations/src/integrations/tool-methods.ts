@@ -283,7 +283,7 @@ export const toolMethods = (access: ConnectionAccess) =>
               const called = yield* mcp.callTool(
                 yield* requireMcpServer(integration),
                 mcpCredential(credential),
-                call.tool,
+                { name: call.tool, inputSchema: tool.inputSchema },
                 input,
                 answer
               )

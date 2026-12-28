@@ -120,7 +120,7 @@ const sessionful = Effect.fnUntraced(function* (unknownSession: (id: JsonRpcRequ
 })
 
 const callTool = (endpoint: string) =>
-  Effect.flatMap(McpClient, (mcp) => mcp.callTool(server(endpoint), Option.none(), "create_payment", {}))
+  Effect.flatMap(McpClient, (mcp) => mcp.callTool(server(endpoint), Option.none(), tool, {}))
 
 describe("MCP upstream failures", () => {
   it.live("names the reason an HTTP status gives, and nothing from the body", () =>
@@ -230,7 +230,7 @@ describe("MCP upstream failures", () => {
           .callTool(
             { endpoint: running.endpoint, era: Option.some("legacy") },
             Option.some({ headerName: "authorization", headerValue: token }),
-            "create_payment",
+            tool,
             {}
           )
           .pipe(Effect.map((result) => JSON.stringify(result)))

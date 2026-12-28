@@ -65,7 +65,12 @@ describe("input a 2025-era server asks for mid-call", () => {
         const { endpoint, answers } = yield* legacyServer
         const mcp = yield* McpClient
 
-        const called = yield* mcp.callTool({ endpoint, era: Option.some("legacy") }, Option.none(), "greet", {})
+        const called = yield* mcp.callTool(
+          { endpoint, era: Option.some("legacy") },
+          Option.none(),
+          { name: "greet", inputSchema: undefined },
+          {}
+        )
 
         expect(answers).toEqual(["decline"])
         expect(called).toEqual({
