@@ -587,7 +587,7 @@ export const approvalStore = (db: StoreQueries): ApprovalStore => {
           return yield* settledRows(
             `UPDATE gateway_pending_approval
             SET status = 'expired', decided_at = ?, error = 'expired before a decision was recorded'
-          WHERE collected_at IS NULL AND status = 'pending' AND expires_at <= ?
+          WHERE status = 'pending' AND expires_at <= ?
           RETURNING *`,
             [yield* now, millis(at)]
           )

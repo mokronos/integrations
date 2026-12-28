@@ -29,6 +29,13 @@
       "when": 1798413398663,
       "tag": "0003_silent_vindicator",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1798418260651,
+      "tag": "0004_red_wallflower",
+      "breakpoints": true
     }
   ]
 }

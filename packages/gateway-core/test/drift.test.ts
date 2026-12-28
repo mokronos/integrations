@@ -188,17 +188,20 @@ describe("gateway maintenance", () => {
     }).pipe(Effect.provide(testServices))
   )
 
-  it.effect("looks for approvals to expire among the uncollected ones, not all there ever were", () =>
+  it.effect.each<{ readonly when: string; readonly run: (gateway: GatewayStore) => Effect.Effect<object, Error> }>([
+    { when: "expiring them", run: (gateway) => gateway.expireApprovals(new Date()) },
+    { when: "listing them", run: (gateway) => gateway.listApprovals(defaultTenantId, "pending") }
+  ])("reads only the approvals still waiting when $when, not all there ever were", ({ run }) =>
     Effect.gen(function* () {
       const sql = yield* Effect.flatMap(temporaryDirectory("gateway-drift-"), openDatabase)
       const gateway = yield* storeOn(sql)
       const statements = vi.spyOn(sql, "unsafe")
 
-      yield* gateway.expireApprovals(new Date())
+      yield* run(gateway)
 
       const [query = "", args = []] = statements.mock.calls[0] ?? []
       expect(yield* sql.unsafe(`EXPLAIN QUERY PLAN ${query}`, args)).toEqual([
-        expect.objectContaining({ detail: expect.stringContaining("gateway_pending_approval_retry") })
+        expect.objectContaining({ detail: expect.stringContaining("gateway_pending_approval_waiting") })
       ])
     }).pipe(Effect.provide(testServices))
   )

@@ -1,0 +1,1 @@
+CREATE INDEX `gateway_pending_approval_waiting` ON `gateway_pending_approval` (`tenant_id`,`created_at`) WHERE status = 'pending';
