@@ -7,7 +7,6 @@ import {
   operatorGatewayConfigPath,
   readGatewayConfig,
   readOperatorGatewayConfig,
-  resolveClientConnection,
   resolveOperatorConnection
 } from "@integragents/contracts/gateway-config"
 import { Alias, defaultTenantId, newApprovalId, ToolName, unattributedOrigin } from "@integragents/gateway-core"
@@ -185,21 +184,21 @@ describe("gateway service", { concurrent: true }, () => {
     Effect.gen(function* () {
       const running = yield* gateway
 
-      const fromFile = yield* Effect.promise(() => resolveClientConnection({ INTEGRATIONS_HOME: running.service.home }))
-      const operatorFromFile = yield* Effect.promise(() =>
+      const fromFile = yield* Effect.promise(() =>
         resolveOperatorConnection({ INTEGRATIONS_HOME: running.service.home })
       )
+      const agentFromFile = yield* Effect.promise(() => readGatewayConfig(running.service.home))
       const fromEnvironment = yield* Effect.promise(() =>
-        resolveClientConnection({
+        resolveOperatorConnection({
           INTEGRATIONS_HOME: running.service.home,
           INTEGRATIONS_URL: "https://gateway.example",
-          INTEGRATIONS_API_KEY: "igk_remote"
+          INTEGRATIONS_ADMIN_API_KEY: "igk_remote"
         })
       )
 
       expect(fromFile?.url).toBe(running.url)
-      expect(operatorFromFile?.url).toBe(running.url)
-      expect(operatorFromFile?.apiKey).not.toBe(fromFile?.apiKey)
+      expect(agentFromFile?.url).toBe(running.url)
+      expect(agentFromFile?.apiKey).not.toBe(fromFile?.apiKey)
       expect(fromEnvironment?.url).toBe("https://gateway.example")
       expect(fromEnvironment?.apiKey).toBe("igk_remote")
     }).pipe(Effect.provide(services))
@@ -209,7 +208,6 @@ describe("gateway service", { concurrent: true }, () => {
     Effect.gen(function* () {
       const home = yield* temporaryDirectory("gateway-empty-")
 
-      expect(yield* Effect.promise(() => resolveClientConnection({ INTEGRATIONS_HOME: home }))).toBeUndefined()
       expect(yield* Effect.promise(() => resolveOperatorConnection({ INTEGRATIONS_HOME: home }))).toBeUndefined()
     }).pipe(Effect.provide(services))
   )

@@ -10,7 +10,7 @@ import {
   protocolVersionHeader,
   RateLimited
 } from "@integragents/contracts"
-import { makeGatewayClient } from "../src/index.ts"
+import { makeGatewayClient, readGatewayMetadata } from "../src/index.ts"
 
 const encodeRefusal = Schema.encodeSync(GatewayError)
 
@@ -74,18 +74,13 @@ describe("gateway metadata", () => {
     Effect.gen(function* () {
       const transport = transportOf("unavailable")
 
-      const result = yield* withClient(transport, "https://gateway.example", (client) =>
-        Effect.all([Effect.result(client.metadata), Effect.result(client.metadata)])
+      const failure = yield* Effect.flip(readGatewayMetadata("https://gateway.example")).pipe(
+        Effect.provide(FetchHttpClient.layer),
+        Effect.provideService(FetchHttpClient.Fetch, transport.fetch)
       )
 
-      for (const attempt of result) {
-        expect(Result.isFailure(attempt)).toBe(true)
-        const failure = Result.isFailure(attempt) ? attempt.failure : undefined
-        expect(failure).toBeInstanceOf(GatewayUnavailable)
-        expect(failure?.message).toContain("Gateway at https://gateway.example is unavailable")
-      }
-      expect(transport.metadataRequests()).toBe(2)
-      expect(transport.authenticatedRequests()).toHaveLength(0)
+      expect(failure).toBeInstanceOf(GatewayUnavailable)
+      expect(failure.message).toContain("Gateway at https://gateway.example is unavailable")
     })
   )
 
