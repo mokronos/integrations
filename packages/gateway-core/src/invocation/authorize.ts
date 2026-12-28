@@ -1,5 +1,5 @@
 import { aliasForConnection, ApiKey, connectionSubject, isDelegationTemplate, Profile } from "../domain.ts"
-import type { Authorization, Authorized, ConnectionRef, SubjectId, ToolName } from "../domain.ts"
+import type { Authorization, Authorized, ConnectionRef, ProfileTool, SubjectId, ToolName } from "../domain.ts"
 import { hashApiKey } from "../keys.ts"
 import { Effect, Schema } from "effect"
 import { profileActsFor, type CryptoServices } from "@integragents/contracts"
@@ -34,6 +34,24 @@ const notEnabled = (
   return held.some((known) => known === alias)
     ? `${alias}.${tool} is not enabled for this profile`
     : `This profile has no connection ${alias}. The aliases it can call are: ${held.join(", ")}`
+}
+
+/** An enabled tool on the connection it runs on: a delegated one on that of the person the call is for. */
+export const authorizedTool = (profile: Profile, profileTool: ProfileTool, subject: SubjectId | null): Authorized => {
+  const held = profileTool.connection
+  const connection: ConnectionRef =
+    isDelegationTemplate(held) && subject !== null
+      ? { owner: "user", subject, integration: held.integration, name: held.name }
+      : held
+  return {
+    status: "authorized",
+    profile,
+    profileTool,
+    alias: aliasForConnection(held),
+    connection,
+    subject: connectionSubject(connection) ?? subject,
+    decision: profileTool.decision
+  }
 }
 
 /**
@@ -77,26 +95,13 @@ export const authorizeProfileInvocation = Effect.fn("Authorization.authorizeProf
     }
   }
 
-  let connection: ConnectionRef = profileTool.connection
-  if (isDelegationTemplate(connection)) {
-    if (input.subject === undefined) {
-      return {
-        status: "not-authorized",
-        alias: input.alias,
-        tool: input.tool,
-        message: `${input.alias}.${input.tool} acts for one person, and this credential is not bound to a subject`
-      }
+  if (isDelegationTemplate(profileTool.connection) && input.subject === undefined) {
+    return {
+      status: "not-authorized",
+      alias: input.alias,
+      tool: input.tool,
+      message: `${input.alias}.${input.tool} acts for one person, and this credential is not bound to a subject`
     }
-    connection = { owner: "user", subject: input.subject, integration: connection.integration, name: connection.name }
   }
-
-  return {
-    status: "authorized",
-    profile,
-    profileTool,
-    alias: aliasForConnection(profileTool.connection),
-    connection,
-    subject: connectionSubject(connection) ?? input.subject ?? null,
-    decision: profileTool.decision
-  } satisfies Authorized
+  return authorizedTool(profile, profileTool, input.subject ?? null)
 })

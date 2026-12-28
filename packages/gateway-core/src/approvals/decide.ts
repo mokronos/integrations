@@ -8,11 +8,11 @@ import {
   type ApprovalVerdict,
   type DecidedApproval,
   connectionSubject,
-  isDelegationTemplate,
   TenantId
 } from "../domain.ts"
-import type { AuditApproval, Authorized, ConnectionRef, PendingApproval } from "../domain.ts"
+import type { AuditApproval, Authorized, PendingApproval } from "../domain.ts"
 import { checkArguments } from "../invocation/arguments.ts"
+import { authorizedTool } from "../invocation/authorize.ts"
 import { executeAuthorized, savingOutcome } from "../invocation/execute.ts"
 import { newApprovalRuleId } from "../keys.ts"
 import type { ApprovalStore, AuditStore, GatewayStoreError, ProfileStore, SealedStateStore } from "../store/index.ts"
@@ -38,25 +38,7 @@ const frozenAuthorization = Effect.fn("Approvals.frozenAuthorization")(function*
   // On a person's own connection, the approval names its owner whoever the call was for.
   const actingFor = connectionSubject(profileTool.connection) === undefined ? approval.subject : null
   if (actingFor !== null && !profileActsFor(profile, actingFor)) return undefined
-  // A delegated tool was frozen for the person the call named, and runs on their connection.
-  const connection: ConnectionRef =
-    isDelegationTemplate(profileTool.connection) && approval.subject !== null
-      ? {
-          owner: "user",
-          subject: approval.subject,
-          integration: profileTool.connection.integration,
-          name: profileTool.connection.name
-        }
-      : profileTool.connection
-  return {
-    status: "authorized",
-    profile,
-    profileTool,
-    alias: aliasForConnection(profileTool.connection),
-    connection,
-    subject: connectionSubject(connection) ?? approval.subject,
-    decision: profileTool.decision
-  }
+  return authorizedTool(profile, profileTool, approval.subject)
 })
 
 const pendingApproval = Effect.fn("Approvals.pending")(function* (
