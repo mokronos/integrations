@@ -14,6 +14,10 @@ export interface FakeAuthorizationServerOptions {
   /** The resource the metadata claims to protect, relative to the server's origin. */
   readonly resourcePath?: string
   readonly scopes?: ReadonlyArray<string>
+  /** Name an issuer with a path, whose metadata sits only at the OIDC location with that path at its end. */
+  readonly issuerPath?: string
+  /** `code_challenge_methods_supported`; left out of the metadata when null, S256 by default. */
+  readonly challengeMethods?: ReadonlyArray<string> | null
   /** Answer token requests with this body and status instead of issuing tokens. */
   readonly tokenFailure?: { readonly status: number; readonly body: Record<string, Json> }
   /** Answer a refresh with a token the server no longer honours this way; RFC 6749's 400 by default. */
@@ -58,6 +62,11 @@ export const fakeAuthorizationServer = (
           const url = new URL(request.url)
           const origin = url.origin
           const metadataUrl = `${origin}/metadata/protected-resource`
+          const issuer = `${origin}${options.issuerPath ?? ""}`
+          const serverMetadataPath =
+            options.issuerPath === undefined
+              ? "/.well-known/oauth-authorization-server"
+              : `/.well-known/openid-configuration${options.issuerPath}`
           if (url.pathname === "/mcp") {
             return new Response(null, {
               status: 401,
@@ -67,20 +76,23 @@ export const fakeAuthorizationServer = (
           if (url.pathname === "/metadata/protected-resource") {
             return Response.json({
               resource: `${origin}${options.resourcePath ?? "/mcp"}`,
-              authorization_servers: [origin],
+              authorization_servers: [issuer],
               scopes_supported: ["read", "write"]
             })
           }
-          if (url.pathname === "/.well-known/oauth-authorization-server") {
+          if (url.pathname === serverMetadataPath) {
             return Response.json({
-              issuer: origin,
+              issuer,
               authorization_endpoint: `${origin}/authorize`,
               token_endpoint: `${origin}/token`,
               registration_endpoint: `${origin}/register`,
               response_types_supported: ["code"],
-              code_challenge_methods_supported: ["S256"],
               scopes_supported: options.scopes ?? ["read", "write", "offline_access"],
               authorization_response_iss_parameter_supported: true,
+              ...whenPresent(
+                "code_challenge_methods_supported",
+                options.challengeMethods === null ? undefined : (options.challengeMethods ?? ["S256"])
+              ),
               ...whenPresent("token_endpoint_auth_methods_supported", options.authMethods),
               ...whenPresent("client_id_metadata_document_supported", options.cimd)
             })
