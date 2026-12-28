@@ -32,8 +32,8 @@ import type { HttpClient } from "effect/http"
 import { SqlClient } from "effect/sql"
 import { isLoopbackAddress, mayBorrowLocalCredential } from "./http/loopback.ts"
 import { createGatewayHandler } from "./http/handler.ts"
-import type { GatewayHandle, GatewayHandlerOptions, GatewayRequestContext } from "./http/handler.ts"
-import type { RateLimits } from "./http/authority.ts"
+import type { GatewayHandle, GatewayHandlerOptions } from "./http/handler.ts"
+import type { RateLimits, RequestContext } from "./http/authority.ts"
 import { authorizeInBrowser } from "./connection-oauth-browser.ts"
 import { createWebAssets } from "./web-assets.ts"
 import { defaultRateLimitPerMinute, gatewayEnvironment } from "./config.ts"
@@ -49,7 +49,7 @@ export interface GatewayService {
   readonly home: string
   readonly store: GatewayStore
   readonly blobs: BlobStore["Service"]
-  readonly handle: (request: Request, context?: GatewayRequestContext) => Promise<Response>
+  readonly handle: (request: Request, context?: RequestContext) => Promise<Response>
   /** The gateway's tracer and loggers, for work a host runs outside a request. */
   readonly telemetry: Layer.Layer<never>
   /** Outbound HTTP under the gateway's URL policy, for work a host runs outside a request. */
@@ -296,7 +296,7 @@ export const serveGateway = async (options: ServeOptions): Promise<RunningGatewa
             port: Number(running.port),
             remoteAddress
           })
-        const requestContext: GatewayRequestContext = {
+        const requestContext: RequestContext = {
           ...whenPresent("remoteAddress", remoteAddress),
           ...whenPresent("localSecret", borrow && localSecret !== undefined ? localSecret : undefined)
         }

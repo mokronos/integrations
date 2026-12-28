@@ -15,7 +15,7 @@ import { HttpApiSchemaError } from "effect/http-api/HttpApiError"
 import { GatewayApi } from "./api.ts"
 import { authorityLayer, CurrentRequestContext } from "./authority.ts"
 import type { Authority } from "./middleware.ts"
-import type { RateLimits } from "./authority.ts"
+import type { RateLimits, RequestContext } from "./authority.ts"
 import { AdministrativeLayer } from "./handlers/administrative.ts"
 import { AppsLayer } from "./handlers/apps.ts"
 import { AuthLayer } from "./handlers/auth.ts"
@@ -42,11 +42,6 @@ import type { WebAssets } from "../web-assets.ts"
 import { createMcpGatewayHandler } from "./mcp.ts"
 import { aiCatalogPath, serveDiscoveryDocument, serverCardPath } from "./server-card.ts"
 import { createMcpOAuthHandler, mcpOAuthPaths } from "./authorization-server.ts"
-
-export interface GatewayRequestContext {
-  readonly localSecret?: string
-  readonly remoteAddress?: string
-}
 
 export const gatewayServicesContext = (input: {
   readonly store: GatewayStore
@@ -227,7 +222,7 @@ export const gatewayRoutes: ReadonlyArray<string> = [
 ]
 
 export interface GatewayHandle {
-  handle(request: Request, context?: GatewayRequestContext): Promise<Response>
+  handle(request: Request, context?: RequestContext): Promise<Response>
   dispose(): Promise<void>
 }
 
