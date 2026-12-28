@@ -15,7 +15,7 @@ bun run scripts/test-env.ts up
 
 It prints the sandbox as JSON: `home`, `gateway.url`, `dashboard.url`, `fixture.url`, and `traces` (the directory holding the trace files). Keep that JSON; every later step uses its values. Reuse a live sandbox across turns: `status --home <home>` tells you whether it is still up, and `up --home <home>` restarts it on the same ports with its data intact.
 
-A new sandbox comes seeded. The fixture MCP server (`scripts/fixture-mcp.ts`, one `echo` tool) is registered and connected as alias `org___fixture___default`, and `echo` is enabled on the `local` and `local-agent` profiles, set to run without asking on `local-agent`. `--no-seed` gives an empty gateway.
+A new sandbox comes seeded. The fixture MCP server (`scripts/fixture-mcp.ts`, the `echo`, `greet` and `weather` tools) is registered and connected as alias `org___fixture___default`, and `echo` is enabled on the `local` and `local-agent` profiles, set to run without asking on `local-agent`. `--no-seed` gives an empty gateway.
 
 Done when `status` reports `gatewayUp`, `dashboardUp`, and `fixtureUp` true.
 
