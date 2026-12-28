@@ -20,7 +20,6 @@ import {
   unattributedOrigin
 } from "../src/index.ts"
 import type { GatewayStore } from "../src/index.ts"
-import { canonicalJson } from "../src/domain.ts"
 import { freezeCall, openStore, temporaryDirectory, testServices } from "./fixtures.ts"
 
 class KeyRefused extends Schema.TaggedError<KeyRefused>()("KeyRefused", {
@@ -49,8 +48,8 @@ describe("payload sealing", () => {
     expect(encryption.seal(secretText)).not.toBe(encryption.seal(secretText))
   })
 
-  it("passes unsealed values through untouched", () => {
-    expect(encryption.open(secretText)).toBe(secretText)
+  it("refuses a value that was never sealed", () => {
+    expect(() => encryption.open(secretText)).toThrow("Malformed encrypted value")
   })
 
   it("refuses a sealed value whose ciphertext was altered", () => {
@@ -150,7 +149,7 @@ describe("the encrypted store", () => {
         Effect.promise(() => raw.execute(`SELECT ${name} FROM ${table} WHERE ${key} = ?`, [id])),
         (result) => String(result.rows[0]?.[name])
       )
-    return { store, raw, column }
+    return { store, column }
   })
 
   const seedProfile = (store: GatewayStore) =>
@@ -240,40 +239,6 @@ describe("the encrypted store", () => {
       const stored = yield* column("gateway_audit_arguments", "arguments", "audit_id", id)
       expect(stored).toContain("enc.v1$")
       expect(stored).not.toContain("personal data")
-    }).pipe(Effect.provide(testServices))
-  )
-
-  it.effect("still matches pre-encryption rows written in plaintext", () =>
-    Effect.gen(function* () {
-      const { raw, store } = yield* encryptedStore()
-      const profile = yield* seedProfile(store)
-      const expiresAt = (yield* Clock.currentTimeMillis) + 60_000
-
-      yield* Effect.promise(() =>
-        raw.execute(
-          `INSERT INTO gateway_pending_approval
-             (id, tenant_id, profile_id, alias, tool, arguments, status, created_at, expires_at, collected_at)
-           VALUES ('legacy-approval', ?, ?, ?, ?, ?, 'pending', 0, ?, NULL)`,
-          [
-            defaultTenantId,
-            profile.id,
-            Alias.make("org___gmail___work"),
-            ToolName.make("sendEmail"),
-            canonicalJson({ to: "old@example.com" }),
-            expiresAt
-          ]
-        )
-      )
-
-      const metAgain = yield* store.findUncollectedApproval({
-        tenantId: defaultTenantId,
-        profileId: profile.id,
-        alias: Alias.make("org___gmail___work"),
-        tool: ToolName.make("sendEmail"),
-        arguments: { to: "old@example.com" }
-      })
-      expect(metAgain?.id).toBe("legacy-approval")
-      expect(metAgain?.arguments).toEqual({ to: "old@example.com" })
     }).pipe(Effect.provide(testServices))
   )
 })

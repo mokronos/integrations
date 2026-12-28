@@ -4,7 +4,6 @@ import { LibsqlClient } from "@effect/sql-libsql"
 import { Context, Effect, Layer, Option } from "effect"
 import { Reactivity } from "effect/reactivity"
 import { SqlClient } from "effect/sql"
-import { isSealed } from "@integragents/integrations"
 import { appSessionStore } from "./app-sessions.ts"
 import type { AppSessionStore } from "./app-sessions.ts"
 import { approvalDeliveryStore } from "./approval-deliveries.ts"
@@ -85,8 +84,7 @@ export class GatewayStoreService extends Context.Service<GatewayStoreService, Ga
         const db = yield* StoreSql
         return {
           sealState: (text) => Effect.sync(() => db.encryption.seal(text)),
-          openState: (token) =>
-            Effect.sync(() => (isSealed(token) ? Option.liftThrowable(db.encryption.open)(token) : Option.none())),
+          openState: (token) => Effect.sync(() => Option.liftThrowable(db.encryption.open)(token)),
           ...identityStore(db),
           ...profileStore(db),
           ...approvalStore(db),
