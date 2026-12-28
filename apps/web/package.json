@@ -13,7 +13,7 @@
     "@fontsource-variable/geist": "catalog:",
     "@integragents/contracts": "workspace:^",
     "@integragents/gateway-api": "workspace:^",
-    "@modelcontextprotocol/client": "^2.4.0",
+    "@modelcontextprotocol/client": "^2.6.0",
     "@modelcontextprotocol/ext-apps": "catalog:",
     "@tailwindcss/vite": "catalog:",
     "@tanstack/react-query": "catalog:",

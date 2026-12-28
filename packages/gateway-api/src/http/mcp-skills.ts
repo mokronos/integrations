@@ -1,6 +1,5 @@
 import { SkillsExtension } from "@modelcontextprotocol/server/ext/skills"
 import type { Skill, SkillSource } from "@modelcontextprotocol/server/ext/skills"
-import type { McpServer } from "@modelcontextprotocol/server"
 import { Effect, Option, Result } from "effect"
 import { Base64 } from "effect/encoding"
 import { whenPresent } from "@integragents/contracts"
@@ -56,5 +55,5 @@ const profileSkillSource = (run: ResourceRun, reach: Reach): SkillSource => ({
     )
 })
 
-export const serveSkills = (server: McpServer, run: ResourceRun, reach: Reach) =>
-  new SkillsExtension({ source: profileSkillSource(run, reach) }).attach(server)
+export const profileSkills = (run: ResourceRun, reach: Reach) =>
+  new SkillsExtension({ source: profileSkillSource(run, reach) })

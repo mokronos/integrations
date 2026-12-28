@@ -68,7 +68,7 @@ import { relayedAnswers, relayedRequests } from "./mcp-rounds.ts"
 import { instructionsFor } from "./mcp-instructions.ts"
 import { serveResources } from "./mcp-resources.ts"
 import { servePrompts } from "./mcp-prompts.ts"
-import { serveSkills } from "./mcp-skills.ts"
+import { profileSkills } from "./mcp-skills.ts"
 import { serveTasks, taskOf, tasksExtension } from "./mcp-tasks.ts"
 import type { ResourceRun } from "./mcp-resources.ts"
 import type { Reach } from "./resources.ts"
@@ -271,7 +271,7 @@ interface ToolCall {
 const taskReply = Effect.fnUntraced(function* (caller: McpCaller, approvalId: ApprovalId) {
   const approval = yield* findProfileApproval(caller.profile, approvalId)
   const task = yield* taskOf(caller, approval)
-  return { content: [], ...missingStructuredContent, ...task, resultType: "task" } satisfies CallReply
+  return { content: [], ...task, resultType: "task" } satisfies CallReply
 })
 
 const replyOf = (
@@ -595,17 +595,18 @@ const serverFor = async (
       asked.instructions ? profileInstructions(reach) : Effect.undefined
     ]).pipe(Effect.withSpan("Mcp.listTools", { attributes: { "profile.id": profile.id }, ...spanOptionsFor(request) }))
   )
+  const run = protocolRun(runtime)
   const server = new McpServer(
     { name: "integrations-gateway", version: gatewayVersion },
     {
       ...whenPresent("instructions", instructions),
-      capabilities: { tools: { listChanged: true }, extensions: { [tasksExtension]: {} } }
+      capabilities: { tools: { listChanged: true }, extensions: { [tasksExtension]: {} } },
+      extensions: [profileSkills(run, reach)]
     }
   )
-  serveResources(server, protocolRun(runtime), reach)
-  servePrompts(server, protocolRun(runtime), reach)
-  serveSkills(server, protocolRun(runtime), reach)
-  serveTasks(server, protocolRun(runtime), (context) => callerFor(principal, context))
+  serveResources(server, run, reach)
+  servePrompts(server, run, reach)
+  serveTasks(server, run, (context) => callerFor(principal, context))
 
   for (const tool of agentToolsFor(profile)) registerAgentTool(server, runtime, principal, tool)
 

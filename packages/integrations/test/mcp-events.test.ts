@@ -1,9 +1,11 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Option } from "effect"
+import { Base64 } from "effect/encoding"
 import {
   isJsonObject,
   mcpEventsExtension,
   property,
+  utf8Bytes,
   WebhookSecret,
   webhookSecretPrefix,
   whenPresent,
@@ -220,9 +222,9 @@ describe("MCP Events client", () => {
     Effect.gen(function* () {
       const { endpoint, seen } = yield* serve(true)
       const mcp = yield* McpClient
-      // A tab is a control character, so the name travels base64-encoded in the routing header.
+      // A header carries no umlaut, so the name travels base64-encoded in the routing header.
       const unknown = yield* Effect.flip(
-        mcp.pollEvents(server(endpoint), Option.none(), { name: "ticket\tvanished", cursor: null })
+        mcp.pollEvents(server(endpoint), Option.none(), { name: "ticket.gelöscht", cursor: null })
       )
       const invalid = yield* Effect.flip(
         mcp.pollEvents(server(endpoint), Option.none(), { name: "ticket.created", cursor: "c0", maxEvents: 5 })
@@ -235,7 +237,7 @@ describe("MCP Events client", () => {
         data: { kind: "event" }
       })
       expect(invalid).toMatchObject({ _tag: "EventsRefused", refusal: "invalid_params", code: -32602 })
-      expect(seen[0]?.mcpName).toBe(`=?base64?${btoa("ticket\tvanished")}?=`)
+      expect(seen[0]?.mcpName).toBe(`=?base64?${Base64.encode(utf8Bytes("ticket.gelöscht"))}?=`)
     }).pipe(Effect.provide(services))
   )
 

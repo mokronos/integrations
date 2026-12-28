@@ -93,7 +93,7 @@
     "@effect/platform-bun": "catalog:",
     "@effect/tsgo": "catalog:",
     "@effect/vitest": "catalog:",
-    "@modelcontextprotocol/server": "^2.0.0",
+    "@modelcontextprotocol/server": "^2.6.0",
     "@integragents/client": "workspace:^",
     "@oxlint/plugins": "catalog:",
     "@types/bun": "catalog:",
