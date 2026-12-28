@@ -13,14 +13,12 @@ import { Clock, Context, Data, Duration, Effect, Exit, Option, Predicate, Schema
 import { McpError } from "../errors.ts"
 import { gatewayUserAgent } from "../egress/egress.ts"
 import { hostOf, refusedDestination, transportCode } from "../unreachable.ts"
-import { Base64 } from "effect/encoding"
 import {
   asJson,
   gatewayVersion,
   mcpAppMimeType,
   mcpAppsExtension,
   mcpEventsExtension,
-  utf8Bytes,
   whenPresent,
   whenTrue
 } from "@integragents/contracts"
@@ -117,34 +115,10 @@ const recordFailure =
     throw cause
   }
 
-const NamedRequest = Schema.Struct({
-  method: Schema.String,
-  params: Schema.optional(Schema.Struct({ name: Schema.optional(Schema.String) }))
-})
-const decodeNamedRequest = Schema.decodeUnknownOption(Schema.fromJsonString(NamedRequest))
-
-/** A header value as SEP-2243 carries it: plain when it is safe ASCII, otherwise the base64 sentinel. */
-const headerValue = (value: string): string =>
-  value.length > 0 && value === value.trim() && /^[\x20-\x7e]*$/.test(value) && !value.startsWith("=?base64?")
-    ? value
-    : `=?base64?${Base64.encode(utf8Bytes(value))}?=`
-
-/**
- * The `Mcp-Name` an `events/*` request must carry (SEP-3415): its event
- * name. The SDK sets it only for the core methods it knows.
- */
-const eventName = (body: RequestInit["body"]): Option.Option<string> =>
-  Predicate.isString(body)
-    ? Option.flatMap(decodeNamedRequest(body), (request) =>
-        request.method.startsWith("events/") ? Option.fromNullishOr(request.params?.name) : Option.none()
-      )
-    : Option.none()
-
 /**
  * The transport's `fetch`: only the endpoint's origin, a default User-Agent,
- * the routing header of an extension request, and a record of how the last
- * POST was turned down, since the SDK reports that as text that may embed the
- * response body.
+ * and a record of how the last POST was turned down, since the SDK reports
+ * that as text that may embed the response body.
  */
 const sessionFetch =
   (endpoint: URL, send: FetchLike, log: ExchangeLog): FetchLike =>
@@ -155,8 +129,6 @@ const sessionFetch =
     if (method === "POST") log.last = Option.none()
     const headers = new globalThis.Headers(init?.headers)
     if (!headers.has("user-agent")) headers.set("user-agent", gatewayUserAgent)
-    const named = method === "POST" && !headers.has("mcp-name") ? eventName(init?.body) : Option.none()
-    if (Option.isSome(named)) headers.set("mcp-name", headerValue(named.value))
     const response = await send(target, { ...init, headers }).catch(recordFailure(log, init))
     if (method !== "POST" || response.status < 400) return response
     const text = await response.text()

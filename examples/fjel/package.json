@@ -15,12 +15,12 @@
   },
   "dependencies": {
     "@effect/platform-bun": "catalog:",
-    "@modelcontextprotocol/server": "^2.0.0",
+    "@modelcontextprotocol/server": "^2.6.0",
     "effect": "catalog:"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
-    "@modelcontextprotocol/client": "^2.0.0",
+    "@modelcontextprotocol/client": "^2.6.0",
     "vitest": "catalog:"
   }
 }
