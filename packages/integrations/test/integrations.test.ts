@@ -89,7 +89,6 @@ const stubMcp = (
       return Effect.succeed({
         kind: "complete",
         result: { content: [{ type: "text", text: `${tool} ran` }] },
-        declined: [],
         toolsChanged: false
       })
     }
@@ -540,7 +539,6 @@ describe("tools", () => {
       callTool: (_server, _credential, { name: tool }) =>
         Effect.succeed({
           kind: "complete",
-          declined: [],
           toolsChanged: false,
           result: { isError: true, content: [{ type: "text", text: `Unknown tool: ${tool}` }] }
         })
@@ -857,7 +855,7 @@ describe("tools", () => {
     }).pipe(Effect.provide(testIntegrations()))
   )
 
-  it.effect("surfaces a server-reported tool error as a failure, naming input it declined to ask for", () => {
+  it.effect("surfaces a server-reported tool error as a failure", () => {
     const failing = Layer.mock(McpClient)({
       listTools: () =>
         Effect.succeed({
@@ -870,7 +868,6 @@ describe("tools", () => {
         Effect.succeed({
           kind: "complete",
           result: { content: [{ type: "text", text: "the notebook is locked" }], isError: true },
-          declined: ["Unlock code?"],
           toolsChanged: false
         })
     })
@@ -882,9 +879,6 @@ describe("tools", () => {
       const failure = execution.error
       expect(failure._tag).toBe("ToolCallFailed")
       expect(failure.message).toContain("the notebook is locked")
-      expect(failure.message).toContain(
-        "The server asked for input the gateway cannot relay to this caller: Unlock code?"
-      )
     }).pipe(Effect.provide(testIntegrations(failing)))
   })
 

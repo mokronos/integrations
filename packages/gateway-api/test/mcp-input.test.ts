@@ -3,7 +3,14 @@ import { Effect, Layer, Schema } from "effect"
 import type { Scope } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { Client, ProtocolError, ProtocolErrorCode, StreamableHTTPClientTransport } from "@modelcontextprotocol/client"
-import { createMcpHandler, fromJsonSchema, inputRequired, inputResponse, McpServer } from "@modelcontextprotocol/server"
+import {
+  CLIENT_CAPABILITIES_META_KEY,
+  createMcpHandler,
+  fromJsonSchema,
+  inputRequired,
+  inputResponse,
+  McpServer
+} from "@modelcontextprotocol/server"
 import type { ServerContext } from "@modelcontextprotocol/server"
 import { whenPresent } from "@integragents/contracts"
 import { BlobStore, defaultUrlPolicy, Egress, integrationLayer, temporarySqlLayer } from "@integragents/integrations"
@@ -48,10 +55,17 @@ const givenName = ({ mcpReq }: ServerContext): string | undefined => {
   return `${answer.action === "accept" ? String(answer.content?.["name"]) : "stranger"} (${mcpReq.requestState()})`
 }
 
+const decodeStated = Schema.decodeUnknownSync(
+  Schema.Struct({
+    [CLIENT_CAPABILITIES_META_KEY]: Schema.Struct({ elicitation: Schema.optional(Schema.Json) })
+  })
+)
+
 /** A 2026-07-28 server that asks for a name before it greets, fills in a prompt or reads a card. */
 const upstreamServer = Effect.acquireRelease(
   Effect.sync(() => {
     const runs: Array<typeof Schema.Json.Type> = []
+    const told: Array<typeof Schema.Json.Type> = []
     const handler = createMcpHandler(() => {
       const server = new McpServer({ name: "Greeter", version: "1" })
       server.registerTool(
@@ -65,6 +79,7 @@ const upstreamServer = Effect.acquireRelease(
         },
         async (arguments_, context) => {
           runs.push({ ...arguments_ })
+          told.push(decodeStated(context.mcpReq.envelope)[CLIENT_CAPABILITIES_META_KEY].elicitation ?? null)
           const name = givenName(context)
           return name === undefined
             ? nameQuestion(`asked-for-${arguments_.who ?? "nobody"}`)
@@ -86,10 +101,10 @@ const upstreamServer = Effect.acquireRelease(
       return server
     })
     const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => handler.fetch(request) })
-    return { server, runs }
+    return { server, runs, told }
   }),
   ({ server }) => Effect.promise(() => server.stop(true))
-).pipe(Effect.map(({ server, runs }) => ({ endpoint: `http://127.0.0.1:${server.port}/mcp`, runs })))
+).pipe(Effect.map(({ server, ...seen }) => ({ endpoint: `http://127.0.0.1:${server.port}/mcp`, ...seen })))
 
 const integrationServices = Layer.build(
   integrationLayer({ encryption: testEncryption, blobs: BlobStore.sqlLayer }).pipe(
@@ -353,6 +368,21 @@ describe("relaying an upstream server's input requests", () => {
           data: { requiredCapabilities: { elicitation: {} } }
         })
         expect(upstream.runs).toEqual([{ who: "w" }])
+      })
+    ).pipe(Effect.provide(testServices))
+  )
+
+  it.effect("tells the server what this caller can be asked, so that one with another way takes it", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { handle, secret, upstream, tool } = yield* setup("allow")
+        const call = { name: tool, arguments: { who: "w" } }
+
+        yield* rawMcp(handle, secret, { elicitation: { url: {} } })("tools/call", call)
+        yield* rawMcp(handle, secret, { elicitation: { form: {} } })("tools/call", call)
+        yield* rawMcp(handle, secret, {})("tools/call", call)
+
+        expect(upstream.told).toEqual([{ url: {} }, { form: {} }, null])
       })
     ).pipe(Effect.provide(testServices))
   )

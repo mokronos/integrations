@@ -2,10 +2,9 @@ import { Option, Schema } from "effect"
 import type { InputRequests } from "@integragents/contracts"
 
 /**
- * The fallback for a tool's request for input that cannot reach a human: a
- * 2025-era server pushing `elicitation/create` is declined, and an
- * `input_required` round a caller cannot answer becomes a tool error that
- * says what was asked and which callers could answer it.
+ * The fallback for a request for input that cannot reach a human: an
+ * `input_required` round a caller cannot answer becomes an error that says
+ * what was asked and which callers could answer it.
  */
 
 const Elicitation = Schema.Struct({
@@ -33,9 +32,3 @@ export const unrelayableInputMessage = (requests: InputRequests): string => {
     "Only an MCP client that supports elicitation (protocol 2026-07-28) can answer it, or for a tool the `i` CLI; ask from one."
   )
 }
-
-/** What a 2025-era server's pushed `elicitation/create` is answered with: nobody can be asked mid-call. */
-export const legacyElicitationAnswer = { action: "decline" } as const
-
-export const declinedInputNote = (messages: ReadonlyArray<string>): string =>
-  `The server asked for input the gateway cannot relay to this caller: ${messages.join("; ")}`

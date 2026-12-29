@@ -1,6 +1,7 @@
 import {
   Client,
   ProtocolError,
+  ProtocolErrorCode,
   SdkError,
   SdkErrorCode,
   SdkHttpError,
@@ -14,8 +15,7 @@ import { McpError } from "../errors.ts"
 import { gatewayUserAgent } from "../egress/egress.ts"
 import { hostOf, refusedDestination, transportCode } from "../unreachable.ts"
 import { gatewayVersion, mcpAppMimeType, mcpAppsExtension, whenPresent, whenTrue } from "@integragents/contracts"
-import type { McpEra, UpstreamFailure } from "@integragents/contracts"
-import { legacyElicitationAnswer } from "./unrelayable-input.ts"
+import type { JsonObject, McpEra, UpstreamFailure } from "@integragents/contracts"
 import { tracedFetch } from "@integragents/observability"
 
 export const PROTOCOL_VERSION = "2026-07-28"
@@ -55,6 +55,13 @@ const negotiation = (era: Option.Option<McpEra>): VersionNegotiationMode =>
 const excerptLimit = 600
 
 const excerpt = (text: string): string => (text.length <= excerptLimit ? text : `${text.slice(0, excerptLimit)}…`)
+
+const decodeMissingCapabilities = Schema.decodeUnknownOption(
+  Schema.Struct({
+    code: Schema.Literal(ProtocolErrorCode.MissingRequiredClientCapability),
+    data: Schema.Struct({ requiredCapabilities: Schema.Record(Schema.String, Schema.Json) })
+  })
+)
 
 const ErrorBody = Schema.Union([
   Schema.Struct({ message: Schema.String }),
@@ -143,6 +150,8 @@ export class SessionFailure extends Data.TaggedError("SessionFailure")<{
   readonly requiredScopes: ReadonlyArray<string>
   /** The code of the JSON-RPC error the server answered with. */
   readonly rpcCode: Option.Option<number>
+  /** The client capabilities the server says the request lacked. */
+  readonly requiredCapabilities: Option.Option<JsonObject>
 }> {}
 
 export const failure = (
@@ -154,6 +163,7 @@ export const failure = (
     readonly diagnostic?: Option.Option<string>
     readonly requiredScopes?: ReadonlyArray<string>
     readonly rpcCode?: number
+    readonly requiredCapabilities?: Option.Option<JsonObject>
   } = {}
 ) =>
   new SessionFailure({
@@ -163,7 +173,8 @@ export const failure = (
     refusal: Option.fromNullishOr(fields.refusal),
     diagnostic: fields.diagnostic ?? Option.none(),
     requiredScopes: fields.requiredScopes ?? [],
-    rpcCode: Option.fromNullishOr(fields.rpcCode)
+    rpcCode: Option.fromNullishOr(fields.rpcCode),
+    requiredCapabilities: fields.requiredCapabilities ?? Option.none()
   })
 
 const rateLimited = (headers: globalThis.Headers): boolean => {
@@ -233,7 +244,8 @@ const classify =
         `the server refused it (JSON-RPC ${cause.code})${said.length === 0 ? "" : `: ${excerpt(said)}`}`,
         {
           refusal: said.length === 0 ? `The server refused the call (JSON-RPC ${cause.code})` : excerpt(said),
-          rpcCode: cause.code
+          rpcCode: cause.code,
+          requiredCapabilities: Option.map(decodeMissingCapabilities(cause), ({ data }) => data.requiredCapabilities)
         }
       )
     }
@@ -289,15 +301,13 @@ export interface Session {
   readonly client: Client
   /** `signal` aborts when the effect is interrupted, so a cancelled call closes its upstream request too. */
   readonly run: <A>(request: (client: Client, signal: AbortSignal) => Promise<A>) => Effect.Effect<A, SessionFailure>
-  /** What a 2025-era server asked by pushing `elicitation/create`, each declined. */
-  readonly declined: ReadonlyArray<string>
   /** Whether the server has said its tools changed since this was last asked. */
   readonly toolsChanged: () => boolean
 }
 
 /** A session with what the pool needs to lend it out again. */
 interface PooledSession extends Session {
-  /** Forgets the previous use: its declined questions, its failures and the span its requests belonged to. */
+  /** Forgets the previous use: its failures and the span its requests belonged to. */
   readonly renew: (context: Context.Context<never>) => void
   /** Whether the server has said it no longer knows this session, before doing what was asked. */
   readonly forgotten: () => boolean
@@ -312,6 +322,12 @@ const release = (client: Client, transport: StreamableHTTPClientTransport | SSEC
     }
     yield* Effect.tryPromise(() => client.close()).pipe(Effect.timeout(cleanupTimeout), Effect.ignore)
   })
+
+/** What the gateway itself does as a client, whoever it calls for. */
+export const gatewayCapabilities = {
+  // The gateway relays App views to the hosts that render them, so a server that lists its UI tools only for such clients lists them.
+  extensions: { [mcpAppsExtension]: { mimeTypes: [mcpAppMimeType] } }
+}
 
 const openSession = (
   send: FetchLike,
@@ -328,15 +344,16 @@ const openSession = (
     const log: ExchangeLog = { last: Option.none() }
     const fetch = sessionFetch(endpoint, (url, init) => tracedFetch(context, send)(url, init), log)
     const requestInit = { headers: credentialHeaders(credential) }
-    const declined: Array<string> = []
     let toolsChanged = false
     const { client, transport } = yield* Effect.acquireRelease(
       Effect.sync(() => ({
         client: new Client(clientInfo, {
           capabilities: {
-            elicitation: { form: {}, url: {} },
-            // The gateway relays App views to the hosts that render them, so a server that lists its UI tools only for such clients lists them.
-            extensions: { [mcpAppsExtension]: { mimeTypes: [mcpAppMimeType] } }
+            ...gatewayCapabilities,
+            // What a 2025-era server asks mid-call could reach nobody: its session outlives the caller's request.
+            ...whenTrue(kind === "streamable-http" && Option.getOrUndefined(server.era) !== "legacy", () => ({
+              elicitation: { form: {}, url: {} }
+            }))
           },
           inputRequired: { autoFulfill: false },
           versionNegotiation: { mode: kind === "sse" ? "legacy" : negotiation(server.era) }
@@ -350,10 +367,6 @@ const openSession = (
     )
     // The SDK numbers every client's requests from 0, and a server may be asked over several sessions at once.
     client["_requestMessageId"] = yield* Random.nextIntBetween(1, 2 ** 30)
-    client.setRequestHandler("elicitation/create", async (request) => {
-      declined.push(request.params.message)
-      return legacyElicitationAnswer
-    })
     client.setNotificationHandler("notifications/tools/list_changed", () => {
       toolsChanged = true
     })
@@ -370,7 +383,6 @@ const openSession = (
     return {
       client,
       run,
-      declined,
       toolsChanged: () => {
         const said = toolsChanged
         toolsChanged = false
@@ -378,7 +390,6 @@ const openSession = (
       },
       renew: (next) => {
         context = next
-        declined.length = 0
         log.last = Option.none()
       },
       forgotten: () =>

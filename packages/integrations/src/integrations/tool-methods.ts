@@ -7,8 +7,7 @@ import {
   parseToolAddress,
   ToolCallFailed,
   ToolGone,
-  whenPresent,
-  whenPresentMap
+  whenPresent
 } from "@integragents/contracts"
 import type { ToolCallFailure } from "@integragents/contracts"
 import type {
@@ -29,7 +28,6 @@ import { InvocationError } from "../errors.ts"
 import type { StorageError } from "../errors.ts"
 import { McpClient } from "../mcp/client.ts"
 import { normalizeToolResult } from "../mcp/result.ts"
-import { declinedInputNote } from "../mcp/unrelayable-input.ts"
 import { callOperation } from "../openapi/invoke.ts"
 import { BlobStore } from "../storage/blobs.ts"
 import { mcpCredential, requireMcpServer } from "./access.ts"
@@ -117,17 +115,6 @@ const callFailed = (
     ...whenPresent("upstreamStatus", status),
     ...whenPresent("upstreamError", upstreamError),
     mayHaveWritten: !tool.readOnly && mayHaveActed(reason)
-  })
-
-/** A tool's own failure with something the gateway knows about it added at the end. */
-const withNote = (failed: InvocationError, note: string): InvocationError =>
-  new InvocationError({
-    code: failed.code,
-    detail: `${failed.detail}. ${note}`,
-    ...whenPresentMap("reply", failed.reply, (reply) => ({
-      ...reply,
-      content: [...reply.content, { type: "text" as const, text: note }]
-    }))
   })
 
 /** What a call can fail with before `asCallFailure` tells it the way callers read it. */
@@ -271,11 +258,6 @@ export const toolMethods = (
               if (called.kind === "input-required") return { kind: called.kind, round: called.round }
               const normalized = yield* normalizeToolResult(tool.name, called.result).pipe(
                 Effect.provideService(BlobStore, blobs),
-                Effect.mapError((failed) =>
-                  called.declined.length === 0 || failed._tag !== "InvocationError"
-                    ? failed
-                    : withNote(failed, declinedInputNote(called.declined))
-                ),
                 Effect.catchTag("InvocationError", (failed) =>
                   Effect.flatMap(orGone(failed, call.tool, integration, connection, credential), Effect.fail)
                 )

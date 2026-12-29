@@ -42,7 +42,7 @@ import {
   whenPresentMap
 } from "@integragents/contracts"
 import type { ConnectionRef, Json, Profile, ProfileId, SubjectId, TenantId } from "@integragents/contracts"
-import { Integrations, ProgressListener, unrelayableInputMessage } from "@integragents/integrations"
+import { ElicitationSupport, Integrations, ProgressListener, unrelayableInputMessage } from "@integragents/integrations"
 import type { CallProgress, IntegrationServices } from "@integragents/integrations"
 import {
   authenticateKey,
@@ -178,6 +178,32 @@ const EnvelopeElicitation = Schema.Struct({
   })
 })
 const decodeEnvelopeElicitation = Schema.decodeUnknownOption(EnvelopeElicitation)
+
+const EnvelopeCapabilities = Schema.Struct({
+  [CLIENT_CAPABILITIES_META_KEY]: Schema.Record(Schema.String, Schema.Json)
+})
+const decodeEnvelopeCapabilities = Schema.decodeUnknownOption(EnvelopeCapabilities)
+
+/**
+ * What an upstream needs of a 2026-07-28 client that did not declare it, as the protocol's own refusal. A capability
+ * the client did declare and the gateway does not relay is no lack of the client's; elicitation it lacks by mode.
+ */
+const missingCapability = (error: GatewayError, context: ServerContext): Option.Option<ProtocolError> =>
+  error._tag !== "ClientCapabilityRequired"
+    ? Option.none()
+    : decodeEnvelopeCapabilities(context.mcpReq.envelope).pipe(
+        Option.filter((envelope) =>
+          Object.keys(error.capabilities).every(
+            (needed) => needed === "elicitation" || !(needed in envelope[CLIENT_CAPABILITIES_META_KEY])
+          )
+        ),
+        Option.map(
+          () =>
+            new ProtocolError(ProtocolErrorCode.MissingRequiredClientCapability, describeError(error), {
+              requiredCapabilities: error.capabilities
+            })
+        )
+      )
 
 const EnvelopeExtensions = Schema.Struct({
   [CLIENT_CAPABILITIES_META_KEY]: Schema.Struct({ extensions: Schema.Record(Schema.String, Schema.Json) })
@@ -338,6 +364,7 @@ const resultOf = (
   runtime.runPromise(
     effect.pipe(
       Effect.provideService(ProgressListener, progressListenerOf(call.context)),
+      Effect.provideService(ElicitationSupport, call.caller.elicitation),
       Effect.tap((output) => Effect.annotateCurrentSpan("mcp.tool.outcome", output.kind)),
       Effect.flatMap((output) => replyOf(output, call)),
       Effect.tapError((failure) =>
@@ -345,7 +372,11 @@ const resultOf = (
       ),
       Effect.catchCause((cause) =>
         Option.match(Cause.findErrorOption(cause), {
-          onSome: (failure) => Effect.succeed(errorResultOf(failure)),
+          onSome: (failure) =>
+            Option.match(missingCapability(failure, call.context), {
+              onSome: Effect.die,
+              onNone: () => Effect.succeed(errorResultOf(failure))
+            }),
           onNone: () => Effect.map(undeclaredFailure(cause), errorResultOf)
         })
       ),
@@ -366,6 +397,7 @@ const protocolRun =
       .runPromise(
         effect.pipe(
           Effect.catchDefect((defect) => Effect.flatMap(undeclaredFailure(Cause.die(defect)), Effect.fail)),
+          Effect.provideService(ElicitationSupport, elicitationOf(context)),
           Effect.result,
           Effect.withSpan("Mcp.request", spanOptionsFor(context.http?.req))
         ),
@@ -374,6 +406,8 @@ const protocolRun =
       .then((result) => {
         if (Result.isSuccess(result)) return result.success
         const error = result.failure
+        const missing = missingCapability(error, context)
+        if (Option.isSome(missing)) throw missing.value
         if (error._tag === "InvalidInput" || (error._tag === "NotFound" && error.resource === "prompt")) {
           throw new ProtocolError(ProtocolErrorCode.InvalidParams, describeError(error))
         }

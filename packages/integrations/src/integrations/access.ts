@@ -1,7 +1,7 @@
 import { Effect, Option, Schema } from "effect"
 import { connectionAddress, customHeadersTemplate, InvalidInput, NotFound } from "@integragents/contracts"
 import { OAuthReconnectRequired } from "@integragents/contracts"
-import type { OAuthScopeRequired, ToolCallFailed, ToolGone } from "@integragents/contracts"
+import type { ClientCapabilityRequired, OAuthScopeRequired, ToolCallFailed, ToolGone } from "@integragents/contracts"
 import type { AuthMethod, IntegrationSlug } from "@integragents/contracts"
 import { findAuthMethod } from "../catalog/auth-methods.ts"
 import type { ResolvedCredential } from "../catalog/auth-methods.ts"
@@ -23,6 +23,7 @@ export type IntegrationFailure =
   | OAuthError
   | ToolCallFailed
   | ToolGone
+  | ClientCapabilityRequired
   | OAuthReconnectRequired
   | OAuthScopeRequired
 

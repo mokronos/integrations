@@ -13,8 +13,15 @@ export type {
   OAuthFlowRecord,
   ToolFilter
 } from "./catalog/store.ts"
-export { McpClient, ProgressListener } from "./mcp/client.ts"
-export type { CallProgress, McpCallResult, McpCredential, McpServer, McpToolListing } from "./mcp/client.ts"
+export { ElicitationSupport, McpClient, ProgressListener } from "./mcp/client.ts"
+export type {
+  CallerElicitation,
+  CallProgress,
+  McpCallResult,
+  McpCredential,
+  McpServer,
+  McpToolListing
+} from "./mcp/client.ts"
 export { relayableInput, unrelayableInputMessage } from "./mcp/unrelayable-input.ts"
 export { OAuthFlows } from "./oauth/flows.ts"
 export { Egress, platformConnect } from "./egress/egress.ts"

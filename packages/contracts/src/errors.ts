@@ -823,6 +823,31 @@ export class ToolGone extends Schema.TaggedError<ToolGone>()(
   }
 }
 
+/** The service needs something of the app the caller uses that the app does not support, such as asking its human. */
+export class ClientCapabilityRequired extends Schema.TaggedError<ClientCapabilityRequired>()(
+  "ClientCapabilityRequired",
+  {
+    /** The tool, prompt or resource that was asked for. */
+    subject: Schema.String,
+    /** The MCP client capabilities the service named. */
+    capabilities: Schema.Record(Schema.String, Schema.Json),
+    ...presented
+  },
+  { httpApiStatus: 400 }
+) {
+  override get message(): string {
+    return `${this.subject} needs a client that supports ${Object.keys(this.capabilities).join(" and ")}`
+  }
+  override get hint(): string | undefined {
+    return "elicitation" in this.capabilities
+      ? "Only an MCP client that supports elicitation (protocol 2026-07-28) can put its question to your user, or for a tool the `i` CLI; ask from one"
+      : undefined
+  }
+  override get retryable(): boolean {
+    return false
+  }
+}
+
 /** The gateway is not answering; raised by clients, never sent by a gateway. */
 export class GatewayUnavailable extends Schema.TaggedError<GatewayUnavailable>()(
   "GatewayUnavailable",
@@ -885,7 +910,8 @@ export const IntegrationError = Schema.Union([
   OAuthReconnectRequired,
   OAuthScopeRequired,
   ToolCallFailed,
-  ToolGone
+  ToolGone,
+  ClientCapabilityRequired
 ])
 export type IntegrationError = typeof IntegrationError.Type
 
@@ -916,6 +942,7 @@ export const GatewayError = Schema.Union([
   OAuthScopeRequired,
   ToolCallFailed,
   ToolGone,
+  ClientCapabilityRequired,
   GatewayUnavailable,
   GatewayIncompatible,
   UnexpectedResponse

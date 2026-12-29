@@ -162,10 +162,7 @@ describe("MCP upstream failures", () => {
           })
       )
       const failed = yield* Effect.flip(callTool(endpoint))
-      expect({ reason: failed.reason, requiredScopes: failed.requiredScopes }).toEqual({
-        reason: "forbidden",
-        requiredScopes: ["payments:write", "payments:read"]
-      })
+      expect(failed).toMatchObject({ reason: "forbidden", requiredScopes: ["payments:write", "payments:read"] })
     }).pipe(Effect.provide(services))
   )
 
@@ -182,7 +179,6 @@ describe("MCP upstream failures", () => {
       expect(yield* callTool(endpoint)).toEqual({
         kind: "complete",
         result: { content: [{ type: "text", text: "currency must be one of: usd, eur" }], isError: true },
-        declined: [],
         toolsChanged: false
       })
     }).pipe(Effect.provide(services))
@@ -197,7 +193,6 @@ describe("MCP upstream failures", () => {
       expect(yield* callTool(endpoint)).toEqual({
         kind: "complete",
         result: { content: [{ type: "text", text: "stripe_context is required" }], isError: true },
-        declined: [],
         toolsChanged: false
       })
     }).pipe(Effect.provide(services))
@@ -214,7 +209,6 @@ describe("MCP upstream failures", () => {
       expect(yield* callTool(fixture.endpoint)).toEqual({
         kind: "complete",
         result: { content: [{ type: "text", text: "paid" }] },
-        declined: [],
         toolsChanged: false
       })
       expect(fixture.toolCalls()).toBe(1)
