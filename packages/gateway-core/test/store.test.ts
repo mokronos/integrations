@@ -347,7 +347,7 @@ describe("gateway store", () => {
         tenantId: defaultTenantId,
         id: first.id,
         status: "denied",
-        decidedBy: "reviewer:policy-bot",
+        decidedBy: "ann",
         result: null,
         error: null
       })

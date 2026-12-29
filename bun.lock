@@ -79,22 +79,6 @@
         "vite": "catalog:",
       },
     },
-    "apps/platform-demo": {
-      "name": "@integragents/platform-demo",
-      "version": "0.2.0",
-      "dependencies": {
-        "@effect/sql-libsql": "catalog:",
-        "@integragents/contracts": "workspace:^",
-        "@integragents/gateway-core": "workspace:^",
-        "@integragents/integrations": "workspace:^",
-        "@libsql/client": "catalog:",
-        "drizzle-orm": "catalog:",
-        "effect": "catalog:",
-      },
-      "devDependencies": {
-        "drizzle-kit": "catalog:",
-      },
-    },
     "apps/ts": {
       "name": "@integragents/client",
       "version": "0.3.3",
@@ -519,8 +503,6 @@
     "@integragents/integrations": ["@integragents/integrations@workspace:packages/integrations"],
 
     "@integragents/observability": ["@integragents/observability@workspace:packages/observability"],
-
-    "@integragents/platform-demo": ["@integragents/platform-demo@workspace:apps/platform-demo"],
 
     "@jridgewell/gen-mapping": ["@jridgewell/gen-mapping@0.3.13", "", { "dependencies": { "@jridgewell/sourcemap-codec": "^1.5.0", "@jridgewell/trace-mapping": "^0.3.24" } }, "sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA=="],
 

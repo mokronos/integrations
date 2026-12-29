@@ -12,12 +12,11 @@ export const listIntegrationOverviews = Effect.fn("Integrations.listOverviews")(
   Integrations
 > {
   const host = yield* Integrations
-  const [integrations, connections, tools, eventTypes] = yield* Effect.all(
-    [host.listIntegrations(), host.listConnections(), host.offeredToolSummaries(), host.listEventTypes()],
+  const [integrations, connections, tools] = yield* Effect.all(
+    [host.listIntegrations(), host.listConnections(), host.offeredToolSummaries()],
     { concurrency: "unbounded" }
   )
   const toolsOf = Arr.groupBy(tools, (tool) => tool.integration)
-  const eventTypesOf = Arr.groupBy(eventTypes, (eventType) => eventType.integration)
   const overviews = yield* Effect.forEach(integrations, (integration) =>
     Effect.gen(function* () {
       const owned = connections.filter((connection) => connection.integration === integration.slug)
@@ -38,8 +37,7 @@ export const listIntegrationOverviews = Effect.fn("Integrations.listOverviews")(
         authMethods: integration.authMethods,
         savedOAuthClients,
         connections: owned,
-        tools: (toolsOf[integration.slug] ?? []).toSorted((left, right) => left.name.localeCompare(right.name)),
-        eventTypes: eventTypesOf[integration.slug] ?? []
+        tools: (toolsOf[integration.slug] ?? []).toSorted((left, right) => left.name.localeCompare(right.name))
       }
     })
   )

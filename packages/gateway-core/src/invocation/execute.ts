@@ -1,8 +1,8 @@
 import { relayableInput, unrelayableInputMessage } from "@integragents/integrations"
-import type { Integrations, StorageError, ToolCallContext } from "@integragents/integrations"
+import type { Integrations, StorageError } from "@integragents/integrations"
 import { toGatewayError } from "../errors.ts"
 import { connectionOwner, ToolAddress, whenPresent, whenTrue, type CryptoServices } from "@integragents/contracts"
-import type { IdempotencyKey, InputAnswer, InvocationOutcome, Json } from "@integragents/contracts"
+import type { InputAnswer, InvocationOutcome, Json } from "@integragents/contracts"
 import { DateTime, Duration, Effect } from "effect"
 import type { ApprovalId, AuditApproval, Authorized, CallOrigin, ConnectionRef, ToolName } from "../domain.ts"
 import { sealRound } from "./input-rounds.ts"
@@ -66,10 +66,8 @@ const cancelledByCaller = "cancelled by the caller while it ran; the tool may ha
 export interface ExecutionRound {
   /** How the call that asked got its approval; nothing for a call that runs directly. */
   readonly approved?: RoundApproval
-  /** The approval it ran under, which a host tool is told about. */
+  /** The approval it runs under, so that a question the tool asks is kept with it. */
   readonly approvalId?: ApprovalId
-  /** The caller's key for the call, which a host tool is told about. */
-  readonly idempotencyKey?: IdempotencyKey
   /** What the caller sent, when an approver runs something else: the caller answers the tool under these. */
   readonly calledWith?: Json
   /** Whether a round of input the tool asks for goes back to the caller. */
@@ -100,16 +98,9 @@ export const executeAuthorized = Effect.fn("Invocation.executeAuthorized")(funct
       auditFor(authorization, outcome, message, argumentsValue, dependencies.retentionDays, origin, approved?.approval),
       dependencies.store.recordAudit
     )
-  const context: ToolCallContext = {
-    tenantId: authorization.profile.tenantId,
-    profileId: authorization.profile.id,
-    ...whenPresent("subject", authorization.subject),
-    ...whenPresent("approvalId", round.approvalId),
-    ...whenPresent("idempotencyKey", round.idempotencyKey)
-  }
   const invocation = yield* Effect.result(
     dependencies.integrations
-      .execute(address, argumentsValue, round.upstream, context)
+      .execute(address, argumentsValue, round.upstream)
       .pipe(Effect.onInterrupt(() => Effect.ignore(record("failed", cancelledByCaller))))
   )
   if (invocation._tag === "Failure") {

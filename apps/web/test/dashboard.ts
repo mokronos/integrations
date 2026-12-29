@@ -43,8 +43,7 @@ export const integration = Schema.decodeUnknownSync(IntegrationOverview)({
       idempotent: true,
       openWorld: false
     }
-  ],
-  eventTypes: []
+  ]
 })
 
 afterEach(() => {

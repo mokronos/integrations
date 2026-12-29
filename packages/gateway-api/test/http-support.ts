@@ -3,13 +3,11 @@ import { Effect, Option, Schema } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { delegationTemplateOf, ToolAddress, whenPresent, whenTrue } from "@integragents/contracts"
 import { makeGatewayEvents, publishingStore } from "@integragents/gateway-core"
-import type { ApprovalReviewer, OAuthSessions } from "@integragents/gateway-core"
+import type { OAuthSessions } from "@integragents/gateway-core"
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client"
 import type {
   Connection,
   ConnectionOwner,
-  EventPoll,
-  EventType,
   ResourceContents,
   ResourceEntry,
   SkillEntry,
@@ -103,7 +101,6 @@ interface StubBehaviour {
   readonly failWith?: IntegrationFailure
   /** What every connection's server publishes as skills. */
   readonly skills?: ReadonlyArray<SkillEntry>
-  readonly eventTypes?: ReadonlyArray<EventType>
   /** What every connection's server lists and serves as resources. */
   readonly resources?: {
     readonly listed: ReadonlyArray<ResourceEntry>
@@ -139,7 +136,6 @@ const stubIntegrations = (behaviour: StubBehaviour) => {
   const removed: Array<ConnectionReference> = []
   const forgotten: Array<string> = []
   const renamed: Array<{ readonly slug: string; readonly name: string }> = []
-  const polls: Array<{ readonly connection: ConnectionReference; readonly poll: EventPoll }> = []
   const oauthCapable = new Set(behaviour.oauthIntegrations ?? [])
   const known = new Set([...connections.map((held) => held.integration), ...oauthCapable])
   const integrationServices = stubIntegrationsContext(
@@ -159,22 +155,6 @@ const stubIntegrations = (behaviour: StubBehaviour) => {
       listResources: () => Effect.succeed(behaviour.resources?.listed ?? []),
       readResource: (_reference, uri) => Effect.succeed(behaviour.resources?.contents[uri] ?? []),
       listSkills: () => Effect.succeed(behaviour.skills ?? []),
-      listEventTypes: (filter = {}) =>
-        Effect.succeed(
-          (behaviour.eventTypes ?? []).filter(
-            (eventType) =>
-              (filter.integration === undefined || eventType.integration === filter.integration) &&
-              (filter.owner === undefined || eventType.owner === filter.owner) &&
-              (filter.connection === undefined || eventType.connection === filter.connection)
-          )
-        ),
-      pollEvents: (connection, poll) =>
-        Effect.suspend(() => {
-          polls.push({ connection, poll })
-          return behaviour.failWith !== undefined
-            ? Effect.fail(behaviour.failWith)
-            : Effect.succeed({ events: [], cursor: "next", truncated: false, hasMore: false })
-        }),
       getSkill: (_reference, uri) =>
         Effect.succeed(Option.fromNullishOr((behaviour.skills ?? []).find((skill) => skill.uri === uri))),
       toolSummaries: () => readFromCatalog(behaviour.catalog ?? (behaviour.tools ?? []).map(stubTool)),
@@ -239,7 +219,7 @@ const stubIntegrations = (behaviour: StubBehaviour) => {
     },
     whenPresent("blobs", behaviour.blobs)
   )
-  return { calls, catalogReads, removed, forgotten, renamed, polls, integrationServices }
+  return { calls, catalogReads, removed, forgotten, renamed, integrationServices }
 }
 
 export const setup = Effect.fnUntraced(function* (
@@ -251,7 +231,6 @@ export const setup = Effect.fnUntraced(function* (
     /** Grant the tool on the delegation template instead of sebastian's connection. */
     readonly template?: boolean
     readonly oauthStart?: OAuthSessions["start"]
-    readonly reviewer?: ApprovalReviewer["Service"]
     readonly errorCapture?: GatewayHandlerOptions["errorCapture"]
     /** Store methods that behave differently from the real ones, such as a write that fails. */
     readonly storeOverrides?: Partial<GatewayStore>
@@ -290,7 +269,6 @@ export const setup = Effect.fnUntraced(function* (
     store,
     integrationServices: stub.integrationServices,
     retentionDays: 30,
-    ...whenPresent("reviewer", options.reviewer),
     ...whenPresent("errorCapture", options.errorCapture),
     ...whenPresent("maxBodyBytes", options.maxBodyBytes),
     oauth: { ...idleOAuthSessions, ...whenPresent("start", options.oauthStart) },
@@ -341,8 +319,7 @@ export const setup = Effect.fnUntraced(function* (
     profileToolReads,
     removed: stub.removed,
     forgotten: stub.forgotten,
-    renamed: stub.renamed,
-    polls: stub.polls
+    renamed: stub.renamed
   }
 })
 

@@ -1,7 +1,6 @@
 import { Schema } from "effect"
 import { AuthMethod } from "./integration.ts"
 import { Connection } from "./connection.ts"
-import { EventType } from "./mcp-events.ts"
 import { SkillEntry } from "./resource.ts"
 import { ToolSummary } from "./tool.ts"
 import { ConnectionName, ConnectionOwner, IntegrationSlug } from "./vocabulary.ts"
@@ -18,9 +17,7 @@ export const IntegrationOverview = Schema.Struct({
   savedOAuthClients: Schema.Array(Schema.Struct({ template: Schema.String, clientId: Schema.String })),
   connections: Schema.Array(Connection),
   /** The organisation's tools, and one copy of each tool that several people's connections of one name hold. */
-  tools: Schema.Array(ToolSummary),
-  /** The event types (MCP Events) its connections' servers listed when their tools were captured. */
-  eventTypes: Schema.Array(EventType)
+  tools: Schema.Array(ToolSummary)
 })
 export type IntegrationOverview = typeof IntegrationOverview.Type
 

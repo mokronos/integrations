@@ -6,16 +6,12 @@ import type { GatewayStore, GatewayStoreError } from "./store/index.ts"
 
 const blobRetention = Duration.days(7)
 
-export const defaultExecutionLease = Duration.hours(1)
+/** How long an approved call may run before it counts as interrupted. */
+const executionLease = Duration.hours(1)
 
 export const interruptedExecutionMessage =
   "outcome unknown: the execution was interrupted before it recorded a result, and was not run again. " +
   "Check the target before calling it again."
-
-export interface MaintenanceOptions {
-  /** How long an approved call may run before it counts as interrupted; an hour when absent. */
-  readonly executionLease?: Duration.Input
-}
 
 /** How long the outcome of a call made with an idempotency key answers its repeats. */
 const invocationKeyRetention = Duration.days(30)
@@ -57,11 +53,10 @@ const settleInterrupted = Effect.fn("Maintenance.settleInterrupted")(function* (
 export const runMaintenance = Effect.fn("Maintenance.run")(function* (
   store: GatewayStore,
   blobs: BlobStore["Service"],
-  cutoff?: Date,
-  options: MaintenanceOptions = {}
+  cutoff?: Date
 ): Effect.fn.Return<MaintenanceResult, GatewayStoreError | StorageError, CryptoServices> {
   const at = cutoff ?? new Date(yield* Clock.currentTimeMillis)
-  const lease = Duration.toMillis(Duration.fromInputUnsafe(options.executionLease ?? defaultExecutionLease))
+  const lease = Duration.toMillis(executionLease)
   // Every minute, and nearly always for nothing: one span with the counts, not one per step and statement.
   const swept = yield* Effect.gen(function* () {
     return {
@@ -90,12 +85,10 @@ export const runMaintenance = Effect.fn("Maintenance.run")(function* (
 export const maintenanceLoop = <E, R>(
   store: GatewayStore,
   blobs: BlobStore["Service"],
-  options: MaintenanceOptions & {
-    readonly afterSweep: Effect.Effect<void, E, R>
-  }
+  afterSweep: Effect.Effect<void, E, R>
 ): Effect.Effect<never, never, R | CryptoServices> =>
-  runMaintenance(store, blobs, undefined, options).pipe(
-    Effect.andThen(options.afterSweep),
+  runMaintenance(store, blobs).pipe(
+    Effect.andThen(afterSweep),
     Effect.catchCause((cause) =>
       Effect.logWarning("gateway maintenance sweep failed", cause).pipe(
         Effect.annotateLogs({ operation: "Maintenance.sweep" })

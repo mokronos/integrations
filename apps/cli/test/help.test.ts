@@ -50,7 +50,6 @@ describe("i and ii CLI help", () => {
       "connections",
       "disconnect",
       "execute",
-      "validate",
       "approval",
       "login",
       "logout"

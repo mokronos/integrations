@@ -11,7 +11,6 @@ import {
   IntegrationSearchKind,
   IntegrationSearchResponse,
   IntegrationSlug,
-  IntegrationValidationReport,
   IntegrationOverview,
   PositiveInt,
   PositiveIntFromString,
@@ -51,11 +50,6 @@ const OAuthStartBody = Schema.Struct({
   clientId: Schema.optional(Schema.String),
   clientSecret: Schema.optional(Schema.String),
   timeoutSeconds: Schema.optional(Schema.Number)
-})
-
-const ValidateBody = Schema.Struct({
-  node: Schema.Json,
-  live: Schema.optional(Schema.Boolean)
 })
 
 /** The gateway as an OAuth client, for authorization servers that take a client ID metadata document as the client id. */
@@ -115,12 +109,6 @@ export const ProvisioningGroup = HttpApiGroup.make("provisioning")
       },
       success: IntegrationSearchResponse,
       error: IntegrationError.members
-    }).annotate(RequiredAccess, "provisioning")
-  )
-  .add(
-    HttpApiEndpoint.post("validate", "/v1/validate", {
-      payload: ValidateBody,
-      success: IntegrationValidationReport
     }).annotate(RequiredAccess, "provisioning")
   )
   .add(

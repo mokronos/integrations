@@ -18,7 +18,6 @@ import { capture } from "../observability.ts"
 import { awaitProfileApproval, invokeDependencies } from "../operations.ts"
 import { listProfileResources, profileConnections, readProfileResource } from "../resources.ts"
 import { listProfileSkills } from "../skills.ts"
-import { listProfileEventTypes, pollProfileEvents } from "../event-types.ts"
 import { withAppSession } from "../app-sessions.ts"
 
 export const DelegatedLayer = HttpApiBuilder.group(GatewayApi, "delegated", (handlers) =>
@@ -96,19 +95,6 @@ export const DelegatedLayer = HttpApiBuilder.group(GatewayApi, "delegated", (han
         Effect.gen(function* () {
           const caller = yield* requireProfileCaller
           return { skills: yield* listProfileSkills(yield* profileConnections(caller)) }
-        })
-      )
-      .handle("listEventTypes", () =>
-        Effect.gen(function* () {
-          const caller = yield* requireProfileCaller
-          return { eventTypes: yield* listProfileEventTypes(yield* profileConnections(caller)) }
-        })
-      )
-      .handle("pollEvents", (request) =>
-        Effect.gen(function* () {
-          const caller = yield* requireProfileCaller
-          const { alias, ...poll } = request.payload
-          return yield* pollProfileEvents(yield* profileConnections(caller), alias, poll)
         })
       )
       .handle("blob", (request) =>

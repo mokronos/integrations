@@ -23,7 +23,7 @@ export const ApprovalNotification = Schema.Struct({
 export type ApprovalNotification = typeof ApprovalNotification.Type
 
 /**
- * A call stopped waiting. Like `approval.pending` it carries what a reviewer
+ * A call stopped waiting. Like `approval.pending` it carries what a person
  * needs to find the call, never its arguments or result; read those through
  * the API with a credential that may see them.
  */

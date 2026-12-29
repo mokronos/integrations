@@ -1,12 +1,6 @@
 import { Clock, Duration, Effect, Fiber, FiberMap, Option } from "effect"
 import { connectionAddress, InvalidInput, OAuthReconnectRequired, whenPresent } from "@integragents/contracts"
-import type {
-  ConnectionName,
-  ConnectionOwner,
-  EventType,
-  EventTypeDescriptor,
-  IntegrationSlug
-} from "@integragents/contracts"
+import type { ConnectionName, ConnectionOwner, IntegrationSlug } from "@integragents/contracts"
 import { findAuthMethod } from "../catalog/auth-methods.ts"
 import { captureMcpTools, captureOpenApiTools } from "../catalog/capture.ts"
 import { AuthTemplateSlug, gatewayOAuthClientSlug } from "../catalog/ids.ts"
@@ -47,26 +41,6 @@ const toolListFreshness = (ttlMs: Option.Option<number>): number =>
 
 /** A server that could not be asked for its tools is left alone for this long. */
 const refreshRetry = Duration.minutes(5)
-
-/** What a connection's server listed as event types, once per name, as the catalog keeps them. */
-const catalogEventTypes = (
-  reference: ConnectionReference,
-  listed: ReadonlyArray<EventTypeDescriptor>,
-  capturedAt: number
-): ReadonlyArray<EventType> => {
-  const byName = new Map<string, EventType>()
-  for (const descriptor of listed) {
-    if (byName.has(descriptor.name)) continue
-    byName.set(descriptor.name, {
-      ...descriptor,
-      owner: reference.owner,
-      integration: reference.integration,
-      connection: reference.name,
-      capturedAt
-    })
-  }
-  return [...byName.values()]
-}
 
 export const connectionMethods = (access: ConnectionAccess, toolLists: ToolLists) =>
   Effect.gen(function* () {
@@ -111,16 +85,10 @@ export const connectionMethods = (access: ConnectionAccess, toolLists: ToolLists
       const tools = yield* captureMcpTools(target, listing.tools, capturedAt)
       return {
         tools,
-        store: Effect.gen(function* () {
-          yield* toolLists.replace(reference, tools)
-          if (Option.isSome(listing.eventTypes)) {
-            yield* store.replaceEventTypes(
-              reference,
-              catalogEventTypes(reference, listing.eventTypes.value, capturedAt)
-            )
-          }
-          yield* store.scheduleToolRefresh(reference, capturedAt + toolListFreshness(listing.ttlMs))
-        })
+        store: Effect.andThen(
+          toolLists.replace(reference, tools),
+          store.scheduleToolRefresh(reference, capturedAt + toolListFreshness(listing.ttlMs))
+        )
       }
     })
 
@@ -156,12 +124,6 @@ export const connectionMethods = (access: ConnectionAccess, toolLists: ToolLists
 
     const createConnection = Effect.fn("Integrations.createConnection")(function* (options: CreateConnectionOptions) {
       const integration = yield* requireIntegration(options.integration)
-      if (integration.kind === "host") {
-        return yield* new InvalidInput({
-          field: "integration",
-          problem: `${integration.slug} is run by its host, which registers its connection itself`
-        })
-      }
       const method = findAuthMethod(integration.authMethods, options.template)
       if (Option.isNone(method)) {
         return yield* new InvalidInput({
@@ -200,15 +162,6 @@ export const connectionMethods = (access: ConnectionAccess, toolLists: ToolLists
     const refreshConnection = Effect.fn("Integrations.refreshConnection")(function* (reference: ConnectionReference) {
       const integration = yield* requireIntegration(reference.integration)
       const connection = yield* requireConnection(reference)
-      // A host integration's tools come from its registration, not from a server to ask.
-      if (integration.kind === "host") {
-        const registered = yield* store.listTools({
-          integration: reference.integration,
-          owner: reference.owner,
-          connection: reference.name
-        })
-        return registered.map(toTool)
-      }
       const captured = yield* captureConnection(
         integration,
         connection,

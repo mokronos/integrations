@@ -1,15 +1,12 @@
 import { Duration, Effect, Option, Schema, Stream } from "effect"
 import type { HttpClient } from "effect/http"
 import {
-  Alias,
-  aliasForConnection,
   connectionRefOf,
   IntegrationSlug,
   InvalidInput,
   NotFound,
   onlyAccount,
   privateAccount,
-  ToolName,
   userOwner,
   whenPresent,
   whenPresentMap,
@@ -20,25 +17,16 @@ import type {
   ConnectionName,
   ConnectionOwner,
   IntegrationError,
-  IntegrationValidationFinding,
-  Json,
   PendingApproval,
   Profile,
   ProfileId,
   SubjectId,
   TenantId
 } from "@integragents/contracts"
-import {
-  AuthTemplateSlug,
-  Integrations,
-  provisionIntegration,
-  validateIntegrationNode
-} from "@integragents/integrations"
+import { AuthTemplateSlug, Integrations, provisionIntegration } from "@integragents/integrations"
 import type { IntegrationServices, StorageError } from "@integragents/integrations"
 import {
   approvalLink,
-  boundToolAddress,
-  coreInvokeDependencies,
   deliverDueApprovalNotifications,
   GatewayEvents,
   GatewayStoreService,
@@ -96,7 +84,10 @@ export const invokeDependencies: Effect.Effect<
   const store = yield* GatewayStoreService
   const config = yield* GatewayConfig
   const background = yield* BackgroundScope
-  return yield* coreInvokeDependencies({
+  return {
+    store,
+    integrations: yield* Integrations,
+    oauth: yield* OAuthFlowSessions,
     argumentRetentionDays: config.retentionDays,
     approvalUrlOf: (approvalId) => approvalLink(config.dashboardUrl?.(), approvalId),
     onApprovalCreated: () =>
@@ -106,7 +97,7 @@ export const invokeDependencies: Effect.Effect<
           ...whenPresent("dashboardUrl", config.dashboardUrl?.())
         })
       ).pipe(Effect.catchCause(undeclaredFailure), Effect.forkIn(background), Effect.asVoid)
-  })
+  }
 })
 
 type AuthMethodChoice = { readonly id: string; readonly template: string; readonly kind: string }
@@ -342,84 +333,6 @@ export const removeConnectionByName = Effect.fn("Gateway.removeConnection")(func
   )
   yield* capture(store.removeProfileConnection(tenantId, connectionRefOf(match.owner, match.integration, match.name)))
   return { removed: true as const, owner, integration, connection: match.name }
-})
-
-const GatewayNodeSource = Schema.Struct({
-  source: Schema.Struct({
-    kind: Schema.Literal("gateway"),
-    alias: Schema.String,
-    tool: Schema.String
-  })
-})
-
-const validateGatewayNode = Effect.fn("Gateway.validateGatewayNode")(function* (
-  profileId: ProfileId | undefined,
-  source: { readonly alias: string; readonly tool: string },
-  live: boolean
-) {
-  const store = yield* GatewayStoreService
-  const integrations = yield* Integrations
-  const findings: Array<IntegrationValidationFinding> = []
-  const aliasIsWellFormed = Schema.is(Alias)(source.alias)
-  findings.push(
-    aliasIsWellFormed
-      ? { severity: "info", check: "structural", message: "Gateway integration reference is valid" }
-      : {
-          severity: "error",
-          check: "structural",
-          message: `Alias "${source.alias}" must be lowercase letters, digits, hyphens and underscores`
-        }
-  )
-
-  if (aliasIsWellFormed && live) {
-    const profileTools = profileId === undefined ? [] : yield* capture(store.listProfileTools(profileId))
-    const accessTool = profileTools.find(
-      (tool) => tool.tool === source.tool && aliasForConnection(tool.connection) === source.alias
-    )
-    if (profileId === undefined) {
-      findings.push({
-        severity: "error",
-        check: "authorization",
-        message: "Gateway aliases belong to a profile; validate this node with i and one of the profile's keys"
-      })
-    } else if (accessTool === undefined) {
-      findings.push({
-        severity: "error",
-        check: "authorization",
-        message: `${source.alias}.${source.tool} is not authorized for this key`
-      })
-    } else {
-      findings.push({
-        severity: "info",
-        check: "authorization",
-        message: `${source.alias}.${source.tool} resolves to ${accessTool.connection.integration}/${accessTool.connection.name}`
-      })
-      const address = boundToolAddress(accessTool.connection, ToolName.make(source.tool))
-      const tools = yield* capture(integrations.toolSummaries())
-      findings.push(
-        tools.some((candidate) => candidate.address === address)
-          ? { severity: "info", check: "catalog", message: `${source.tool} is available` }
-          : {
-              severity: "error",
-              check: "catalog",
-              message: `${source.tool} is bound but no longer in the catalog: ${address}`
-            }
-      )
-    }
-  }
-
-  return { ok: !findings.some((finding) => finding.severity === "error"), findings }
-})
-
-export const validateReference = Effect.fn("Gateway.validate")(function* (
-  profileId: ProfileId | undefined,
-  node: Json,
-  live: boolean
-) {
-  if (Schema.is(GatewayNodeSource)(node)) {
-    return yield* validateGatewayNode(profileId, node.source, live)
-  }
-  return yield* capture(validateIntegrationNode(node, { live }))
 })
 
 /** A frozen call as its proposer may read it; other profiles' approvals do not exist for this one. */

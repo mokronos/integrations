@@ -21,8 +21,7 @@ import {
   removeConnectionByName,
   requireIntegration,
   requireSlug,
-  startOAuthConnection,
-  validateReference
+  startOAuthConnection
 } from "../operations.ts"
 
 const requireProvisioner = Effect.all({ tenantId: requireTenant, profileId: callerProfileId, subject: callerSubject })
@@ -93,11 +92,6 @@ export const ProvisioningLayer = HttpApiBuilder.group(GatewayApi, "provisioning"
             whenPresent("registryUrl", config.registryUrl)
           )
         )
-      )
-      .handle("validate", (request) =>
-        Effect.gen(function* () {
-          return yield* validateReference(yield* callerProfileId, request.payload.node, request.payload.live ?? true)
-        })
       )
       .handle("listConnections", () =>
         Effect.gen(function* () {

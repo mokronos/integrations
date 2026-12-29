@@ -3,8 +3,8 @@ import { Schema } from "effect"
 import { AuthMethod, Integration, McpProbe } from "./integration.ts"
 import { ToolSummary } from "./tool.ts"
 
-/** Where an integration's tools come from: an MCP server, an OpenAPI document, or the embedding host itself. */
-export const IntegrationKind = Schema.Literals(["mcp", "openapi", "host"])
+/** Where an integration's tools come from: an MCP server or an OpenAPI document. */
+export const IntegrationKind = Schema.Literals(["mcp", "openapi"])
 export type IntegrationKind = typeof IntegrationKind.Type
 
 export const EndpointClassification = Schema.Union([
@@ -38,37 +38,3 @@ export interface DiscoverIntegrationsOptions {
   readonly slug?: string
   readonly name?: string
 }
-
-export const IntegrationNodeSource = Schema.Union([
-  Schema.Struct({
-    kind: Schema.Literal("tool"),
-    address: Schema.String,
-    integration: Schema.optionalKey(Schema.Never),
-    tool: Schema.optionalKey(Schema.Never)
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("tool"),
-    integration: Schema.String,
-    tool: Schema.String,
-    address: Schema.optionalKey(Schema.Never)
-  })
-])
-export type IntegrationNodeSource = typeof IntegrationNodeSource.Type
-
-export const IntegrationNodeConfig = Schema.Struct({
-  source: IntegrationNodeSource
-})
-export type IntegrationNodeConfig = typeof IntegrationNodeConfig.Type
-
-export const IntegrationValidationFinding = Schema.Struct({
-  severity: Schema.Literals(["error", "warning", "info"]),
-  check: Schema.String,
-  message: Schema.String
-})
-export type IntegrationValidationFinding = typeof IntegrationValidationFinding.Type
-
-export const IntegrationValidationReport = Schema.Struct({
-  ok: Schema.Boolean,
-  findings: Schema.Array(IntegrationValidationFinding)
-})
-export type IntegrationValidationReport = typeof IntegrationValidationReport.Type

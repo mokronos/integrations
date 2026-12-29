@@ -1,10 +1,9 @@
-import { Context, Effect, Layer, Option } from "effect"
-import type { Duration } from "effect"
+import { Context, Effect, Layer } from "effect"
 import { HttpClient } from "effect/http"
 import { SqlClient } from "effect/sql"
 import { webCryptoLayer, whenPresent } from "@integragents/contracts"
 import { BlobStore, CatalogStore, integrationLayer, Integrations } from "@integragents/integrations"
-import type { Egress, HostTools, IntegrationServices, StorageError } from "@integragents/integrations"
+import type { Egress, IntegrationServices, StorageError } from "@integragents/integrations"
 import { deliverDueApprovalNotifications } from "./approvals/webhooks.ts"
 import { applyToolsChange, includeConnectionTools, pruneProfileTools } from "./profiles.ts"
 import { ConnectionName, IntegrationSlug, userOwner } from "./domain.ts"
@@ -15,9 +14,6 @@ import type { OAuthSessions } from "./connection-oauth/sessions.ts"
 import type { LocalAuthorizer, OAuthOperations } from "./connection-oauth/flows.ts"
 import { GatewayEvents, publishingIntegrations, publishingStore } from "./events.ts"
 import { notifyingDecisions } from "./approvals/decided.ts"
-import { ApprovalReviewer } from "./approvals/reviewer.ts"
-import type { InvokeDependencies } from "./invocation/invoke.ts"
-import type { OnApprovalDecided } from "./approvals/decided.ts"
 import { GatewayStoreError, GatewayStoreService } from "./store/index.ts"
 
 export class OAuthFlowSessions extends Context.Service<OAuthFlowSessions, OAuthSessions>()(
@@ -39,21 +35,8 @@ export interface GatewayCoreOptions {
   readonly clientMetadataDocument?: boolean
   /** Completes OAuth on a host-owned loopback listener when there is no public URL. */
   readonly authorizeLocally?: LocalAuthorizer
-  /** Bring the tables up to date on start. Off when the host runs the migrations itself. */
-  readonly migrate?: boolean
   /** Sweep expired approvals and deliver notifications on a timer. Off when the host schedules it. */
   readonly maintenance?: boolean
-  /** Runs the tools of integrations the host registers with `registerHostIntegration`. */
-  readonly hostTools?: HostTools["Service"]
-  /** How long an approved call may run before maintenance settles it as interrupted; an hour when absent. */
-  readonly executionLease?: Duration.Input
-  /** Told of every decided call, however it was decided. See `OnApprovalDecided`. */
-  readonly onApprovalDecided?: OnApprovalDecided
-  /**
-   * Judges new calls that ask before a human is notified; provided as the
-   * `ApprovalReviewer` service, which the HTTP and MCP surfaces consult.
-   */
-  readonly reviewer?: ApprovalReviewer["Service"]
   /**
    * Names this build of the host, different for every build whose code differs. OpenAPI tools it compiled are kept
    * until another build starts; without it every start compiles them again.
@@ -110,7 +93,7 @@ const oauthSessionsLayer = (
   )
 
 /** The integration host, telling profiles and listening apps when a connection's tools change. */
-const integrationsLayer = (options: Pick<GatewayCoreOptions, "encryption" | "blobs" | "hostTools" | "build">) =>
+const integrationsLayer = (options: Pick<GatewayCoreOptions, "encryption" | "blobs" | "build">) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const events = yield* GatewayEvents
@@ -118,7 +101,6 @@ const integrationsLayer = (options: Pick<GatewayCoreOptions, "encryption" | "blo
       return integrationLayer({
         encryption: options.encryption,
         blobs: options.blobs,
-        ...whenPresent("hostTools", options.hostTools),
         ...whenPresent("build", options.build),
         onToolsChanged: (change) =>
           applyToolsChange(store, change).pipe(
@@ -132,10 +114,9 @@ const integrationsLayer = (options: Pick<GatewayCoreOptions, "encryption" | "blo
 /**
  * Every write the store and the integration host commit is announced on the
  * gateway's event bus. Every decided call sends its `approval.decided`
- * notifications right away, rather than at the next maintenance sweep, and
- * reaches the host's hook.
+ * notifications right away, rather than at the next maintenance sweep.
  */
-const publishing = (options: Pick<GatewayCoreOptions, "publicUrlOf" | "onApprovalDecided">) =>
+const publishing = (options: Pick<GatewayCoreOptions, "publicUrlOf">) =>
   Layer.effectContext(
     Effect.gen(function* () {
       const events = yield* GatewayEvents
@@ -151,9 +132,7 @@ const publishing = (options: Pick<GatewayCoreOptions, "publicUrlOf" | "onApprova
         Effect.provideService(HttpClient.HttpClient, Context.get(raw, HttpClient.HttpClient)),
         Effect.catchCause((cause) => Effect.logWarning("approval.decided delivery failed", cause))
       )
-      const store = notifyingDecisions(published, (decided) =>
-        Effect.andThen(Effect.forkIn(deliver, scope), options.onApprovalDecided?.(decided) ?? Effect.void)
-      )
+      const store = notifyingDecisions(published, Effect.asVoid(Effect.forkIn(deliver, scope)))
       return raw.pipe(
         Context.add(GatewayStoreService, store),
         Context.add(Integrations, publishingIntegrations(Context.get(raw, Integrations), events)),
@@ -180,7 +159,7 @@ const reconcileOnStart: Layer.Layer<
 )
 
 const maintenanceLayer = (
-  options: Pick<GatewayCoreOptions, "publicUrlOf" | "executionLease">
+  options: Pick<GatewayCoreOptions, "publicUrlOf">
 ): Layer.Layer<never, never, GatewayStoreService | BlobStore | HttpClient.HttpClient> =>
   Layer.effectDiscard(
     Effect.gen(function* () {
@@ -188,34 +167,16 @@ const maintenanceLayer = (
       const blobs = yield* BlobStore
       const publicUrlOf = options.publicUrlOf
       yield* Effect.forkScoped(
-        maintenanceLoop(store, blobs, {
-          ...whenPresent("executionLease", options.executionLease),
-          afterSweep: Effect.suspend(() =>
+        maintenanceLoop(
+          store,
+          blobs,
+          Effect.suspend(() =>
             deliverDueApprovalNotifications({ store, ...whenPresent("dashboardUrl", publicUrlOf?.()) })
           )
-        }).pipe(Effect.provide(webCryptoLayer))
+        ).pipe(Effect.provide(webCryptoLayer))
       )
     })
   )
-
-/**
- * What `invokeAsProfile` needs, read from the services `gatewayCoreLayer`
- * provides, including the reviewer it was given. A host passes the rest of
- * `InvokeDependencies` here rather than assembling the whole by hand.
- */
-export const coreInvokeDependencies = (
-  options: Omit<InvokeDependencies, "store" | "integrations" | "oauth" | "reviewer"> = {}
-): Effect.Effect<InvokeDependencies, never, GatewayStoreService | Integrations | OAuthFlowSessions> =>
-  Effect.gen(function* () {
-    const reviewer = yield* Effect.serviceOption(ApprovalReviewer)
-    return {
-      ...options,
-      store: yield* GatewayStoreService,
-      integrations: yield* Integrations,
-      oauth: yield* OAuthFlowSessions,
-      ...whenPresent("reviewer", Option.getOrUndefined(reviewer))
-    }
-  })
 
 /**
  * Everything the gateway is, short of a transport: the store, the integration
@@ -233,10 +194,7 @@ export const gatewayCoreLayer = (
     Layer.provide(
       integrationsLayer(options).pipe(
         Layer.provideMerge(
-          Layer.mergeAll(
-            GatewayStoreService.layer({ encryption: options.encryption, ...whenPresent("migrate", options.migrate) }),
-            GatewayEvents.layer
-          )
+          Layer.mergeAll(GatewayStoreService.layer({ encryption: options.encryption }), GatewayEvents.layer)
         )
       )
     )
@@ -244,7 +202,6 @@ export const gatewayCoreLayer = (
   return Layer.mergeAll(
     oauthSessionsLayer(options),
     reconcileOnStart,
-    options.maintenance === false ? Layer.empty : maintenanceLayer(options),
-    options.reviewer === undefined ? Layer.empty : Layer.succeed(ApprovalReviewer, options.reviewer)
+    options.maintenance === false ? Layer.empty : maintenanceLayer(options)
   ).pipe(Layer.provideMerge(base))
 }

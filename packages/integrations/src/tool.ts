@@ -43,10 +43,7 @@ export const HttpCall = Schema.Struct({
 })
 export type HttpCall = typeof HttpCall.Type
 
-/** A tool the embedding host runs itself; `handler` is what its executor dispatches on. */
-const HostCall = Schema.Struct({ kind: Schema.Literal("host"), handler: Schema.String })
-
-export const ToolCall = Schema.Union([McpCall, HttpCall, HostCall])
+export const ToolCall = Schema.Union([McpCall, HttpCall])
 export type ToolCall = typeof ToolCall.Type
 
 export const Tool = Schema.Struct({

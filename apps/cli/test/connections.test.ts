@@ -35,8 +35,7 @@ const integrations = connections.map((entry) => ({
   authMethods: [],
   savedOAuthClients: [],
   connections: [entry],
-  tools: [],
-  eventTypes: []
+  tools: []
 }))
 
 /** A gateway whose connection to one service has to be authorized again. */

@@ -17,7 +17,6 @@ import { createEncryption } from "./storage/encryption.ts"
 import type { Encryption } from "./storage/encryption.ts"
 import { applyMigrations } from "./storage/migrate.ts"
 import { integrationMigrations } from "./storage/migrations.gen.ts"
-import { HostTools } from "./host-tools.ts"
 import { Integrations } from "./integrations.ts"
 import { ToolsListener } from "./integrations/tool-lists.ts"
 import type { ToolsChange } from "./integrations/tool-lists.ts"
@@ -64,8 +63,6 @@ export const applyIntegrationMigrations = (sql: SqlClient.SqlClient) => applyMig
 export interface IntegrationLayerOptions {
   readonly encryption: Encryption
   readonly blobs: Layer.Layer<BlobStore, never, SqlClient.SqlClient>
-  /** Runs the tools of host integrations; without it they fail when called. */
-  readonly hostTools?: HostTools["Service"]
   /** Names this build of the host. Tools it compiled are kept until another build starts; without it, only until the next start. */
   readonly build?: string
   /** Told of every change to a connection's tools, before whoever caused it goes on. */
@@ -87,7 +84,6 @@ export const integrationLayer = (
         Database.layer,
         CredentialStore.sqlLayer(options.encryption),
         Layer.succeed(CatalogBuild, options.build),
-        options.hostTools === undefined ? Layer.empty : HostTools.layer(options.hostTools),
         options.onToolsChanged === undefined ? Layer.empty : Layer.succeed(ToolsListener, options.onToolsChanged)
       )
     )

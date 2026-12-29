@@ -39,13 +39,6 @@
       "development": "./test/fixtures.ts",
       "bun": "./test/fixtures.ts",
       "workerd": "./test/fixtures.ts"
-    },
-    "./schema": {
-      "development": "./src/db/schema.ts",
-      "bun": "./src/db/schema.ts",
-      "workerd": "./src/db/schema.ts",
-      "types": "./dist/db/schema.d.ts",
-      "default": "./dist/db/schema.js"
     }
   },
   "scripts": {

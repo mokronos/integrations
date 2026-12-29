@@ -7,7 +7,7 @@ import { findAuthMethod } from "../catalog/auth-methods.ts"
 import { OAuthClientSlug } from "../catalog/ids.ts"
 import { CatalogStore } from "../catalog/store.ts"
 import type { ConnectionRecord, ConnectionReference, IntegrationRecord } from "../catalog/store.ts"
-import type { EventsRefused, InvocationError, McpError, OAuthError, SpecError, StorageError } from "../errors.ts"
+import type { InvocationError, McpError, OAuthError, SpecError, StorageError } from "../errors.ts"
 import type { McpCredential, McpServer } from "../mcp/client.ts"
 import { OAuthFlows } from "../oauth/flows.ts"
 import type { ResolvedCredential } from "../openapi/invoke.ts"
@@ -19,7 +19,6 @@ export type IntegrationFailure =
   | InvalidInput
   | SpecError
   | McpError
-  | EventsRefused
   | OAuthError
   | ToolCallFailed
   | ToolGone

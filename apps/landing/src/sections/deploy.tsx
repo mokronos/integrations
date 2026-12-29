@@ -7,13 +7,13 @@ export function Deploy() {
       <div className="mx-auto max-w-6xl px-6">
         <p className="text-center text-sm font-medium tracking-widest text-orange-400/90 uppercase">Run it your way</p>
         <h2 className="mx-auto mt-4 max-w-xl text-center text-3xl font-semibold tracking-tight text-balance">
-          Your machine, your server, your process
+          Your machine or your server
         </h2>
         <p className="mx-auto mt-3 max-w-xl text-center text-neutral-400">
           The gateway holds your credentials, so it runs where you do. Start local; move to a server when more than one
           machine needs it.
         </p>
-        <div className="mt-10 grid grid-cols-1 gap-3 lg:grid-cols-3">
+        <div className="mt-10 grid grid-cols-1 gap-3 lg:grid-cols-2">
           {DEPLOYMENTS.map((deployment) => (
             <div
               key={deployment.title}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Clock, Deferred, Effect, Fiber, Layer, Option } from "effect"
 import { TestClock } from "effect/testing"
-import type { EventTypeDescriptor, Json } from "@integragents/contracts"
+import type { Json } from "@integragents/contracts"
 import { CatalogStore } from "../src/catalog/store.ts"
 import {
   CredentialStore,
@@ -65,7 +65,6 @@ const stubMcp = (
         era: "legacy",
         instructions: options.instructions?.() ?? "A notebook.",
         ttlMs: Option.none(),
-        eventTypes: Option.some([{ name: "note.added", description: "A note was added", delivery: ["poll"] }]),
         tools: [
           {
             name: "search_notes",
@@ -103,8 +102,6 @@ const rejectingMcp: Layer.Layer<McpClient> = Layer.effect(
   Effect.map(Effect.service(McpClient).pipe(Effect.provide(stubMcp())), (stub) => ({
     ...stub,
     callTool: (server: { readonly endpoint: string }) =>
-      Effect.fail(new McpError({ endpoint: server.endpoint, reason: "unauthorized", detail: "401" })),
-    pollEvents: (server: { readonly endpoint: string }) =>
       Effect.fail(new McpError({ endpoint: server.endpoint, reason: "unauthorized", detail: "401" })),
     readResource: (server: { readonly endpoint: string }) =>
       Effect.fail(new McpError({ endpoint: server.endpoint, reason: "unauthorized", detail: "401" }))
@@ -239,17 +236,12 @@ describe("the catalog", () => {
         }).pipe(Effect.provide(testIntegrations(rejectingMcp)))
       return Effect.gen(function* () {
         const call = yield* rejected(primary, (host, tool) => host.execute(tool, {}))
-        // Events go through the same credential path, refresh and all, as tool calls.
         const secondary = ConnectionName.make("secondary")
-        const poll = yield* rejected(secondary, (host) =>
-          host.pollEvents({ owner: "org", integration: notes, name: secondary }, { name: "note.added" })
-        )
-        const tertiary = ConnectionName.make("tertiary")
-        const read = yield* rejected(tertiary, (host) =>
-          host.readResource({ owner: "org", integration: notes, name: tertiary }, "note://1")
+        const read = yield* rejected(secondary, (host) =>
+          host.readResource({ owner: "org", integration: notes, name: secondary }, "note://1")
         )
         const expected = { failure: "OAuthReconnectRequired", status: "reauthorization_required" }
-        expect({ call, poll, read }).toEqual({ call: expected, poll: expected, read: expected })
+        expect({ call, read }).toEqual({ call: expected, read: expected })
       })
     }
   )
@@ -280,16 +272,15 @@ describe("the catalog", () => {
     }).pipe(Effect.provide(testIntegrations()))
   )
 
-  it.effect("takes a connection's tools and event types with it when the integration goes", () =>
+  it.effect("takes the connections and their tools with it when the integration goes", () =>
     Effect.gen(function* () {
       const host = yield* Integrations
       yield* install()
-      const captured = yield* host.listEventTypes({ integration: notes })
+      const captured = yield* host.toolSummaries({ integration: notes })
       yield* host.removeIntegration(notes)
-      const remaining = yield* host.listConnections()
-      expect(captured.map((type) => type.name)).toEqual(["note.added"])
-      expect(remaining).toEqual([])
-      expect(yield* host.listEventTypes({ integration: notes })).toEqual([])
+      expect(captured).toHaveLength(2)
+      expect(yield* host.listConnections()).toEqual([])
+      expect(yield* host.toolSummaries({ integration: notes })).toEqual([])
     }).pipe(Effect.provide(testIntegrations()))
   )
 
@@ -497,7 +488,6 @@ describe("tools", () => {
           era: "legacy",
           instructions: "",
           ttlMs: Option.none(),
-          eventTypes: Option.none(),
           tools: shrunk ? [search] : [search, write]
         })
     })
@@ -512,37 +502,26 @@ describe("tools", () => {
     }).pipe(Effect.provide(testIntegrations(shrinking)))
   })
 
-  it.effect("asks a server for its tools and event types again when its stale list is used, and not before", () => {
+  it.effect("asks a server for its tools again when its stale list is used, and not before", () => {
     let grown = false
     let listings = 0
-    const created: EventTypeDescriptor = {
-      name: "ticket.created",
-      description: "A ticket was opened",
-      delivery: ["poll"]
-    }
-    const closed: EventTypeDescriptor = { name: "ticket.closed", description: "", delivery: ["webhook", "poll"] }
     const search = { name: "search_notes", description: "", annotations: { readOnlyHint: true } }
     const archive = { name: "archive_note", description: "", annotations: { readOnlyHint: false } }
     const growing = Layer.mock(McpClient)({
       listTools: () =>
-        Effect.succeed({
-          era: "modern",
-          instructions: "",
-          ttlMs: Option.some(10 * 60 * 1000),
-          // The second listing's events/list failed: what the catalog holds stays.
-          eventTypes: grown
-            ? Option.some([created, closed, created])
-            : ++listings === 2
-              ? Option.none()
-              : Option.some([created]),
-          tools: grown ? [search, archive] : [search]
+        Effect.sync(() => {
+          listings += 1
+          return {
+            era: "modern" as const,
+            instructions: "",
+            ttlMs: Option.some(10 * 60 * 1000),
+            tools: grown ? [search, archive] : [search]
+          }
         })
     })
     return Effect.gen(function* () {
       const host = yield* Integrations
       yield* install()
-      const eventNames = () =>
-        Effect.map(host.listEventTypes({ integration: notes }), (types) => types.map((type) => type.name))
       const refresh = host.refreshStaleTools([{ owner: "org", integration: notes, name: primary }], "3 seconds")
       yield* TestClock.adjust("9 minutes")
       yield* refresh
@@ -551,20 +530,11 @@ describe("tools", () => {
       expect(listings).toBe(1)
       yield* refresh
       expect(listings).toBe(2)
-      expect(yield* eventNames()).toEqual(["ticket.created"])
       grown = true
       yield* TestClock.adjust("11 minutes")
       yield* refresh
       const tools = yield* host.toolSummaries({ integration: notes })
       expect(tools.map((tool) => String(tool.name))).toEqual(["archive_note", "search_notes"])
-      expect(yield* eventNames()).toEqual(["ticket.closed", "ticket.created"])
-      const [closedType] = yield* host.listEventTypes({ integration: notes, connection: primary })
-      expect(closedType).toMatchObject({
-        owner: "org",
-        integration: notes,
-        connection: primary,
-        delivery: ["webhook", "poll"]
-      })
     }).pipe(Effect.provide(testIntegrations(growing)))
   })
 
@@ -576,7 +546,6 @@ describe("tools", () => {
           era: "modern",
           instructions: "",
           ttlMs: Option.none(),
-          eventTypes: Option.none(),
           tools: [{ name: renamed ? "SearchNotes" : "search_notes", description: "" }]
         }),
       callTool: (_server, _credential, { name: tool }) =>
@@ -911,7 +880,6 @@ describe("tools", () => {
           era: "legacy",
           instructions: "",
           ttlMs: Option.none(),
-          eventTypes: Option.none(),
           tools: [{ name: "search_notes", description: "Search the notebook.", annotations: { readOnlyHint: true } }]
         }),
       callTool: () =>

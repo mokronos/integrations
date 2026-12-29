@@ -12,8 +12,7 @@ export const toIntegration = (record: IntegrationRecord): Integration => ({
   description: record.description,
   kind: record.kind,
   canRemove: true,
-  // The host re-registers its own integrations; there is nothing to refresh from.
-  canRefresh: record.kind !== "host",
+  canRefresh: true,
   authMethods: record.authMethods,
   ...whenPresent("displayUrl", record.displayUrl ?? record.endpoint ?? record.specSource)
 })

@@ -68,10 +68,7 @@ const pendingApproval = Effect.fn("Approvals.pending")(function* (
 
 export const denyApproval = Effect.fn("Approvals.deny")(function* (
   store: ApprovalStore & AuditStore & ProfileStore & SealedStateStore,
-  input: typeof ApprovalDecision.Type & {
-    /** Why, told to the caller and kept on the approval. */
-    readonly reason?: string
-  }
+  input: typeof ApprovalDecision.Type
 ) {
   yield* pendingApproval(store, input)
   const settled = yield* store.settleApproval({
@@ -80,7 +77,7 @@ export const denyApproval = Effect.fn("Approvals.deny")(function* (
     decidedBy: input.decidedBy,
     status: "denied",
     result: null,
-    error: input.reason ?? null
+    error: null
   })
   if (!settled) return yield* new ApprovalConflict({ approval: input.id, state: "decided" })
   const approval = yield* store.getApproval(input.tenantId, input.id)
@@ -119,8 +116,6 @@ export const approveApproval = Effect.fn("Approvals.approve")(function* (
   input: typeof ApprovalDecision.Type & {
     /** Runs instead of the frozen arguments, once they pass the tool's input schema. Both are kept. */
     readonly arguments?: Json
-    /** Why, recorded with the decision in the audit trail. */
-    readonly reason?: string
   },
   approval: Extract<AuditApproval, "approved" | "approved_always"> = "approved",
   /** The caller, when it waits for this decision. Otherwise what the tool asks is kept until the caller collects it. */
@@ -157,10 +152,7 @@ export const approveApproval = Effect.fn("Approvals.approve")(function* (
     })
     if (!claimed) return yield* new ApprovalConflict({ approval: id, state: "decided" })
     const message =
-      decidedBy === null
-        ? null
-        : `approved by ${decidedBy}${edited === undefined ? "" : " with edited arguments"}` +
-          (input.reason === undefined ? "" : `: ${input.reason}`)
+      decidedBy === null ? null : `approved by ${decidedBy}${edited === undefined ? "" : " with edited arguments"}`
     const outcome = yield* executeAuthorized(
       dependencies,
       authorization,
@@ -170,8 +162,7 @@ export const approveApproval = Effect.fn("Approvals.approve")(function* (
         approved: { approval, message },
         approvalId: id,
         relay: waiting?.relay ?? true,
-        ...whenPresent("calledWith", edited === undefined ? undefined : frozen.arguments),
-        ...whenPresent("idempotencyKey", frozen.idempotencyKey)
+        ...whenPresent("calledWith", edited === undefined ? undefined : frozen.arguments)
       }
     )
     const saving = savingOutcome(authorization.profileTool.tool, outcome)

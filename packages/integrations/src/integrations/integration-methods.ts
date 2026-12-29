@@ -1,18 +1,14 @@
 import { Clock, Effect, Option } from "effect"
-import { InvalidInput, onlyAccount, whenPresent } from "@integragents/contracts"
+import { whenPresent } from "@integragents/contracts"
 import type { IntegrationSlug, McpProbe } from "@integragents/contracts"
 import { mcpAuthMethods, openApiAuthMethods } from "../catalog/auth-methods.ts"
-import { captureHostTools } from "../catalog/capture.ts"
-import { AuthTemplateSlug } from "../catalog/ids.ts"
 import { CatalogStore } from "../catalog/store.ts"
 import type { ConnectionReference } from "../catalog/store.ts"
 import type { StorageError } from "../errors.ts"
-import type { HostIntegrationDefinition } from "../host-tools.ts"
 import { SpecCache } from "../openapi/cache.ts"
 import { resolveServer } from "../openapi/compile.ts"
 import { CredentialStore, oauthClientCredentialKey } from "../storage/credentials.ts"
-import type { ToolLists } from "./tool-lists.ts"
-import { toIntegration, toTool } from "./views.ts"
+import { toIntegration } from "./views.ts"
 
 export interface AddMcpOptions {
   readonly endpoint: string
@@ -27,11 +23,8 @@ export interface AddOpenApiOptions {
   readonly name?: string
 }
 
-const hostAuthMethod = { id: "none", label: "Run by the host", kind: "none", template: "none" } as const
-
 export const integrationMethods = (
-  removeConnection: (reference: ConnectionReference) => Effect.Effect<void, StorageError>,
-  toolLists: ToolLists
+  removeConnection: (reference: ConnectionReference) => Effect.Effect<void, StorageError>
 ) =>
   Effect.gen(function* () {
     const store = yield* CatalogStore
@@ -72,51 +65,6 @@ export const integrationMethods = (
       return options.slug
     })
 
-    const registerHostIntegration = Effect.fn("Integrations.registerHostIntegration")(function* (
-      definition: HostIntegrationDefinition
-    ) {
-      const names = definition.tools.map((tool) => tool.name)
-      const repeated = names.filter((name, index) => names.indexOf(name) !== index)
-      if (repeated.length > 0) {
-        return yield* new InvalidInput({
-          field: "tools",
-          problem: `${definition.slug} names ${[...new Set(repeated)].join(", ")} more than once`
-        })
-      }
-      const existing = yield* store.findIntegration(definition.slug)
-      if (Option.isSome(existing) && existing.value.kind !== "host") {
-        return yield* new InvalidInput({
-          field: "slug",
-          problem: `${definition.slug} is already an ${existing.value.kind} integration`
-        })
-      }
-      const now = yield* Clock.currentTimeMillis
-      const name = definition.connection ?? onlyAccount
-      yield* store.putIntegration({
-        slug: definition.slug,
-        name: definition.name,
-        description: definition.description ?? "",
-        kind: "host",
-        authMethods: [hostAuthMethod],
-        createdAt: now
-      })
-      yield* store.putConnection({
-        owner: "org",
-        integration: definition.slug,
-        name,
-        template: AuthTemplateSlug.make(hostAuthMethod.template),
-        provider: "host",
-        createdAt: now
-      })
-      const captured = yield* captureHostTools(
-        { owner: "org", integration: definition.slug, connection: name },
-        definition.tools,
-        now
-      )
-      yield* toolLists.replace({ owner: "org", integration: definition.slug, name }, captured)
-      return captured.map(toTool)
-    })
-
     const removeIntegration = Effect.fn("Integrations.removeIntegration")(function* (slug: IntegrationSlug) {
       const connections = yield* store.listConnections({ integration: slug })
       yield* Effect.forEach(connections, (connection) =>
@@ -148,7 +96,6 @@ export const integrationMethods = (
       addMcp,
       addOpenApi,
       renameIntegration: store.renameIntegration,
-      removeIntegration,
-      registerHostIntegration
+      removeIntegration
     }
   })

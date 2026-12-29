@@ -6,8 +6,6 @@ import { AuthTemplateSlug, OAuthClientSlug, OAuthState } from "./ids.ts"
 import {
   AuthMethod,
   ConnectionName,
-  EventDeliveryMode,
-  EventType,
   IntegrationKind,
   IntegrationSlug,
   ConnectionOwner,
@@ -252,30 +250,6 @@ const makeListingDecoder = () => {
   }
 }
 
-const decodeDelivery = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.NonEmptyArray(EventDeliveryMode)))
-
-const decodeEventTypeRow = Effect.fnUntraced(function* (row: SqlRow) {
-  const label = `${text(row, "integration")}/${text(row, "connection")} event ${text(row, "name")}`
-  const malformed = (column: string) => (cause: Schema.SchemaError) =>
-    new StorageError({ message: `Malformed ${column} for ${label}`, cause })
-  const delivery = yield* decodeDelivery(text(row, "delivery")).pipe(Effect.mapError(malformed("delivery")))
-  const inputSchema = yield* parsedColumn(row, "input_schema", label)
-  const payloadSchema = yield* parsedColumn(row, "payload_schema", label)
-  const meta = yield* parsedColumn(row, "meta", label)
-  return yield* Schema.decodeUnknownEffect(EventType)({
-    owner: text(row, "owner"),
-    integration: text(row, "integration"),
-    connection: text(row, "connection"),
-    name: text(row, "name"),
-    description: text(row, "description"),
-    delivery,
-    ...whenPresent("inputSchema", inputSchema),
-    ...whenPresent("payloadSchema", payloadSchema),
-    ...whenPresent("meta", meta),
-    capturedAt: row["captured_at"]
-  }).pipe(Effect.mapError(malformed("row")))
-})
-
 const decodeOAuthFlowRow = Effect.fnUntraced(function* (row: SqlRow) {
   const scopes = yield* decodeStrings(text(row, "scopes"), "scopes")
   return yield* Schema.decodeUnknownEffect(OAuthFlowRecord)({
@@ -387,13 +361,6 @@ export class CatalogStore extends Context.Service<
       tools: ReadonlyArray<IntegrationTool>
     ) => Effect.Effect<void, StorageError>
 
-    /** The event types (MCP Events) connections' servers listed when their tools were last captured. */
-    readonly listEventTypes: (filter?: ToolFilter) => Effect.Effect<ReadonlyArray<EventType>, StorageError>
-    readonly replaceEventTypes: (
-      connection: ConnectionReference,
-      eventTypes: ReadonlyArray<EventType>
-    ) => Effect.Effect<void, StorageError>
-
     readonly findSpecDocument: (source: string) => Effect.Effect<Option.Option<string>, StorageError>
     readonly putSpecDocument: (source: string, content: string) => Effect.Effect<void, StorageError>
     readonly removeSpecDocument: (source: string) => Effect.Effect<void, StorageError>
@@ -488,7 +455,6 @@ export class CatalogStore extends Context.Service<
         batch([
           { sql: "DELETE FROM tool WHERE integration = ?", params: [slug] },
           { sql: "DELETE FROM output_definition WHERE integration = ?", params: [slug] },
-          { sql: "DELETE FROM event_type WHERE integration = ?", params: [slug] },
           { sql: "DELETE FROM connection WHERE integration = ?", params: [slug] },
           { sql: "DELETE FROM oauth_client WHERE integration = ?", params: [slug] },
           { sql: "DELETE FROM integration WHERE slug = ?", params: [slug] }
@@ -544,10 +510,6 @@ export class CatalogStore extends Context.Service<
           },
           {
             sql: "DELETE FROM output_definition WHERE owner = ? AND integration = ? AND connection = ?",
-            params: [reference.owner, reference.integration, reference.name]
-          },
-          {
-            sql: "DELETE FROM event_type WHERE owner = ? AND integration = ? AND connection = ?",
             params: [reference.owner, reference.integration, reference.name]
           },
           {
@@ -778,41 +740,6 @@ export class CatalogStore extends Context.Service<
         return yield* Effect.forEach(rows, decodeToolRow)
       })
 
-      const listEventTypes = Effect.fn("CatalogStore.listEventTypes")(function* (filter: ToolFilter = {}) {
-        const { where, params } = whereCaptured(filter)
-        const rows = yield* database.query({
-          sql: `SELECT * FROM event_type${where} ORDER BY integration, owner, connection, name`,
-          params
-        })
-        return yield* Effect.forEach(rows, decodeEventTypeRow)
-      })
-
-      const replaceEventTypes = Effect.fn("CatalogStore.replaceEventTypes")(
-        (connection: ConnectionReference, eventTypes: ReadonlyArray<EventType>) =>
-          batch([
-            {
-              sql: "DELETE FROM event_type WHERE owner = ? AND integration = ? AND connection = ?",
-              params: [connection.owner, connection.integration, connection.name]
-            },
-            ...insertStatements(
-              `event_type (integration, owner, connection, name, description, delivery,
-                           input_schema, payload_schema, meta, captured_at)`,
-              eventTypes.map((eventType) => [
-                connection.integration,
-                connection.owner,
-                connection.name,
-                eventType.name,
-                eventType.description,
-                JSON.stringify(eventType.delivery),
-                nullable(eventType.inputSchema === undefined ? undefined : JSON.stringify(eventType.inputSchema)),
-                nullable(eventType.payloadSchema === undefined ? undefined : JSON.stringify(eventType.payloadSchema)),
-                nullable(eventType.meta === undefined ? undefined : JSON.stringify(eventType.meta)),
-                eventType.capturedAt
-              ])
-            )
-          ])
-      )
-
       const findTools = Effect.fn("CatalogStore.findTools")(function* (addresses: ReadonlyArray<ToolAddress>) {
         const rows = yield* database.query({
           sql: "SELECT * FROM tool WHERE address IN (SELECT value FROM json_each(?))",
@@ -928,8 +855,6 @@ export class CatalogStore extends Context.Service<
         findTool,
         findTools,
         replaceTools,
-        listEventTypes,
-        replaceEventTypes,
         findSpecDocument,
         putSpecDocument,
         removeSpecDocument

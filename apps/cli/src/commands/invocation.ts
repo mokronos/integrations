@@ -29,7 +29,6 @@ import {
 import type { OpenQuestion } from "../questions.ts"
 import { nextPage, Paging } from "../pages.ts"
 import { gatewayTask } from "../tasks.ts"
-import type { GatewayTask } from "../tasks.ts"
 import { verboseFlag } from "./listing.ts"
 
 export const outFlag = () =>
@@ -270,48 +269,3 @@ export const answerCommand = Command.make(
       { out, verbose }
     ).pipe(Effect.tap(() => forgetQuestion(id)))
 ).pipe(Command.withDescription("Finish a call that asked your user something, with what they said"))
-
-export const validateCommand = (runGateway: GatewayTask) =>
-  Command.make(
-    "validate",
-    {
-      config: Argument.String("json-or-tool-address").pipe(Argument.optional),
-      file: Flag.String("file").pipe(Flag.optional),
-      structural: Flag.Boolean("structural").pipe(
-        Flag.withDefault(false),
-        Flag.withDescription("Check the shape only, without checking what resolves")
-      ),
-      verbose: verboseFlag()
-    },
-    ({ config, file, structural, verbose }) =>
-      runGateway((client) =>
-        Effect.gen(function* () {
-          const configText = Option.getOrUndefined(config)
-          const filePath = Option.getOrUndefined(file)
-          if ((configText === undefined) === (filePath === undefined)) {
-            return yield* cliError("Provide exactly one of a JSON config or --file")
-          }
-          const node = configText?.startsWith("tools.")
-            ? { source: { kind: "tool", address: configText } }
-            : yield* readJsonArgument(configText, filePath)
-          return yield* (yield* HttpApiClient.endpoint(AgentApi, {
-            ...client,
-            group: "provisioning",
-            endpoint: "validate"
-          }))({
-            payload: {
-              node,
-              live: !structural
-            }
-          })
-        })
-      ).pipe(
-        Effect.flatMap((report) =>
-          writeStdoutLine(jsonOutput(report, verbose)).pipe(
-            Effect.flatMap(() =>
-              report["ok"] === true ? Effect.void : Effect.fail(cliError("Integration validation failed"))
-            )
-          )
-        )
-      )
-  ).pipe(Command.withDescription("Validate an integration alias, tool address, or node config"))

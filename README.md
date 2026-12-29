@@ -42,8 +42,6 @@ directly with `i`.
   current session.
 - **Self-hosted.** Run the Docker image or the same binary on a server to share
   one gateway across machines or a team. See [Self-hosting](#self-hosting).
-- **Embedded.** Run the gateway core in-process on your application's own
-  database. See [Embedding](#embedding).
 
 `apps/host-cloudflare/` also runs the gateway on Cloudflare Workers. It is
 experimental: the local and self-hosted paths are the ones to rely on.
@@ -174,7 +172,6 @@ trust.
 | `apps/ts/`                | `@integragents/client`: what `i` does, for scripts an agent writes                           |
 | `apps/web/`               | Browser control plane                                                                        |
 | `apps/host-cloudflare/`   | Experimental Cloudflare host: a Worker and a SQLite Durable Object, provisioned with Alchemy |
-| `apps/platform-demo/`     | An application embedding the gateway core in-process, on its own database                    |
 
 `packages/` holds the libraries the gateway is built from; `apps/` holds what
 runs against it or hosts it.
@@ -247,8 +244,12 @@ The packages are published to npm under the `@integragents` scope:
 they are installed as a set.
 
 ```bash
-bun add @integragents/gateway-core
+bun add @integragents/client
 ```
+
+`gateway-core` is the library the gateway is built from: the store, the
+connections, and the decision, approval and audit path that `gateway-api` puts
+behind HTTP and MCP.
 
 Nightlies are published under the `nightly` dist-tag and never become `latest`,
 so `bun add @integragents/client@nightly` is the only way to reach
@@ -256,108 +257,34 @@ one. Every release also attaches the packed tarballs and their checksums to the
 GitHub release, which is what to read when a published version has to be
 audited or mirrored.
 
-## Embedding
+## Retries and approvals
 
-An application that owns its process and database does not need the HTTP
-API to reach the gateway. `gatewayCoreLayer` from
-`@integragents/gateway-core` provides the store, the integration
-host, and OAuth sessions as Effect services on whatever `SqlClient` the
-application supplies. From there `listEffectiveTools` returns an agent's tools
-with schemas and `invokeAsProfile` executes under the same decision, approval,
-and audit path the `/v1/execute` route uses. The core and the host export
-their Drizzle schemas under `./schema`, so the application's migration
-pipeline can carry the gateway's tables; pass `migrate: false` and the gateway
-trusts the tables are there. `apps/platform-demo/` is the smallest working
-example.
-
-The packages to embed are `@integragents/contracts`,
-`@integragents/integrations` and `@integragents/gateway-core`. They
-run on Node or Bun and declare `effect`, `@effect/sql-libsql`, `drizzle-orm`
-and `@libsql/client` as peer dependencies, so the application holds the one
-copy of each. Pass `publicUrlOf` and serve `GET /v1/oauth/callback` yourself;
-without a public URL, OAuth needs the loopback authorizer that only the Bun
-host in `@integragents/gateway-api` provides.
-
-### Hosts that run agents durably
-
-An application that runs agents on a durable harness, re-running a tool call
-after a crash, pausing while an approval is pending, and resuming days later,
-uses these parts of the embedding API. All of them come from
-`@integragents/gateway-core` unless noted.
-
-- **Idempotency keys.** `invokeAsProfile(dependencies, { ..., idempotencyKey })`
-  (and `idempotencyKey` on `POST /v1/execute`, `i execute --idempotency-key`)
-  names one call across its retries. The gateway keeps its outcome per tenant,
-  profile and key: a repeat gets the stored outcome, or the same pending
-  approval and then its decision, and never runs again. A repeat that names
-  another tool or other arguments is refused as `invalid`. A keyed call gets
-  its own approval, so two deliberate identical calls stay distinct; calls
-  without a key are still deduplicated by their arguments. A key whose first
-  call never recorded an outcome answers `failed` rather than running again.
-- **Hearing about decisions.** `gatewayCoreLayer({ onApprovalDecided })` is told
-  of every call that stops waiting, however it was decided: approved in the
-  dashboard, over the API or in an MCP client, saved as always approve, denied,
-  expired, cancelled with its profile, decided by a reviewer, or settled after
-  an interrupted execution. It carries the tenant, profile, approval id, status,
-  who decided, and the outcome a caller would collect. Profiles' webhook
-  destinations get the same moment as a signed `approval.decided` event. The
-  event bus and `/v1/events` name the approval ids that changed. The hook runs
-  after the decision is stored, so a host that must not miss one also reads
-  `store.listApprovals` when it starts.
-- **Interrupted executions.** An approved call whose execution outlives
-  `executionLease` (an hour by default) without recording a result is settled
-  by maintenance as failed with an unknown outcome. It is never run again.
+- **Idempotency keys.** `idempotencyKey` on `POST /v1/execute`, or
+  `i execute --idempotency-key`, names one call across its retries. The gateway
+  keeps its outcome per tenant, profile and key: a repeat gets the stored
+  outcome, or the same pending approval and then its decision, and never runs
+  again. A repeat that names another tool or other arguments is refused as
+  `invalid`. A keyed call gets its own approval, so two deliberate identical
+  calls stay distinct; calls without a key are still deduplicated by their
+  arguments. A key whose first call never recorded an outcome answers `failed`
+  rather than running again.
+- **Hearing about decisions.** A profile's webhook destinations get a signed
+  `approval.decided` event for every call that stops waiting, however it was
+  decided, and `/v1/events` names the approvals that changed.
+- **Interrupted executions.** An approved call that runs for more than an hour
+  without recording a result is settled by maintenance as failed with an unknown
+  outcome. It is never run again.
 - **Approval expiry and subjects per profile.** A profile's
   `approvalExpiryMinutes` sets how long its calls wait; `null` waits until
-  someone decides. `subjects: "any" | SubjectId[]` limits whom it may act for:
-  keys are issued and logins approved only for those, and a call for anyone
-  else is denied and audited.
-- **Host tools.** `registerHostIntegration({ store, integrations, definition })`
-  catalogs tools the host runs itself (name, description, input schema,
-  `readOnly`/`destructive`/`idempotent` hints, a `handler`), on one org
-  connection that holds no credential. `gatewayCoreLayer({ hostTools })` takes
-  the executor (`HostTools` from `@integragents/integrations`), which receives the
-  handler, arguments, and the call's tenant, profile, subject, approval and
-  idempotency key. Profiles, decisions, approvals and audit treat them like
-  any other tool.
-- **A reviewer.** The `ApprovalReviewer` service, passed to `gatewayCoreLayer`
-  (where `coreInvokeDependencies()` picks it up), as `reviewer` in
-  `InvokeDependencies`, or to the HTTP handler, is asked
-  about every new call that asks: `approve` runs it at once, `deny` refuses it,
-  both recorded as decided by `reviewer:<name>`; `escalate`, or a failing
-  reviewer, leaves it to a human.
-- **Editing before approving.** `approveApproval(dependencies, { tenantId, id,
-  decidedBy, arguments })` (and `POST /v1/approvals/:id/approve` with
-  `{ "arguments": … }`, `ii approve --arguments`) runs replacement arguments
+  someone decides. `subjects` limits whom it may act for: keys are issued and
+  logins approved only for those, and a call for anyone else is denied and
+  audited.
+- **Editing before approving.** `POST /v1/approvals/:id/approve` with
+  `{ "arguments": … }`, or `ii approve --arguments`, runs replacement arguments
   once they pass the tool's input schema; the approval keeps both.
-- **Tool hints.** `listEffectiveTools` reports `readOnly`, `destructive` and
-  `idempotent` for each tool, from MCP annotations, the HTTP method of an
-  OpenAPI operation, or a host tool's definition. Read-only tools default to
-  running without asking.
-
-```ts
-const core = gatewayCoreLayer({
-  encryption,
-  blobs: BlobStore.sqlLayer,
-  migrate: false,
-  hostTools: { execute: (call) => runInSandbox(call.handler, call.arguments, call.context.subject) },
-  reviewer: { name: "policy", review: (request) => judge(request) },
-  onApprovalDecided: (decided) => resumeAgentWaitingOn(decided.approvalId, decided.outcome)
-})
-
-// A program running on `core`; the dependencies carry the reviewer given above.
-const invoke = Effect.gen(function* () {
-  return yield* invokeAsProfile(yield* coreInvokeDependencies(), {
-    profile,
-    origin,
-    alias,
-    tool,
-    arguments: input,
-    subject,
-    idempotencyKey: IdempotencyKey.make(`${runId}/${callId}`)
-  })
-})
-```
+- **Tool hints.** Each tool is marked read-only, destructive or idempotent from
+  its MCP annotations or the HTTP method of its OpenAPI operation. Read-only
+  tools default to running without asking.
 
 ## Delegated access
 
@@ -374,9 +301,7 @@ login through `i login` or an MCP client belongs to whoever approved it. An API
 key belongs to the person who issued it, or to the subject it was issued for
 (`POST /v1/profiles/:id/keys` with `subject`), which an administrator mirrors
 from the application's own users through `POST /v1/subjects`; `"subject": null`
-issues one for nobody. A credential for nobody sees shared accounts alone. An
-embedding host that identifies its users itself passes the subject to
-`invokeAsProfile`.
+issues one for nobody. A credential for nobody sees shared accounts alone.
 
 In the HTTP API, the owner of a shared account reads `org` and that of a
 personal one `user:<subject>`.
@@ -403,9 +328,6 @@ developer SDK:
   way. It speaks only the versioned HTTP API and holds no integration logic.
 - `ii` is the operator's superset of `i`: dashboard actions, login and account
   commands, and the local gateway's lifecycle.
-
-An application that wants the gateway inside its own process embeds
-`gateway-core` instead; see [Embedding](#embedding).
 
 MCP clients connect to the Streamable HTTP endpoint at `/mcp` and send their
 gateway API key as a bearer token, or authorize through MCP OAuth and pick a

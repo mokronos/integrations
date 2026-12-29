@@ -13,16 +13,8 @@ import { Clock, Context, Data, Duration, Effect, Exit, Option, Predicate, Schema
 import { McpError } from "../errors.ts"
 import { gatewayUserAgent } from "../egress/egress.ts"
 import { hostOf, refusedDestination, transportCode } from "../unreachable.ts"
-import {
-  asJson,
-  gatewayVersion,
-  mcpAppMimeType,
-  mcpAppsExtension,
-  mcpEventsExtension,
-  whenPresent,
-  whenTrue
-} from "@integragents/contracts"
-import type { Json, McpEra, UpstreamFailure } from "@integragents/contracts"
+import { gatewayVersion, mcpAppMimeType, mcpAppsExtension, whenPresent, whenTrue } from "@integragents/contracts"
+import type { McpEra, UpstreamFailure } from "@integragents/contracts"
 import { legacyElicitationAnswer } from "./unrelayable-input.ts"
 import { tracedFetch } from "@integragents/observability"
 
@@ -141,13 +133,6 @@ const sessionFetch =
     return new Response(text, { status: response.status, statusText: response.statusText, headers: response.headers })
   }
 
-/** A JSON-RPC error the server answered with. */
-interface RpcRefusal {
-  readonly code: number
-  readonly message: string
-  readonly data: Option.Option<Json>
-}
-
 export class SessionFailure extends Data.TaggedError("SessionFailure")<{
   readonly reason: UpstreamFailure
   readonly detail: string
@@ -158,7 +143,8 @@ export class SessionFailure extends Data.TaggedError("SessionFailure")<{
   readonly diagnostic: Option.Option<string>
   /** What an `insufficient_scope` challenge said the call needs. */
   readonly requiredScopes: ReadonlyArray<string>
-  readonly rpc: Option.Option<RpcRefusal>
+  /** The code of the JSON-RPC error the server answered with. */
+  readonly rpcCode: Option.Option<number>
 }> {}
 
 export const failure = (
@@ -169,7 +155,7 @@ export const failure = (
     readonly refusal?: string
     readonly diagnostic?: Option.Option<string>
     readonly requiredScopes?: ReadonlyArray<string>
-    readonly rpc?: RpcRefusal
+    readonly rpcCode?: number
   } = {}
 ) =>
   new SessionFailure({
@@ -179,7 +165,7 @@ export const failure = (
     refusal: Option.fromNullishOr(fields.refusal),
     diagnostic: fields.diagnostic ?? Option.none(),
     requiredScopes: fields.requiredScopes ?? [],
-    rpc: Option.fromNullishOr(fields.rpc)
+    rpcCode: Option.fromNullishOr(fields.rpcCode)
   })
 
 const rateLimited = (headers: globalThis.Headers): boolean => {
@@ -249,11 +235,7 @@ const classify =
         `the server refused it (JSON-RPC ${cause.code})${said.length === 0 ? "" : `: ${excerpt(said)}`}`,
         {
           refusal: said.length === 0 ? `The server refused the call (JSON-RPC ${cause.code})` : excerpt(said),
-          rpc: {
-            code: cause.code,
-            message: excerpt(said),
-            data: cause.data === undefined ? Option.none() : Option.some(asJson(cause.data))
-          }
+          rpcCode: cause.code
         }
       )
     }
@@ -356,8 +338,7 @@ const openSession = (
           capabilities: {
             elicitation: { form: {}, url: {} },
             // The gateway relays App views to the hosts that render them, so a server that lists its UI tools only for such clients lists them.
-            // Events: the gateway polls and subscribes webhooks for the application embedding it.
-            extensions: { [mcpAppsExtension]: { mimeTypes: [mcpAppMimeType] }, [mcpEventsExtension]: {} }
+            extensions: { [mcpAppsExtension]: { mimeTypes: [mcpAppMimeType] } }
           },
           inputRequired: { autoFulfill: false },
           versionNegotiation: { mode: kind === "sse" ? "legacy" : negotiation(server.era) }

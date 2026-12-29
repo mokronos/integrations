@@ -1,4 +1,4 @@
-import { Bell, Boxes, Braces, KeyRound, Laptop, Lock, Plug, Server, ShieldCheck, Terminal, Users } from "lucide-react"
+import { Bell, Braces, KeyRound, Laptop, Lock, Plug, Server, ShieldCheck, Terminal, Users } from "lucide-react"
 
 export const REPO = "https://github.com/mokronos/integrations"
 export const INSTALL = "curl -fsSL https://raw.githubusercontent.com/mokronos/integrations/main/install.sh | sh"
@@ -133,12 +133,6 @@ export const DEPLOYMENTS: ReadonlyArray<Deployment> = [
     body: "The same binary on a server you control, behind TLS. Every machine and teammate shares one catalog, one set of credentials, one audit trail.",
     command: "ii serve --host 0.0.0.0",
     icon: Server
-  },
-  {
-    title: "Embedded",
-    body: "Run gateway-core in-process on your application's own database, with the same policy, approval, and audit path.",
-    command: "bun add @integragents/gateway-core",
-    icon: Boxes
   }
 ]
 
@@ -176,7 +170,7 @@ export const FEATURES: ReadonlyArray<Feature> = [
   },
   {
     title: "Local first, yours to host",
-    body: "Runs as a service on your machine by default. Self-host it for a team, or embed gateway-core in-process on your own database.",
+    body: "Runs as a service on your machine by default. Self-host it to share one gateway across a team.",
     icon: Server
   }
 ]

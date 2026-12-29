@@ -5,41 +5,6 @@ import { generateApiKey, newProfileId, TenantId } from "./gateway.ts"
 import { JsonBody, connection, setup, profileWithKey, sendEmailOn } from "./http-support.ts"
 
 describe("provisioning surface", () => {
-  it.effect("validates a node that addresses a gateway tool", () =>
-    Effect.gen(function* () {
-      const { call } = yield* setup({
-        capabilities: ["provision_connections", "administer_gateway"],
-        tools: [{ address: "tools.gmail.user:sebastian.work.sendEmail", name: "sendEmail" }]
-      })
-
-      const report = yield* call("POST", "/v1/validate", {
-        body: { node: { source: { kind: "gateway", alias: "user__sebastian__gmail__work", tool: "sendEmail" } } }
-      })
-
-      expect(report.status).toBe(200)
-      expect(report.body["ok"]).toBe(true)
-      const checks = Schema.decodeUnknownSync(Schema.Array(Schema.Struct({ check: Schema.String })))(
-        report.body["findings"]
-      ).map((finding) => finding.check)
-      expect(checks).toEqual(["structural", "authorization", "catalog"])
-    }).pipe(Effect.provide(testServices))
-  )
-
-  it.effect("reports an alias this key does not hold", () =>
-    Effect.gen(function* () {
-      const { call } = yield* setup({ capabilities: ["provision_connections", "administer_gateway"] })
-
-      const report = yield* call("POST", "/v1/validate", {
-        body: {
-          node: { source: { kind: "gateway", alias: "user__sebastian__gmail__work", tool: "deleteEverything" } }
-        }
-      })
-
-      expect(report.body["ok"]).toBe(false)
-      expect(JSON.stringify(report.body)).toContain("not authorized")
-    }).pipe(Effect.provide(testServices))
-  )
-
   it.effect("removes only the connection of exactly the name it was asked for", () =>
     Effect.gen(function* () {
       const { call, removed } = yield* setup({

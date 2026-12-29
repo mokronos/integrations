@@ -87,8 +87,6 @@ const queriesOn = (sql: SqlClient.SqlClient, encryption: Encryption): StoreQueri
 
 export interface GatewayStoreOptions {
   readonly encryption: Encryption
-  /** Whether opening the store brings the tables up to date. Off when the host owns migrations. */
-  readonly migrate?: boolean
 }
 
 const bootstrapDefaultTenant = Effect.fn("GatewayStore.bootstrap")(function* (sql: SqlClient.SqlClient) {
@@ -110,10 +108,8 @@ export class StoreSql extends Context.Service<StoreSql, StoreQueries>()("@integr
         "open",
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
-          if (options.migrate !== false) {
-            yield* applyIntegrationMigrations(sql)
-            yield* applyGatewayMigrations(sql)
-          }
+          yield* applyIntegrationMigrations(sql)
+          yield* applyGatewayMigrations(sql)
           yield* bootstrapDefaultTenant(sql)
           return queriesOn(sql, options.encryption)
         })

@@ -275,37 +275,6 @@ describe("gateway approval settlement", () => {
     }).pipe(Effect.provide(testServices))
   )
 
-  it.effect("a reviewer the host provides decides a call on /v1/execute before a human is asked", () =>
-    Effect.gen(function* () {
-      const { call, calls } = yield* setup({
-        decision: "require_approval",
-        reviewer: {
-          name: "policy-bot",
-          review: (request) =>
-            Effect.succeed(
-              JSON.stringify(request.approval.arguments).includes("everyone")
-                ? { verdict: "deny" as const, reason: "no mass mail" }
-                : { verdict: "approve" as const }
-            )
-        }
-      })
-      const send = (to: string) =>
-        call("POST", "/v1/execute", {
-          body: { alias: "user__sebastian__gmail__work", tool: "sendEmail", arguments: { to } }
-        })
-
-      const denied = yield* send("everyone@b.c")
-      const approved = yield* send("a@b.c")
-
-      expect([denied.status, String(denied.body["reason"])]).toEqual([
-        403,
-        expect.stringContaining("denied by reviewer:policy-bot: no mass mail")
-      ])
-      expect([approved.status, approved.body["status"]]).toEqual([200, "succeeded"])
-      expect(calls.map((entry) => entry.input)).toEqual([{ to: "a@b.c" }])
-    }).pipe(Effect.provide(testServices))
-  )
-
   it.effect("an approver may run the call with edited arguments the tool's schema accepts", () =>
     Effect.gen(function* () {
       const { call, calls } = yield* setup({ decision: "require_approval" })
