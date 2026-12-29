@@ -9,20 +9,31 @@
     }
   ],
   "rules": {
+    "no-restricted-properties": [
+      "error",
+      {
+        "object": "vi",
+        "property": "mock",
+        "message": "Replace the dependency through its service or interface instead of mocking its module."
+      },
+      {
+        "object": "vi",
+        "property": "doMock",
+        "message": "Replace the dependency through its service or interface instead of mocking its module."
+      },
+      { "object": "Reflect", "property": "get", "message": "Read the property by its name, or parse the input." },
+      { "object": "Reflect", "property": "apply", "message": "Call the function directly." }
+    ],
     "anti-slop/no-chained-type-assertions": "error",
     "anti-slop/no-conditional-empty-object-spread": "error",
     "anti-slop/no-known-value-widening": "error",
-    "anti-slop/no-module-mocking": "error",
     "anti-slop/no-object-parameters": "error",
-    "anti-slop/no-reflect-apply": "error",
-    "anti-slop/no-reflect-get": "error",
     "anti-slop/no-runtime-typeof": "error",
     "anti-slop/no-shape-in-symbol-names": "error",
     "anti-slop/no-unknown-parameters": "error",
     "anti-slop/no-unknown-returns": "error",
     "anti-slop/no-unknown-type-aliases": "error",
     "anti-slop/no-unsafe-dictionary-type": "error",
-    "anti-slop/no-widen-then-assert": "error",
     "anti-slop/require-safety-comment-for-type-assertion": "error",
     "anti-slop-effect/no-service-constructor-imports": "error"
   }
