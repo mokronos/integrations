@@ -206,6 +206,8 @@ const RegisteredClient = Schema.Struct({
 export type AuthorizingServer = oauth.AuthorizationServer & { readonly authorization_endpoint: string }
 
 interface Challenge {
+  /** Whether the endpoint turned a request without a credential away. */
+  readonly refused: boolean
   readonly resourceMetadata: URL | undefined
   readonly scopes: ReadonlyArray<string> | undefined
 }
@@ -371,11 +373,12 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
         )
     ).pipe(Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => Effect.succeed(Option.none<Response>()) }))
 
-  const noChallenge: Challenge = { resourceMetadata: undefined, scopes: undefined }
+  const noChallenge: Challenge = { refused: false, resourceMetadata: undefined, scopes: undefined }
   const challengeOf = (response: Response): Challenge => {
     if (response.status !== 401 && response.status !== 403) return noChallenge
     const params = extractWWWAuthenticateParams(response)
     return {
+      refused: response.status === 401,
       resourceMetadata: params.resourceMetadataUrl,
       scopes: params.scope?.split(" ").filter((scope) => scope.length > 0)
     }
@@ -466,7 +469,8 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
           )
         : yield* Fiber.join(getting)
       const fromGet = Option.match(get, { onNone: () => noChallenge, onSome: challengeOf })
-      return fromGet.resourceMetadata === undefined && post.challenge.scopes !== undefined ? post.challenge : fromGet
+      const named = fromGet.resourceMetadata === undefined && post.challenge.scopes !== undefined
+      return { ...(named ? post.challenge : fromGet), refused: post.challenge.refused || fromGet.refused }
     }).pipe(Effect.scoped)
 
   /** Metadata a server fails to answer for now says nothing about whether it publishes any. */
@@ -609,6 +613,21 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
       })
     }).pipe(Effect.scoped)
 
+  /** Whether the site has the `/authorize` MCP 2025-03-26 gives a server without metadata: it turns an empty request down. */
+  const takesAuthorizations = (endpoint: URL) =>
+    Effect.map(
+      headersOnly(new URL("/authorize", endpoint), { method: "GET" }),
+      Option.exists(({ status }) => status >= 400 && ![401, 403, 404, 405, 429].includes(status))
+    )
+
+  const undescribedServer = ({ origin }: URL): oauth.AuthorizationServer => ({
+    issuer: origin,
+    authorization_endpoint: `${origin}/authorize`,
+    token_endpoint: `${origin}/token`,
+    registration_endpoint: `${origin}/register`,
+    code_challenge_methods_supported: ["S256"]
+  })
+
   const checkServerEndpoints = (server: oauth.AuthorizationServer) =>
     Effect.forEach(
       [server.authorization_endpoint, server.token_endpoint, server.registration_endpoint].filter(
@@ -668,6 +687,9 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
           }
           last = found.failure
           if (Option.isSome(resource)) break
+        }
+        if (Option.isNone(resource) && advertised.refused && (yield* takesAuthorizations(endpoint))) {
+          return { server: undescribedServer(endpoint), resource, challenge: Option.some(advertised) }
         }
         return yield* last
       }).pipe(Effect.scoped),

@@ -213,6 +213,21 @@ describe("discovery", () => {
     }).pipe(Effect.provide(services))
   )
 
+  it.effect("uses the endpoints 2025-03-26 names for a server that publishes no metadata", () =>
+    Effect.gen(function* () {
+      const { origin } = yield* serverAnswering((path) => {
+        const status = path === "/mcp" ? 401 : path === "/authorize" ? 400 : 404
+        return new Response(null, { status })
+      })
+      const { server } = yield* (yield* OAuthFlows).discover({ discoveryUrl: `${origin}/mcp` })
+      expect(server).toMatchObject({
+        authorization_endpoint: `${origin}/authorize`,
+        token_endpoint: `${origin}/token`,
+        registration_endpoint: `${origin}/register`
+      })
+    }).pipe(Effect.provide(services))
+  )
+
   it.effect("sends a server that speaks 2026-07-28 no initialize", () =>
     Effect.gen(function* () {
       const { asked, origin } = yield* serverAnswering((_path, method) =>
