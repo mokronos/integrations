@@ -12,6 +12,9 @@ export const connectionCredentialKey = (address: string): CredentialKey => Crede
 export const oauthClientCredentialKey = (owner: string, slug: string): CredentialKey =>
   CredentialKey.make(`oauth-client:${owner}:${slug}`)
 
+export const eventSubscriptionCredentialKey = (id: string): CredentialKey =>
+  CredentialKey.make(`event-subscription:${id}`)
+
 export const StoredTokens = Schema.Struct({
   accessToken: Schema.String,
   tokenType: Schema.optional(Schema.String),

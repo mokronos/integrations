@@ -10,6 +10,9 @@ import { Alias, ConnectionName, ConnectionOwner, IntegrationSlug } from "./vocab
  */
 export const mcpEventsExtension = "io.modelcontextprotocol/events"
 
+/** Where MCP servers POST the events the gateway subscribed to; the subscription's id follows. */
+export const eventDeliveriesPath = "/v1/event-deliveries"
+
 /** How occurrences of an event type can reach a client. The gateway polls and subscribes webhooks; it does not hold `push` streams. */
 export const EventDeliveryMode = Schema.Literals(["poll", "push", "webhook"])
 export type EventDeliveryMode = typeof EventDeliveryMode.Type

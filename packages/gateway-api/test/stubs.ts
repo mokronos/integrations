@@ -40,6 +40,7 @@ export const stubIntegrationsContext = (
       listSkills: () => Effect.succeed([]),
       getSkill: () => Effect.succeed(Option.none()),
       listEventTypes: () => Effect.succeed([]),
+      pollableEvents: (delivery) => delivery.includes("poll"),
       ...overrides
     }),
     Layer.mock(CatalogStore, {

@@ -69,7 +69,11 @@ const catalogEventTypes = (
   return [...byName.values()]
 }
 
-export const connectionMethods = (access: ConnectionAccess, toolLists: ToolLists) =>
+export const connectionMethods = (
+  access: ConnectionAccess,
+  toolLists: ToolLists,
+  closeEvents: (reference: ConnectionReference) => Effect.Effect<void, StorageError>
+) =>
   Effect.gen(function* () {
     const store = yield* CatalogStore
     const credentials = yield* CredentialStore
@@ -225,6 +229,7 @@ export const connectionMethods = (access: ConnectionAccess, toolLists: ToolLists
         integration: reference.integration,
         connection: reference.name
       })
+      yield* closeEvents(reference)
       yield* toolLists.removeConnection(reference)
       yield* credentials.remove(connectionCredentialKey(address))
     })

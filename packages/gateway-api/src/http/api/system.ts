@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api"
-import { GatewayMetadata } from "@integragents/contracts"
+import { eventDeliveriesPath, GatewayMetadata } from "@integragents/contracts"
 import { Authority } from "../middleware.ts"
 import { RequiredAccess, Unmetered } from "../identity.ts"
 
@@ -15,6 +15,14 @@ export const SystemGroup = HttpApiGroup.make("system")
   .add(
     HttpApiEndpoint.get("metadata", "/v1/metadata", {
       success: GatewayMetadata
+    })
+      .annotate(Unmetered, true)
+      .annotate(RequiredAccess, "public")
+  )
+  .add(
+    HttpApiEndpoint.post("receiveEvents", `${eventDeliveriesPath}/:subscription`, {
+      params: { subscription: Schema.String },
+      success: HttpApiSchema.NoContent
     })
       .annotate(Unmetered, true)
       .annotate(RequiredAccess, "public")

@@ -19,6 +19,7 @@ import { applyMigrations } from "./storage/migrate.ts"
 import { integrationMigrations } from "./storage/migrations.gen.ts"
 import { HostTools } from "./host-tools.ts"
 import { Integrations } from "./integrations.ts"
+import { EventDeliveriesUrl } from "./integrations/event-inbox.ts"
 import { ToolsListener } from "./integrations/tool-lists.ts"
 import type { ToolsChange } from "./integrations/tool-lists.ts"
 import { McpClient } from "./mcp/client.ts"
@@ -53,6 +54,11 @@ export interface IntegrationLayerOptions {
   readonly hostTools?: HostTools["Service"]
   /** Told of every change to a connection's tools, before whoever caused it goes on. */
   readonly onToolsChanged?: (change: ToolsChange) => Effect.Effect<void>
+  /**
+   * The public `https` URL under which the host hands deliveries to `receiveEvents`, read when needed. Without one,
+   * events that a server only delivers to a webhook stay out of reach.
+   */
+  readonly eventDeliveriesUrl?: () => string | undefined
 }
 
 /**
@@ -70,7 +76,10 @@ export const integrationLayer = (
         Database.layer,
         CredentialStore.sqlLayer(options.encryption),
         options.hostTools === undefined ? Layer.empty : HostTools.layer(options.hostTools),
-        options.onToolsChanged === undefined ? Layer.empty : Layer.succeed(ToolsListener, options.onToolsChanged)
+        options.onToolsChanged === undefined ? Layer.empty : Layer.succeed(ToolsListener, options.onToolsChanged),
+        options.eventDeliveriesUrl === undefined
+          ? Layer.empty
+          : Layer.succeed(EventDeliveriesUrl, options.eventDeliveriesUrl)
       )
     )
   )

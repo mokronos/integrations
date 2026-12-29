@@ -66,10 +66,11 @@ const described = (type: ProfileEventType) => ({
   ...whenPresent("_meta", type.meta)
 })
 
-/** Those the gateway can ask for: it reads each upstream by poll, and delivers by poll or push as the client likes. */
+/** Those the gateway can read, however their server delivers them; the client has them by poll or push as it likes. */
 const pollableTypes = Effect.fnUntraced(function* (reach: Reach) {
+  const integrations = yield* Integrations
   const types = yield* listProfileEventTypes(yield* profileConnections(reach))
-  return types.filter(({ delivery }) => delivery.includes("poll"))
+  return types.filter(({ delivery }) => integrations.pollableEvents(delivery))
 })
 
 export interface CallerEvents {

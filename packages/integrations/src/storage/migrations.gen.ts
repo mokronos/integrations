@@ -116,5 +116,17 @@ export const integrationMigrations: ReadonlyArray<Migration> = [
     statements: [
       "ALTER TABLE `connection` ADD `tools_build` text;"
     ]
+  },
+  {
+    id: 13,
+    name: "0013_kind_zombie",
+    statements: [
+      "CREATE TABLE `event_delivery` (\n\t`seq` integer PRIMARY KEY AUTOINCREMENT NOT NULL,\n\t`subscription` text NOT NULL,\n\t`message` text NOT NULL,\n\t`event` text,\n\t`received_at` integer NOT NULL\n);",
+      "CREATE UNIQUE INDEX `event_delivery_message` ON `event_delivery` (`subscription`,`message`);",
+      "CREATE INDEX `event_delivery_by_subscription` ON `event_delivery` (`subscription`,`seq`);",
+      "CREATE INDEX `event_delivery_received_at` ON `event_delivery` (`received_at`);",
+      "CREATE TABLE `event_subscription` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`integration` text NOT NULL,\n\t`owner` text NOT NULL,\n\t`connection` text NOT NULL,\n\t`name` text NOT NULL,\n\t`arguments` text NOT NULL,\n\t`cursor` text,\n\t`since` integer DEFAULT 0 NOT NULL,\n\t`refresh_at` integer DEFAULT 0 NOT NULL,\n\t`expires_at` integer,\n\t`used_at` integer NOT NULL\n);",
+      "CREATE UNIQUE INDEX `event_subscription_key` ON `event_subscription` (`integration`,`owner`,`connection`,`name`,`arguments`);"
+    ]
   }
 ]

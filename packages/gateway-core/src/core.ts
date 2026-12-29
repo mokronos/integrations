@@ -2,7 +2,7 @@ import { Context, Effect, Layer, Option } from "effect"
 import type { Duration } from "effect"
 import { HttpClient } from "effect/http"
 import { SqlClient } from "effect/sql"
-import { webCryptoLayer, whenPresent } from "@integragents/contracts"
+import { eventDeliveriesPath, webCryptoLayer, whenPresent } from "@integragents/contracts"
 import { BlobStore, CatalogStore, integrationLayer, Integrations } from "@integragents/integrations"
 import type { Egress, HostTools, IntegrationServices, StorageError } from "@integragents/integrations"
 import { deliverDueApprovalNotifications } from "./approvals/webhooks.ts"
@@ -105,7 +105,7 @@ const oauthSessionsLayer = (
   )
 
 /** The integration host, telling profiles and listening apps when a connection's tools change. */
-const integrationsLayer = (options: Pick<GatewayCoreOptions, "encryption" | "blobs" | "hostTools">) =>
+const integrationsLayer = (options: Pick<GatewayCoreOptions, "encryption" | "blobs" | "hostTools" | "publicUrlOf">) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const events = yield* GatewayEvents
@@ -114,6 +114,10 @@ const integrationsLayer = (options: Pick<GatewayCoreOptions, "encryption" | "blo
         encryption: options.encryption,
         blobs: options.blobs,
         ...whenPresent("hostTools", options.hostTools),
+        eventDeliveriesUrl: () => {
+          const origin = options.publicUrlOf?.()
+          return origin === undefined ? undefined : new URL(eventDeliveriesPath, origin).href
+        },
         onToolsChanged: (change) =>
           applyToolsChange(store, change).pipe(
             Effect.catch((failure) => Effect.logWarning("Profiles did not follow a connection's new tools", failure)),
@@ -170,17 +174,21 @@ const reconcileOnStart: Layer.Layer<never, GatewayStoreError | StorageError, Gat
 
 const maintenanceLayer = (
   options: Pick<GatewayCoreOptions, "publicUrlOf" | "executionLease">
-): Layer.Layer<never, never, GatewayStoreService | BlobStore | HttpClient.HttpClient> =>
+): Layer.Layer<never, never, GatewayStoreService | BlobStore | Integrations | HttpClient.HttpClient> =>
   Layer.effectDiscard(
     Effect.gen(function* () {
       const store = yield* GatewayStoreService
       const blobs = yield* BlobStore
+      const integrations = yield* Integrations
       const publicUrlOf = options.publicUrlOf
       yield* Effect.forkScoped(
         maintenanceLoop(store, blobs, {
           ...whenPresent("executionLease", options.executionLease),
           afterSweep: Effect.suspend(() =>
-            deliverDueApprovalNotifications({ store, ...whenPresent("dashboardUrl", publicUrlOf?.()) })
+            Effect.andThen(
+              integrations.sweepEvents(),
+              deliverDueApprovalNotifications({ store, ...whenPresent("dashboardUrl", publicUrlOf?.()) })
+            )
           )
         }).pipe(Effect.provide(webCryptoLayer))
       )

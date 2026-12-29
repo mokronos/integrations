@@ -1,4 +1,4 @@
-import { blob, index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core"
+import { blob, index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
 
 export const integration = sqliteTable("integration", {
   slug: text("slug").primaryKey(),
@@ -108,6 +108,59 @@ export const eventType = sqliteTable(
     capturedAt: integer("captured_at").notNull()
   },
   (table) => [primaryKey({ columns: [table.integration, table.owner, table.connection, table.name] })]
+)
+
+/**
+ * A webhook subscription the gateway holds upstream for an event type its server does not let it poll for.
+ * Everyone who asks for the same events of a connection shares it.
+ */
+export const eventSubscription = sqliteTable(
+  "event_subscription",
+  {
+    id: text("id").primaryKey(),
+    integration: text("integration").notNull(),
+    owner: text("owner").notNull(),
+    connection: text("connection").notNull(),
+    name: text("name").notNull(),
+    /** Canonical JSON. */
+    arguments: text("arguments").notNull(),
+    /** The server's own position, to resume from after a lapse. */
+    cursor: text("cursor"),
+    /** Every delivery after this `event_delivery.seq` is still held. */
+    since: integer("since").notNull().default(0),
+    refreshAt: integer("refresh_at").notNull().default(0),
+    /** Null until the server has granted the subscription. */
+    expiresAt: integer("expires_at"),
+    usedAt: integer("used_at").notNull()
+  },
+  (table) => [
+    uniqueIndex("event_subscription_key").on(
+      table.integration,
+      table.owner,
+      table.connection,
+      table.name,
+      table.arguments
+    )
+  ]
+)
+
+/** What a server POSTed to a subscription, until its readers have had time to fetch it. */
+export const eventDelivery = sqliteTable(
+  "event_delivery",
+  {
+    seq: integer("seq").primaryKey({ autoIncrement: true }),
+    subscription: text("subscription").notNull(),
+    /** Tells a repeated delivery from a new one. */
+    message: text("message").notNull(),
+    /** Null where the server says it skipped events. */
+    event: text("event"),
+    receivedAt: integer("received_at").notNull()
+  },
+  (table) => [
+    uniqueIndex("event_delivery_message").on(table.subscription, table.message),
+    index("event_delivery_by_subscription").on(table.subscription, table.seq),
+    index("event_delivery_received_at").on(table.receivedAt)
+  ]
 )
 
 export const oauthClient = sqliteTable(

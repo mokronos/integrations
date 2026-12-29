@@ -52,6 +52,9 @@ export class Gateway extends Cloudflare.DurableObject<Gateway>()(
             const at = new Date(scheduledTime)
             if (at.getUTCMinutes() < 5) yield* runMaintenance(service.store, service.blobs, at)
             else yield* service.store.expireApprovals(at).pipe(Effect.withTracerEnabled(false))
+            yield* service.integrations
+              .sweepEvents()
+              .pipe(Effect.catch((failure) => Effect.logWarning("Event subscriptions were not swept", failure)))
             yield* deliverDueApprovalNotifications({
               store: service.store,
               dashboardUrl: env.INTEGRATIONS_PUBLIC_URL

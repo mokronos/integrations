@@ -4,6 +4,7 @@ import type { HttpClient } from "effect/http"
 import type {
   Connection,
   ConnectionOwner,
+  EventDeliveryMode,
   EventPoll,
   EventPollResult,
   EventSubscribe,
@@ -34,6 +35,7 @@ import { BlobStore } from "./storage/blobs.ts"
 import { McpClient } from "./mcp/client.ts"
 import { OAuthFlows } from "./oauth/flows.ts"
 import { CredentialStore } from "./storage/credentials.ts"
+import { Database } from "./storage/database.ts"
 import { connectionAccess } from "./integrations/access.ts"
 import type { IntegrationFailure } from "./integrations/access.ts"
 import { connectionMethods } from "./integrations/connection-methods.ts"
@@ -124,6 +126,9 @@ export class Integrations extends Context.Service<
      * catalog: captured with each connection's tools and refreshed with them.
      */
     readonly listEventTypes: (filter?: ToolFilter) => Effect.Effect<ReadonlyArray<EventType>, StorageError>
+    /** Whether `pollEvents` can read an event type its server delivers in these ways. */
+    readonly pollableEvents: (delivery: ReadonlyArray<EventDeliveryMode>) => boolean
+    /** Asks the server; or, for events it only delivers to a webhook, what has arrived in the gateway's inbox. */
     readonly pollEvents: (
       reference: ConnectionReference,
       poll: EventPoll
@@ -136,6 +141,10 @@ export class Integrations extends Context.Service<
       reference: ConnectionReference,
       unsubscribe: EventUnsubscribe
     ) => Effect.Effect<void, IntegrationFailure>
+    /** Takes in what a server POSTs to `<eventDeliveriesUrl>/<id>`; the sender is checked by its signature. */
+    readonly receiveEvents: (id: string, request: Request) => Effect.Effect<Response, StorageError>
+    /** Renews the inbox's webhook subscriptions, ends those nobody reads and drops old deliveries; run it every few minutes. */
+    readonly sweepEvents: () => Effect.Effect<void, StorageError>
     readonly toolSummaries: (filter?: ToolFilter) => Effect.Effect<ReadonlyArray<ToolSummary>, StorageError>
     /** The organisation's tools, and one copy of each tool that several people's connections of one name hold. */
     readonly offeredToolSummaries: () => Effect.Effect<ReadonlyArray<ToolSummary>, StorageError>
@@ -158,18 +167,18 @@ export class Integrations extends Context.Service<
   static readonly layer: Layer.Layer<
     Integrations,
     never,
-    CatalogStore | CredentialStore | McpClient | OAuthFlows | BlobStore | HttpClient.HttpClient
+    CatalogStore | CredentialStore | Database | McpClient | OAuthFlows | BlobStore | HttpClient.HttpClient
   > = Layer.effect(
     Integrations,
     Effect.gen(function* () {
       const access = yield* connectionAccess
       const lists = yield* toolLists
-      const connections = yield* connectionMethods(access, lists)
+      const events = yield* eventMethods(access)
+      const connections = yield* connectionMethods(access, lists, events.closeConnection)
       const integrations = yield* integrationMethods(connections.removeConnection, lists)
       const tools = yield* toolMethods(access, connections.refreshStaleTools)
       const resources = yield* resourceMethods(access)
-      const events = yield* eventMethods(access)
-      return { ...integrations, ...connections, ...tools, ...resources, ...events }
+      return { ...integrations, ...connections, ...tools, ...resources, ...events.methods }
     })
   )
 }

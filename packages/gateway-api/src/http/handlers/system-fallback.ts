@@ -1,10 +1,12 @@
 import { gatewayProtocolVersion, gatewayVersion, MethodNotAllowed, NotFound } from "@integragents/contracts"
 import { errorResponse } from "../error-response.ts"
+import { Integrations } from "@integragents/integrations"
 import { Effect, Result } from "effect"
 import { HttpEffect, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
 import type { WebAssets } from "../../web-assets.ts"
 import { GatewayApi } from "../api.ts"
+import { capture } from "../observability.ts"
 import { ControlPlaneAssets } from "../services.ts"
 
 const withResponseHeader = (name: string, value: string) =>
@@ -19,6 +21,14 @@ export const SystemLayer = HttpApiBuilder.group(GatewayApi, "system", (handlers)
       Effect.gen(function* () {
         yield* withResponseHeader("cache-control", "no-store")
         return { ok: true as const, protocolVersion: gatewayProtocolVersion, gatewayVersion }
+      })
+    )
+    .handle("receiveEvents", ({ params }) =>
+      Effect.gen(function* () {
+        const integrations = yield* Integrations
+        const request = yield* HttpServerRequest.HttpServerRequest
+        const delivery = yield* HttpServerRequest.toWeb(request).pipe(Effect.orDie)
+        return HttpServerResponse.fromWeb(yield* capture(integrations.receiveEvents(params.subscription, delivery)))
       })
     )
 )

@@ -50,6 +50,7 @@ export interface GatewayService {
   readonly home: string
   readonly store: GatewayStore
   readonly blobs: BlobStore["Service"]
+  readonly integrations: Integrations["Service"]
   readonly handle: (request: Request, context?: RequestContext) => Promise<Response>
   /** The gateway's tracer and loggers, for work a host runs outside a request. */
   readonly telemetry: Layer.Layer<never>
@@ -211,6 +212,7 @@ const gatewayServiceOver = (
     home: core.home,
     store: core.store,
     blobs: Context.get(core.services, BlobStore),
+    integrations: Context.get(core.services, Integrations),
     handle: (request, context) => handle.handle(request, context),
     telemetry: core.telemetry.layer,
     egress: core.egress,

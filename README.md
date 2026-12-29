@@ -477,8 +477,12 @@ them in full (v2.1.280 or later) in `~/.claude/settings.json`:
 (`io.modelcontextprotocol/events`) can tell a client what happened, such as a new
 message. The gateway offers these events to its own clients, named like tools
 and limited to the connections the profile reaches. A client polls for them or
-keeps a stream open; the gateway polls the server either way. It does not deliver
-to webhooks, and leaves out events a server does not let it poll for.
+keeps a stream open, however the server delivers them: the gateway polls it, or,
+for events the server only sends to a webhook, subscribes a webhook of its own and
+keeps what arrives for a week. The server has to reach that webhook, so these events
+need a gateway with a public `https` address; one on your own machine leaves them
+out. Events that a server only streams are left out too, and the gateway does not
+send to a client's webhook.
 
 **Connecting services.** A profile that holds `provision_connections` also gets
 `search_services` and `connect_service`. An agent that lacks a service finds it,

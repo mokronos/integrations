@@ -63,7 +63,7 @@ const decodeEventList = Schema.decodeUnknownEffect(WireEventList)
 /** MCP spells metadata `_meta`; the gateway's own shapes call it `meta`. */
 export const wireMeta = { meta: "_meta" } as const
 
-const WireOccurrence = EventOccurrence.pipe(Schema.encodeKeys(wireMeta))
+export const WireOccurrence = EventOccurrence.pipe(Schema.encodeKeys(wireMeta))
 
 const WirePollResult = Schema.Struct({
   events: Schema.Array(WireOccurrence),
