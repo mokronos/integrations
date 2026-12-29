@@ -1,8 +1,7 @@
 import { AgentApi } from "@integragents/client"
 import { HttpApiClient } from "effect/http-api"
-import { readFileSync } from "node:fs"
 import path from "node:path"
-import type { GatewayCallFailure, GatewayTransport } from "@integragents/client"
+import type { GatewayTransport } from "@integragents/client"
 import { Effect, FileSystem, Option, Schema, Stream } from "effect"
 import {
   BlobHandle,
@@ -10,8 +9,6 @@ import {
   blobResourceUri,
   handlesIn,
   isJsonObject,
-  localFileKey,
-  LocalFileRef,
   whenPresent
 } from "@integragents/contracts"
 import type { Attachment, Json, JsonObject } from "@integragents/contracts"
@@ -19,37 +16,6 @@ import { integrationsHome } from "@integragents/contracts/gateway-config"
 import { cliError, thrownMessage, type IntegrationsCliError } from "./connection.ts"
 
 const decodeHandle = Schema.decodeUnknownOption(BlobHandle)
-const decodeLocalFile = Schema.decodeUnknownOption(LocalFileRef)
-
-const contentTypes = new Map([
-  [".csv", "text/csv"],
-  [".json", "application/json"],
-  [".pdf", "application/pdf"],
-  [".png", "image/png"],
-  [".jpg", "image/jpeg"],
-  [".jpeg", "image/jpeg"],
-  [".txt", "text/plain"],
-  [".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
-  [".zip", "application/zip"]
-])
-
-const contentTypeFor = (extension: string): string => contentTypes.get(extension) ?? "application/octet-stream"
-
-const uploadFile = Effect.fn("Cli.uploadFile")(function* (client: GatewayTransport, file: string) {
-  const resolved = path.resolve(file)
-  const bytes = yield* Effect.try({
-    try: () => new Uint8Array(readFileSync(resolved)),
-    catch: (cause) => cliError(thrownMessage(cause))
-  })
-  const extension = path.extname(resolved).toLowerCase()
-  return yield* (yield* HttpApiClient.endpoint(AgentApi, { ...client, group: "delegated", endpoint: "uploadBlob" }))({
-    headers: {
-      "x-blob-content-type": contentTypeFor(extension),
-      "x-blob-filename": path.basename(resolved)
-    },
-    payload: bytes
-  })
-})
 
 /** Rebuilds a value with every object `replace` answers for swapped for its result. */
 const mapObjects = <E, R>(
@@ -67,22 +33,6 @@ const mapObjects = <E, R>(
     )
   )
 }
-
-/**
- * Local paths an agent wrote into the arguments are uploaded first, so the
- * gateway streams real bytes into the request instead of a JSON string.
- */
-export const resolveFileArguments = (
-  client: GatewayTransport,
-  arguments_: Json
-): Effect.Effect<Json, IntegrationsCliError | GatewayCallFailure> =>
-  mapObjects(arguments_, (object) =>
-    Option.map(decodeLocalFile(object), (local) =>
-      Effect.map(uploadFile(client, local[localFileKey]), (uploaded): Json => ({
-        [blobHandleKey]: uploaded[blobHandleKey]
-      }))
-    )
-  )
 
 const downloadDirectory = () => path.join(integrationsHome(), "downloads")
 

@@ -5,7 +5,7 @@ import { FetchHttpClient } from "effect/http"
 import { searchIntegrations } from "../src/registry.ts"
 
 describe("integration registry", () => {
-  it.effect("browses with an empty query and uses search result endpoints", () =>
+  it.effect("browses the MCP servers with an empty query", () =>
     Effect.gen(function* () {
       const paths: Array<string> = []
       const registryUrl = yield* loopbackServer((request) => {
@@ -26,6 +26,12 @@ describe("integration registry", () => {
               domain: "nothing.example",
               name: "nothing.example",
               description: "No developer endpoints found"
+            },
+            {
+              domain: "api.example",
+              name: "Only an API",
+              description: "An API without an MCP server",
+              surfaces: [{ kind: "openapi", slug: "api", url: "https://api.example/openapi.json" }]
             }
           ]
         })
@@ -34,11 +40,14 @@ describe("integration registry", () => {
         Effect.provide(FetchHttpClient.layer)
       )
 
-      expect(paths).toEqual(["/api/search?q=&limit=100"])
-      expect(response.results.map((result) => result.domain)).toEqual(["example.com"])
-      expect(response.results[0]?.surfaces).toEqual([
-        { type: "mcp", slug: "example-mcp", name: "MCP", url: "https://example.com/mcp" },
-        { type: "openapi", slug: "example-api", name: "OpenAPI", url: "https://example.com/openapi.json" }
+      expect(paths).toEqual(["/api/search?q=&kind=mcp&limit=100"])
+      expect(response.results).toEqual([
+        {
+          domain: "example.com",
+          name: "Example",
+          description: "Example integration",
+          servers: [{ slug: "example-mcp", url: "https://example.com/mcp" }]
+        }
       ])
     })
   )

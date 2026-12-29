@@ -1,5 +1,6 @@
 import { Context, Effect, Layer } from "effect"
 import type { Duration, Option } from "effect"
+import type { HttpClient } from "effect/http"
 import type {
   Connection,
   ConnectionOwner,
@@ -25,8 +26,6 @@ import type { NotFound, ToolGone } from "@integragents/contracts"
 import { BlobStore } from "./storage/blobs.ts"
 import { McpClient } from "./mcp/client.ts"
 import { OAuthFlows } from "./oauth/flows.ts"
-import { SpecCache } from "./openapi/cache.ts"
-import { OpenApiInvoker } from "./openapi/invoke.ts"
 import { CredentialStore } from "./storage/credentials.ts"
 import { connectionAccess } from "./integrations/access.ts"
 import type { IntegrationFailure } from "./integrations/access.ts"
@@ -71,8 +70,6 @@ export class Integrations extends Context.Service<
       integration: IntegrationSlug,
       template: AuthTemplateSlug
     ) => Effect.Effect<Option.Option<string>, StorageError>
-    /** Rebuilds the tools of every OpenAPI connection another build wrote, from its stored specification. */
-    readonly recompileOpenApiTools: () => Effect.Effect<void, StorageError>
 
     /** A connection's resources as its server lists them; none for an integration that is not MCP. */
     readonly listResources: (
@@ -120,7 +117,7 @@ export class Integrations extends Context.Service<
   static readonly layer: Layer.Layer<
     Integrations,
     never,
-    CatalogStore | CredentialStore | McpClient | OAuthFlows | OpenApiInvoker | SpecCache | BlobStore
+    CatalogStore | CredentialStore | McpClient | OAuthFlows | BlobStore | HttpClient.HttpClient
   > = Layer.effect(
     Integrations,
     Effect.gen(function* () {

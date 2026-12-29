@@ -46,6 +46,12 @@ directly with `i`.
 `apps/host-cloudflare/` also runs the gateway on Cloudflare Workers. It is
 experimental: the local and self-hosted paths are the ones to rely on.
 
+## OpenAPI (legacy)
+
+The gateway connects MCP servers. It can still add a plain HTTP API by the URL
+of its OpenAPI 3 or Google Discovery document, but that is a legacy feature:
+unsupported, and limited to operations that take JSON or no body.
+
 ## Dashboard
 
 Open the optional control plane with:
@@ -102,7 +108,7 @@ at.
 ### Outbound requests
 
 The gateway only fetches public HTTPS destinations on a user's behalf (OAuth
-discovery and tokens, MCP servers, OpenAPI specs and calls, approval webhooks),
+discovery and tokens, MCP servers, legacy OpenAPI specs and calls, approval webhooks),
 plus plain HTTP to loopback. Private, link-local and internal addresses are
 refused, including names that resolve to them and redirects that lead to them.
 To reach an internal service, list its origin, comma-separated, in
@@ -170,7 +176,7 @@ trust.
 | ------------------------- | -------------------------------------------------------------------------------------------- |
 | `packages/gateway-core/`  | Gateway domain, persistence, policy, and execution                                           |
 | `packages/gateway-api/`   | Typed HTTP API, handlers, and server assembly                                                |
-| `packages/integrations/`  | MCP and OpenAPI catalog, connections, and tool invocation                                    |
+| `packages/integrations/`  | MCP catalog, connections, and tool invocation                                                |
 | `packages/contracts/`     | Shared vocabulary and wire contracts                                                         |
 | `packages/observability/` | Trace file, console logs, and OTLP export for every process                                  |
 | `apps/cli/`               | `i`, the agent CLI, and `ii`, the operator CLI that also runs the local gateway              |
@@ -311,8 +317,8 @@ audited or mirrored.
   `{ "arguments": … }`, or `ii approve --arguments`, runs replacement arguments
   once they pass the tool's input schema; the approval keeps both.
 - **Tool hints.** Each tool is marked read-only, destructive or idempotent from
-  its MCP annotations or the HTTP method of its OpenAPI operation. Read-only
-  tools default to running without asking.
+  its MCP annotations or the HTTP method of its legacy OpenAPI operation.
+  Read-only tools default to running without asking.
 
 ## Delegated access
 
@@ -401,7 +407,4 @@ to 3 seconds for the answers; a slower server's changes reach it as
 `tools/list_changed`, as do those a server announces during a call. A tool its
 server dropped leaves the list. A tool it added joins the profiles with "Take new
 tools automatically" on: read-only ones run, the rest ask, and one you turned off
-stays off. OpenAPI tools come from the document read when the service was added.
-
-One thing stays CLI-only for now: local file arguments are refused instead of
-uploaded, and the result says so.
+stays off.

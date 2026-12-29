@@ -32,7 +32,6 @@ import {
   type ArgumentPattern,
   type AuditOutcome,
   type Connection,
-  type IntegrationSearchKind,
   type ToolSummary,
   type OAuthConsentDecision,
   type OAuthGrantId,
@@ -79,14 +78,10 @@ export const followEvents = (onEvent: (event: GatewayEvent) => void): (() => voi
 
 export const listIntegrations = async () => await run(endpoints.provisioning.listIntegrations())
 
-export const searchRegistry = async (input: {
-  readonly query: string
-  readonly kind?: IntegrationSearchKind
-  readonly limit: number
-}) =>
+export const searchRegistry = async (input: { readonly query: string; readonly limit: number }) =>
   await run(
     endpoints.provisioning.registrySearch({
-      query: { q: input.query, ...whenPresent("kind", input.kind), limit: PositiveInt.make(input.limit) }
+      query: { q: input.query, limit: PositiveInt.make(input.limit) }
     })
   )
 

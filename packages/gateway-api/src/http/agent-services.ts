@@ -92,8 +92,7 @@ export const ServiceSearch = Schema.Struct({
     Schema.Struct({
       name: Schema.String,
       description: Schema.String,
-      url: Schema.String,
-      kind: Schema.Literals(["mcp", "openapi"])
+      url: Schema.String
     })
   ),
   registryProblem: Schema.optional(Schema.String)
@@ -145,9 +144,7 @@ export const searchServices = Effect.fn("Gateway.searchServices")(function* (
     { concurrency: "unbounded" }
   )
   const listed = new Map(
-    registry.results.flatMap((result) =>
-      result.surfaces.flatMap(({ url }) => (url === undefined ? [] : [[url, result.description] as const]))
-    )
+    registry.results.flatMap((result) => result.servers.map(({ url }) => [url, result.description] as const))
   )
   const known = overviews.filter(
     (overview) => words.length === 0 || describes(overview, words) || listed.has(overview.displayUrl ?? "")
@@ -172,10 +169,8 @@ export const searchServices = Effect.fn("Gateway.searchServices")(function* (
         }))
     })),
     found: registry.results.flatMap((result) =>
-      result.surfaces.flatMap(({ type, url }) =>
-        url === undefined || knownUrls.has(url) || (type !== "mcp" && type !== "openapi")
-          ? []
-          : [{ name: result.name, description: summarize(result.description), url, kind: type }]
+      result.servers.flatMap(({ url }) =>
+        knownUrls.has(url) ? [] : [{ name: result.name, description: summarize(result.description), url }]
       )
     ),
     ...whenPresent("registryProblem", registry.problem)

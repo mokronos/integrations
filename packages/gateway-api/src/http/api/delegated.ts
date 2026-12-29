@@ -10,14 +10,7 @@ import {
 } from "@integragents/contracts"
 import { Effect, Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api"
-import {
-  ApprovalId,
-  BlobId,
-  BlobUpload,
-  CredentialIdentity,
-  IdempotencyKey,
-  PendingApproval
-} from "@integragents/contracts"
+import { ApprovalId, BlobId, CredentialIdentity, IdempotencyKey, PendingApproval } from "@integragents/contracts"
 import {
   BooleanFromString,
   ConnectionName,
@@ -113,16 +106,6 @@ export const DelegatedGroup = HttpApiGroup.make("delegated")
       params: { id: BlobId },
       success: HttpApiSchema.StreamUint8Array(),
       error: NotFound
-    }).annotate(RequiredAccess, "delegated")
-  )
-  .add(
-    HttpApiEndpoint.post("uploadBlob", "/v1/blobs", {
-      headers: {
-        "x-blob-content-type": Schema.optional(Schema.String),
-        "x-blob-filename": Schema.optional(Schema.String)
-      },
-      payload: Schema.Uint8Array.pipe(HttpApiSchema.asUint8Array()),
-      success: BlobUpload
     }).annotate(RequiredAccess, "delegated")
   )
   .middleware(Authority)

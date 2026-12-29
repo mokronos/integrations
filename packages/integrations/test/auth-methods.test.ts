@@ -1,7 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Option } from "effect"
 import { mcpAuthMethods, openApiAuthMethods, requiresAuthentication } from "../src/catalog/auth-methods.ts"
-import type { CompiledSecurityScheme } from "../src/openapi/compile.ts"
 import type { McpProbe } from "@integragents/contracts"
 
 const probe = (overrides: Partial<McpProbe>): McpProbe => ({
@@ -15,19 +13,6 @@ const probe = (overrides: Partial<McpProbe>): McpProbe => ({
   era: "modern",
   serverName: "Example",
   instructions: null,
-  ...overrides
-})
-
-const scheme = (overrides: Partial<CompiledSecurityScheme>): CompiledSecurityScheme => ({
-  name: "scheme",
-  type: "http",
-  scheme: Option.none(),
-  in: Option.none(),
-  headerName: Option.none(),
-  openIdConnectUrl: Option.none(),
-  scopes: [],
-  authorizationUrl: Option.none(),
-  tokenUrl: Option.none(),
   ...overrides
 })
 
@@ -73,59 +58,14 @@ describe("MCP auth methods", () => {
 })
 
 describe("OpenAPI auth methods", () => {
-  it("places an API key where the document says it goes", () => {
-    const [header] = openApiAuthMethods([
-      scheme({ name: "api_key", type: "apiKey", in: Option.some("header"), headerName: Option.some("X-Api-Key") })
-    ])
-    expect(header?.kind).toBe("apikey")
-    expect(header?.placements?.[0]).toEqual({
-      carrier: "header",
-      name: "X-Api-Key",
-      prefix: ""
-    })
-
-    const [query] = openApiAuthMethods([scheme({ name: "key", type: "apiKey", in: Option.some("query") })])
-    expect(query?.placements?.[0]?.carrier).toBe("query")
-  })
-
-  it("declines a scheme it could not satisfy rather than offering it", () => {
-    expect(openApiAuthMethods([scheme({ name: "session", type: "apiKey", in: Option.some("cookie") })])[0]?.kind).toBe(
-      "none"
-    )
-    expect(openApiAuthMethods([scheme({ name: "digest", type: "http", scheme: Option.some("digest") })])[0]?.kind).toBe(
-      "none"
-    )
-  })
-
-  it("declines an OAuth scheme with no way to run a flow", () => {
-    const methods = openApiAuthMethods([
-      scheme({
-        name: "petstore_auth",
-        type: "oauth2",
-        authorizationUrl: Option.some("https://petstore3.swagger.io/oauth/authorize"),
-        scopes: ["read:pets"]
-      })
-    ])
-    expect(methods[0]?.kind).toBe("none")
-  })
-
-  it("accepts an OAuth scheme that declares both endpoints", () => {
-    const [method] = openApiAuthMethods([
-      scheme({
-        name: "oauth2",
-        type: "oauth2",
-        authorizationUrl: Option.some("https://accounts.google.com/o/oauth2/v2/auth"),
-        tokenUrl: Option.some("https://oauth2.googleapis.com/token"),
-        scopes: ["https://www.googleapis.com/auth/gmail.send"]
-      })
-    ])
-    expect(method?.kind).toBe("oauth")
-    expect(method?.oauth?.scopes).toEqual(["https://www.googleapis.com/auth/gmail.send"])
-  })
-
-  it("treats a document with no schemes as open", () => {
-    const methods = openApiAuthMethods([])
-    expect(methods[0]?.kind).toBe("none")
-    expect(requiresAuthentication(methods)).toBe(false)
+  it.each([
+    ["an API key in a cookie", { type: "apiKey", in: "cookie", name: "session" }],
+    ["digest authentication", { type: "http", scheme: "digest" }],
+    [
+      "an OAuth flow without a token endpoint",
+      { type: "oauth2", flows: { implicit: { authorizationUrl: "https://a.example", scopes: {} } } }
+    ]
+  ])("offers nothing for %s", (_, scheme) => {
+    expect(openApiAuthMethods([["scheme", scheme]]).map(({ kind }) => kind)).toEqual(["none"])
   })
 })

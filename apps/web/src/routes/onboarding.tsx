@@ -119,9 +119,7 @@ export function OnboardingRoute() {
           <Card>
             <CardHeader>
               <CardTitle>Connect your first service</CardTitle>
-              <CardDescription>
-                Find a service, or paste the URL of an MCP server or OpenAPI document you already use.
-              </CardDescription>
+              <CardDescription>Find an MCP server, or paste the URL of one you already use.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-5">
               <div className="flex flex-wrap gap-2">

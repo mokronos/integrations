@@ -1,139 +1,27 @@
-import { buildRequest, dotSegmentArguments, jsonContentType } from "./request.ts"
-import type { FormPart, RequestBody } from "./request.ts"
-import { Context, Effect, Layer, Option, Schema, Stream } from "effect"
+import { Effect, Option, Stream } from "effect"
+import { Base64 } from "effect/encoding"
 import { HttpClient, HttpClientRequest } from "effect/http"
-import { describeCause, InvocationError, savingResultOf, SpecError } from "../errors.ts"
-import type { StorageError } from "../errors.ts"
-import { hostOf, refusedDestination, transportCode } from "../unreachable.ts"
-import type { HttpCall } from "../tool.ts"
-import { missingArguments, splitArguments } from "./arguments.ts"
-import { AuthPlacement } from "@integragents/contracts"
-import type { NotFound } from "@integragents/contracts"
-import { parseJsonString, whenPresent, type Json } from "@integragents/contracts"
+import type { HttpClientError, HttpClientResponse } from "effect/http"
 import {
   binaryNote,
   blobHandleKey,
   defaultMaxInlineBytes,
-  filenameFromDisposition,
+  isJsonObject,
+  isJsonString,
   isTextualContentType,
-  oversizeNote
+  oversizeNote,
+  parseJsonString,
+  property,
+  whenPresent
 } from "@integragents/contracts"
+import type { AuthPlacement, Json } from "@integragents/contracts"
+import type { ResolvedCredential } from "../catalog/auth-methods.ts"
+import { InvocationError, savingResultOf } from "../errors.ts"
+import type { StorageError } from "../errors.ts"
 import { BlobStore } from "../storage/blobs.ts"
-
-export interface ResolvedCredential {
-  readonly value: string
-  readonly placements: ReadonlyArray<AuthPlacement>
-  /** Sent as they are, in place of `value`. */
-  readonly headers?: Readonly<Record<string, string>>
-}
-
-const bearerPlacement: AuthPlacement = {
-  carrier: "header",
-  name: "Authorization",
-  prefix: "Bearer "
-}
-
-const applyCredential = (
-  request: { readonly url: string; readonly headers: Record<string, string> },
-  credential: Option.Option<ResolvedCredential>
-): { readonly url: string; readonly headers: Record<string, string> } =>
-  Option.match(credential, {
-    onNone: () => request,
-    onSome: (resolved) => {
-      const placements = resolved.placements.length === 0 ? [bearerPlacement] : resolved.placements
-      const url = new URL(request.url)
-      const headers = { ...request.headers }
-      for (const placement of placements) {
-        const rendered = `${placement.prefix}${resolved.value}`
-        switch (placement.carrier) {
-          case "header":
-            headers[placement.name] = rendered
-            break
-          case "query":
-            url.searchParams.set(placement.name, rendered)
-            break
-        }
-      }
-      return { url: url.toString(), headers }
-    }
-  })
-
-const ndjsonContentType = /^application\/(?:x-)?nd-?json\b/i
-
-const decodeBody = (contentType: string, body: string): Json => {
-  if (body.length === 0) return null
-  if (ndjsonContentType.test(contentType)) {
-    return body
-      .split("\n")
-      .filter((line) => line.trim().length > 0)
-      .map((line) => Option.getOrElse(parseJsonString(line), (): Json => line))
-  }
-  if (jsonContentType.test(contentType)) {
-    return Option.getOrElse(parseJsonString(body), (): Json => body)
-  }
-  return body
-}
-
-const errorBodyLimit = 600
-const upstreamErrorLimit = 8_000
-
-const bounded = (text: string): string => (text.length > errorBodyLimit ? `${text.slice(0, errorBodyLimit)}…` : text)
-
-const errorDetail = (contentType: string, body: string): string => {
-  const trimmed = body.trim()
-  if (trimmed.length === 0) return "no response body"
-  // An API answering HTML is an API that was never reached, and its error page
-  // is worth less to the caller than knowing that is what happened.
-  if (!jsonContentType.test(contentType) && !/^text\/plain\b/i.test(contentType)) {
-    const kind = contentType.split(";")[0]?.trim()
-    return `answered ${kind === undefined || kind.length === 0 ? "a non-JSON body" : kind}, not an API error`
-  }
-  return bounded(trimmed)
-}
-
-/** Where APIs put the sentence that explains an error, in the order they are tried. */
-const explanations: ReadonlyArray<(body: Json) => Option.Option<string>> = [
-  (body) =>
-    Option.map(Schema.decodeUnknownOption(Schema.Struct({ message: Schema.String }))(body), (said) => said.message),
-  (body) =>
-    Option.map(
-      Schema.decodeUnknownOption(Schema.Struct({ error_description: Schema.String }))(body),
-      (said) => said.error_description
-    ),
-  (body) =>
-    Option.map(Schema.decodeUnknownOption(Schema.Struct({ detail: Schema.String }))(body), (said) => said.detail),
-  (body) => Option.map(Schema.decodeUnknownOption(Schema.Struct({ title: Schema.String }))(body), (said) => said.title),
-  (body) => Option.map(Schema.decodeUnknownOption(Schema.Struct({ error: Schema.String }))(body), (said) => said.error),
-  (body) =>
-    Option.map(
-      Schema.decodeUnknownOption(Schema.Struct({ error: Schema.Struct({ message: Schema.String }) }))(body),
-      (said) => said.error.message
-    )
-]
-
-const explanationOf = (body: Json): Option.Option<string> =>
-  Option.firstSomeOf(explanations.map((explain) => explain(body)))
-
-/**
- * The upstream's own explanation leads, when its body names one; a JSON body
- * small enough to read whole goes along, so the caller can see every field it rejected.
- */
-const upstreamFailure = (request: string, status: number, contentType: string, body: string) => {
-  const parsed = jsonContentType.test(contentType) ? parseJsonString(body.trim()) : Option.none()
-  const explained = Option.flatMap(parsed, explanationOf)
-  return new InvocationError({
-    code: "upstream_status",
-    status,
-    detail: `${request}: HTTP ${status}: ${Option.match(explained, {
-      onNone: () => errorDetail(contentType, body),
-      onSome: bounded
-    })}`,
-    ...whenPresent(
-      "upstreamError",
-      Option.getOrUndefined(Option.filter(parsed, () => body.length <= upstreamErrorLimit))
-    )
-  })
-}
+import type { CallParameter, HttpCall } from "../tool.ts"
+import { hostOf, refusedDestination, transportCode } from "../unreachable.ts"
+import { jsonContentType } from "./compile.ts"
 
 interface OpenApiCall {
   readonly integration: string
@@ -142,229 +30,217 @@ interface OpenApiCall {
   readonly server: string
   readonly input: Json
   readonly credential: Option.Option<ResolvedCredential>
-  readonly maxInlineBytes?: number
 }
 
-/** How long a server may take to start answering. */
-const answerLimit = "60 seconds"
+/** How long a server may take to answer in full. */
+const answerLimit = "2 minutes"
 
-/** How long an answer may pause; a slow one that keeps moving is never cut off. */
-const bodyIdleLimit = "5 minutes"
+const errorDetailLength = 600
+const upstreamErrorLength = 8_000
+const previewLength = 600
 
-const previewBytes = 600
+const textOf = (value: Json): string => (isJsonString(value) ? value : value === null ? "" : JSON.stringify(value))
 
-const utf8 = new TextDecoder()
+const queryPairs = ({ name, style, explode }: CallParameter, value: Json): ReadonlyArray<readonly [string, string]> => {
+  if (Array.isArray(value)) {
+    return explode ? value.map((entry: Json) => [name, textOf(entry)]) : [[name, value.map(textOf).join(",")]]
+  }
+  if (isJsonObject(value)) {
+    return Object.entries(value).map(([key, entry]) => [
+      style === "deepObject" ? `${name}[${key}]` : key,
+      textOf(entry)
+    ])
+  }
+  return [[name, textOf(value)]]
+}
+
+const listed = (value: Json, encode = textOf): string =>
+  Array.isArray(value) ? value.map((entry: Json) => encode(entry)).join(",") : encode(value)
+
+const pathText = (value: Json): string => encodeURIComponent(textOf(value))
+
+const dotSegment = /^(?:\.|%2e){1,2}$/i
+
+/** The request an operation's arguments describe, before it carries a credential. */
+const requestOf = Effect.fnUntraced(function* ({ call, tool, server, input }: OpenApiCall) {
+  const given = new Map(isJsonObject(input) ? Object.entries(input) : [])
+  const refused = (code: InvocationError["code"], problem: string, names: ReadonlyArray<string>) =>
+    new InvocationError({ code, detail: `${tool} ${problem}: ${names.join(", ")}`, arguments: names })
+  const unknown = [...given.keys()].filter((name) => call.locations[name] === undefined)
+  if (unknown.length > 0) return yield* refused("unknown_argument", "does not accept", unknown)
+  const missing = call.parameters.flatMap(({ argument, required }) =>
+    required && !given.has(argument) ? [argument] : []
+  )
+  if (missing.length > 0) return yield* refused("missing_argument", "requires", missing)
+  if (call.contentType !== undefined && !jsonContentType.test(call.contentType)) {
+    return yield* new InvocationError({
+      code: "invalid_argument",
+      detail: `${tool} takes ${call.contentType}, and the gateway sends an OpenAPI operation nothing but JSON`
+    })
+  }
+
+  const query = new URLSearchParams()
+  const headers = new Map([["accept", "application/json, */*"]])
+  let path = call.path
+  for (const parameter of call.parameters) {
+    const value = given.get(parameter.argument)
+    if (value === undefined) continue
+    switch (parameter.location) {
+      case "path":
+        path = path.replaceAll(`{${parameter.name}}`, () => listed(value, pathText))
+        break
+      case "query":
+        for (const [key, text] of queryPairs(parameter, value)) query.append(key, text)
+        break
+      case "header":
+        headers.set(parameter.name, listed(value))
+        break
+      case "cookie":
+        headers.set("cookie", [headers.get("cookie"), `${parameter.name}=${listed(value)}`].filter(Boolean).join("; "))
+        break
+    }
+  }
+  if (path.split("/").some((segment) => dotSegment.test(segment))) {
+    const inPath = call.parameters.flatMap(({ argument, location }) => (location === "path" ? [argument] : []))
+    return yield* refused("invalid_argument", 'cannot use "." or ".." in its path', inPath)
+  }
+
+  const url = `${server.replace(/\/+$/, "")}/${path.replace(/^\//, "")}`
+  const body = [...given].find(([name]) => call.locations[name] === "body")?.[1]
+  const request = HttpClientRequest[call.method](url, { headers: Object.fromEntries(headers) }).pipe(
+    HttpClientRequest.appendUrlParams(query)
+  )
+  return body === undefined
+    ? request
+    : HttpClientRequest.bodyText(request, JSON.stringify(body), call.contentType ?? "application/json")
+})
+
+/** `user:password` as HTTP basic authentication sends it; a value without a colon is encoded already. */
+const carried = ({ prefix }: AuthPlacement, value: string): string =>
+  `${prefix}${prefix === "Basic " && value.includes(":") ? Base64.encode(value) : value}`
+
+const withCredential = (
+  request: HttpClientRequest.HttpClientRequest,
+  { value, placements }: ResolvedCredential
+): HttpClientRequest.HttpClientRequest =>
+  placements.length === 0
+    ? HttpClientRequest.bearerToken(request, value)
+    : placements.reduce(
+        (current, placement) =>
+          placement.carrier === "header"
+            ? HttpClientRequest.setHeader(current, placement.name, carried(placement, value))
+            : HttpClientRequest.setUrlParam(current, placement.name, carried(placement, value)),
+        request
+      )
+
+/** The sentence that explains an error, wherever the API put it. */
+const explanationOf = (body: Json): string | undefined =>
+  [
+    ...["message", "error_description", "detail", "title", "error"].map((key) => property(body, key)),
+    property(property(body, "error"), "message")
+  ].find(isJsonString)
+
+const bounded = (text: string): string =>
+  text.length > errorDetailLength ? `${text.slice(0, errorDetailLength)}…` : text
+
+/** The upstream's own explanation leads; a JSON body small enough to read whole goes along. */
+const upstreamFailure = (request: string, status: number, contentType: string, text: string) => {
+  const parsed = Option.getOrUndefined(jsonContentType.test(contentType) ? parseJsonString(text) : Option.none())
+  const readable = parsed !== undefined || contentType.startsWith("text/plain")
+  const said =
+    text.trim() === ""
+      ? "no response body"
+      : readable
+        ? bounded(explanationOf(parsed ?? null) ?? text.trim())
+        : `answered ${contentType.split(";")[0] || "a body of no declared type"}, not an API error`
+  return new InvocationError({
+    code: "upstream_status",
+    status,
+    detail: `${request}: HTTP ${status}: ${said}`,
+    ...whenPresent("upstreamError", text.length <= upstreamErrorLength ? parsed : undefined)
+  })
+}
 
 /**
- * The gateway sends the request, not the user's browser, so the message names
- * the integration and host to check. The errno-style code goes to the span and
- * logs; the failure itself never leaves, since it carries the whole request.
+ * The gateway sends the request, not the user's browser, so the message names the integration and host to check.
+ * The failure itself never leaves, since it carries the whole request.
  */
-const unreachable = (call: OpenApiCall, url: string, cause: unknown, status?: number) => {
-  const host = hostOf(url)
-  const code = transportCode(cause)
-  const detail = Option.match(refusedDestination(cause), {
-    onNone: () => `${call.integration} could not reach ${host}. Check its base URL and that the service is online.`,
-    onSome: (refused) => `${call.integration}: ${refused.message}`
-  })
-  const annotations = {
-    integration: call.integration,
-    "server.address": host,
-    ...whenPresent("error.code", Option.getOrUndefined(code))
-  }
-  return Effect.annotateCurrentSpan(annotations).pipe(
-    Effect.andThen(Effect.logWarning("OpenAPI upstream unreachable").pipe(Effect.annotateLogs(annotations))),
-    Effect.andThen(Effect.fail(new InvocationError({ code: "network", detail, ...whenPresent("status", status) })))
-  )
-}
-
-export class OpenApiInvoker extends Context.Service<
-  OpenApiInvoker,
-  {
-    readonly call: (call: OpenApiCall) => Effect.Effect<Json, InvocationError | SpecError | StorageError | NotFound>
-  }
->()("@integragents/integrations/OpenApiInvoker") {
-  static readonly layer: Layer.Layer<OpenApiInvoker, never, HttpClient.HttpClient | BlobStore> = Layer.effect(
-    OpenApiInvoker,
-    Effect.gen(function* () {
-      const client = yield* HttpClient.HttpClient
-      const blobs = yield* BlobStore
-
-      const formOf = Effect.fnUntraced(function* (parts: ReadonlyArray<FormPart>) {
-        const form = new FormData()
-        for (const part of parts) {
-          if (part.kind === "text") {
-            form.append(part.name, part.value)
-            continue
-          }
-          const { metadata, content } = yield* blobs.open(part.id)
-          const bytes = yield* Stream.mkUint8Array(content)
-          form.append(part.name, new File([bytes], metadata.filename ?? part.name, { type: metadata.contentType }))
-        }
-        return form
+const unreachable = ({ integration }: OpenApiCall, host: string) =>
+  Effect.fnUntraced(function* (cause: HttpClientError.HttpClientError) {
+    const annotations = {
+      integration,
+      "server.address": host,
+      ...whenPresent("error.code", Option.getOrUndefined(transportCode(cause)))
+    }
+    yield* Effect.annotateCurrentSpan(annotations)
+    yield* Effect.logWarning("OpenAPI upstream unreachable").pipe(Effect.annotateLogs(annotations))
+    return yield* new InvocationError({
+      code: "network",
+      detail: Option.match(refusedDestination(cause), {
+        onNone: () => `${integration} could not reach ${host}. Check its base URL and that the service is online.`,
+        onSome: (refused) => `${integration}: ${refused.message}`
       })
+    })
+  })
 
-      const withBody = (request: HttpClientRequest.HttpClientRequest, body: RequestBody) => {
-        switch (body.kind) {
-          case "text":
-            return Effect.succeed(HttpClientRequest.bodyText(request, body.value, request.headers["content-type"]))
-          case "form":
-            return Effect.map(formOf(body.parts), (form) => HttpClientRequest.bodyFormData(request, form))
-          case "blob":
-            return Effect.map(blobs.open(body.id), (opened) =>
-              HttpClientRequest.bodyStream(request, opened.content, {
-                contentType: opened.metadata.contentType,
-                contentLength: opened.metadata.bytes
-              })
-            )
-        }
-      }
+const answerOf = Effect.fnUntraced(function* (
+  tool: string,
+  request: HttpClientRequest.HttpClientRequest,
+  response: HttpClientResponse.HttpClientResponse
+) {
+  const contentType = response.headers["content-type"] ?? ""
+  if (response.status < 200 || response.status >= 300) {
+    return yield* upstreamFailure(
+      `${request.method} ${request.url}`,
+      response.status,
+      contentType,
+      yield* response.text
+    )
+  }
+  const stored = Effect.fnUntraced(function* <E>(
+    content: Stream.Stream<Uint8Array, E>,
+    note: (bytes: number) => string
+  ) {
+    const blobs = yield* BlobStore
+    const blob = yield* blobs.write({ contentType, filename: undefined }, content)
+    return {
+      [blobHandleKey]: blob.id,
+      bytes: blob.bytes,
+      contentType,
+      sha256: blob.sha256,
+      note: note(blob.bytes)
+    }
+  })
+  if (contentType !== "" && !isTextualContentType(contentType)) {
+    return yield* stored(response.stream, () => binaryNote(contentType)).pipe(savingResultOf(tool))
+  }
+  const text = yield* response.text
+  if (text === "") return null
+  const bytes = new TextEncoder().encode(text)
+  if (bytes.byteLength > defaultMaxInlineBytes) {
+    const handle = yield* stored(Stream.succeed(bytes), (size) =>
+      oversizeNote(contentType, size, defaultMaxInlineBytes)
+    ).pipe(savingResultOf(tool))
+    return { ...handle, preview: text.slice(0, previewLength) }
+  }
+  return jsonContentType.test(contentType) ? Option.getOrElse(parseJsonString(text), (): Json => text) : text
+})
 
-      return {
-        call: Effect.fn("OpenApiInvoker.call")(function* (call: OpenApiCall) {
-          const split = splitArguments(call.call, call.input)
-          if (split.unknown.length > 0) {
-            return yield* new InvocationError({
-              code: "unknown_argument",
-              detail: `${call.tool} does not accept: ${split.unknown.join(", ")}`,
-              arguments: split.unknown
-            })
-          }
-          const missing = missingArguments(call.call, split.parameters)
-          if (missing.length > 0) {
-            return yield* new InvocationError({
-              code: "missing_argument",
-              detail: `${call.tool} requires: ${missing.join(", ")}`,
-              arguments: missing
-            })
-          }
-
-          const leavingPath = dotSegmentArguments(call.call, split.parameters)
-          if (leavingPath.length > 0) {
-            return yield* new InvocationError({
-              code: "invalid_argument",
-              detail: `${call.tool} cannot use "." or ".." in its path: ${leavingPath.join(", ")}`,
-              arguments: leavingPath
-            })
-          }
-
-          const built = yield* Effect.try({
-            try: () =>
-              buildRequest({
-                call: call.call,
-                server: call.server,
-                parameters: split.parameters,
-                requestBody: split.requestBody
-              }),
-            catch: (cause) =>
-              new SpecError({
-                source: call.tool,
-                detail: `Could not build the request: ${describeCause(cause)}`,
-                cause
-              })
-          })
-
-          const prepared = applyCredential({ url: built.url, headers: { ...built.headers } }, call.credential)
-
-          const request = HttpClientRequest.make(built.method)(prepared.url, {
-            headers: { accept: "application/json, */*", ...prepared.headers }
-          })
-
-          const response = yield* client
-            .execute(Option.isNone(built.body) ? request : yield* withBody(request, built.body.value))
-            .pipe(
-              Effect.catch((cause) => unreachable(call, built.url, cause)),
-              Effect.timeoutOrElse({
-                duration: answerLimit,
-                orElse: () =>
-                  Effect.fail(
-                    new InvocationError({
-                      code: "timeout",
-                      detail: `${call.tool} did not answer in time from ${hostOf(built.url)}`
-                    })
-                  )
-              })
-            )
-
-          const contentType = response.headers["content-type"] ?? ""
-
-          const body = response.stream.pipe(
-            Stream.catchReason("HttpClientError", "EmptyBodyError", () => Stream.empty),
-            Stream.timeoutOrElse({
-              duration: bodyIdleLimit,
-              orElse: () =>
-                Stream.fail(
-                  new InvocationError({
-                    code: "timeout",
-                    detail: `${hostOf(built.url)} answered HTTP ${response.status}, then sent nothing more for ${bodyIdleLimit}`,
-                    status: response.status
-                  })
-                )
-            })
-          )
-          const readWhole = body.pipe(
-            Stream.mkUint8Array,
-            Effect.map((bytes) => utf8.decode(bytes)),
-            Effect.catchTag("HttpClientError", (cause) => unreachable(call, built.url, cause, response.status))
-          )
-
-          if (response.status < 200 || response.status >= 300) {
-            const text = yield* readWhole
-            // `built.url` and not the prepared one: a credential can be placed
-            // in the query string, and this text reaches the caller.
-            return yield* upstreamFailure(`${built.method} ${built.url}`, response.status, contentType, text)
-          }
-
-          const limit = call.maxInlineBytes ?? defaultMaxInlineBytes
-          const textual = isTextualContentType(contentType)
-          const declared = Number(response.headers["content-length"])
-
-          // The common case — a small JSON answer that announced its size — never
-          // touches the disk.
-          if (textual && Number.isFinite(declared) && declared <= limit) {
-            return decodeBody(contentType, yield* readWhole)
-          }
-
-          // Everything else is streamed to disk before anything decides what it
-          // is. Bytes are the lossless superset: text can be recovered from them,
-          // but a decode that has already happened cannot be undone.
-          const filename = filenameFromDisposition(response.headers["content-disposition"])
-          const saving = savingResultOf(call.tool)
-          const stored = yield* saving(
-            blobs.write(
-              { contentType, filename },
-              body.pipe(
-                Stream.catchTag("HttpClientError", (cause) =>
-                  Stream.fromEffect(unreachable(call, built.url, cause, response.status))
-                )
-              )
-            )
-          )
-
-          if (stored.bytes === 0) {
-            yield* blobs.discard(stored.id)
-            return null
-          }
-
-          if (textual && stored.bytes <= limit) {
-            const bytes = yield* saving(blobs.readAll(stored.id))
-            yield* blobs.discard(stored.id)
-            return decodeBody(contentType, utf8.decode(bytes))
-          }
-
-          const preview = textual ? utf8.decode(yield* saving(blobs.readPrefix(stored.id, previewBytes))) : undefined
-
-          return {
-            [blobHandleKey]: stored.id,
-            bytes: stored.bytes,
-            contentType,
-            sha256: stored.sha256,
-            note: textual ? oversizeNote(contentType, stored.bytes, limit) : binaryNote(contentType),
-            ...whenPresent("filename", filename),
-            ...whenPresent("preview", preview)
-          }
-        })
-      }
+export const callOperation = Effect.fn("OpenApi.callOperation")(function* (
+  options: OpenApiCall
+): Effect.fn.Return<Json, InvocationError | StorageError, HttpClient.HttpClient | BlobStore> {
+  const { tool, credential } = options
+  const request = yield* requestOf(options)
+  const host = hostOf(request.url)
+  return yield* HttpClient.execute(
+    Option.match(credential, { onNone: () => request, onSome: (held) => withCredential(request, held) })
+  ).pipe(
+    Effect.flatMap((response) => answerOf(tool, request, response)),
+    Effect.catchTag("HttpClientError", unreachable(options, host)),
+    Effect.timeoutOrElse({
+      duration: answerLimit,
+      orElse: () =>
+        Effect.fail(new InvocationError({ code: "timeout", detail: `${tool} did not answer in time from ${host}` }))
     })
   )
-}
+})

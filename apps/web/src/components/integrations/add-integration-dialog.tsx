@@ -1,5 +1,4 @@
-import { Schema } from "effect"
-import { IntegrationSearchKind, type IntegrationSearchMatch, whenPresent } from "@integragents/contracts"
+import type { IntegrationSearchMatch } from "@integragents/contracts"
 import { Download, Link2, Plus, Search, X } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { useNavigate } from "react-router"
@@ -7,7 +6,6 @@ import { toast } from "sonner"
 
 import { ErrorNotice } from "@/components/error-notice"
 import { IntegrationIcon } from "@/components/integrations/integration-icon"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -18,28 +16,9 @@ import {
   DialogTrigger
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
-import { Select } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import * as gateway from "@/lib/gateway"
 import { keys, useInvalidate, useMutation, useQuery } from "@/lib/queries"
-
-const ALL_KINDS = "__all__"
-const kindOptions = [
-  { value: ALL_KINDS, label: "All types" },
-  { value: "mcp", label: "MCP" },
-  { value: "openapi", label: "OpenAPI" }
-] as const
-
-type KindFilter = IntegrationSearchKind | typeof ALL_KINDS
-const decodeKindFilter = Schema.decodeUnknownSync(Schema.Union([IntegrationSearchKind, Schema.Literal(ALL_KINDS)]))
-
-const installableSurfaces = (result: IntegrationSearchMatch, kind: KindFilter) =>
-  result.surfaces.filter(
-    (surface) =>
-      surface.url !== undefined &&
-      (surface.type === "mcp" || surface.type === "openapi") &&
-      (kind === ALL_KINDS || surface.type === kind)
-  )
 
 /** Text that is a URL installs directly instead of searching. */
 const endpointUrl = (text: string): string | undefined => {
@@ -53,17 +32,13 @@ const matches = (result: IntegrationSearchMatch, query: string): boolean =>
 
 function RegistryCard({
   result,
-  kind,
   installing,
   install
 }: {
   readonly result: IntegrationSearchMatch
-  readonly kind: KindFilter
   readonly installing: string | undefined
   readonly install: (url: string) => void
 }) {
-  const surfaces = installableSurfaces(result, kind)
-  const kinds = [...new Set(surfaces.map((surface) => surface.type))]
   const labels = result.domain.split(".")
   const name =
     result.name === result.domain && labels.length === 2
@@ -71,7 +46,7 @@ function RegistryCard({
       : result.name
 
   return (
-    <article className="flex min-h-56 min-w-0 flex-col rounded-xl border bg-card p-4">
+    <article className="flex min-h-44 min-w-0 flex-col rounded-xl border bg-card p-4">
       <div className="flex min-w-0 items-start gap-3">
         <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted/50">
           <IntegrationIcon host={result.domain} size={28} />
@@ -86,25 +61,18 @@ function RegistryCard({
         </div>
       </div>
       <p className="text-muted-foreground mt-3 line-clamp-2 min-h-10 text-sm">{result.description}</p>
-      <div className="mt-3 flex flex-wrap gap-1.5">
-        {kinds.map((value) => (
-          <Badge key={value} variant="outline">
-            {value === "mcp" ? "MCP" : "OpenAPI"}
-          </Badge>
-        ))}
-      </div>
       <div className="mt-auto flex flex-wrap gap-2 pt-4">
-        {surfaces.map((surface) => (
+        {result.servers.map((server) => (
           <Button
-            key={`${surface.type}-${surface.slug}`}
+            key={server.url}
             size="sm"
             variant="outline"
             disabled={installing !== undefined}
-            onClick={() => install(surface.url ?? "")}
+            onClick={() => install(server.url)}
             className="min-w-0"
           >
             <Download className="size-3" />
-            <span className="truncate">{installing === surface.url ? "Installing…" : `Install ${surface.name}`}</span>
+            <span className="truncate">{installing === server.url ? "Installing…" : `Install ${server.slug}`}</span>
           </Button>
         ))}
       </div>
@@ -114,7 +82,7 @@ function RegistryCard({
 
 function RegistrySkeleton() {
   return Array.from({ length: 9 }, (_, index) => (
-    <div key={index} className="flex min-h-56 flex-col rounded-xl border p-4" aria-hidden>
+    <div key={index} className="flex min-h-44 flex-col rounded-xl border p-4" aria-hidden>
       <div className="flex items-center gap-3">
         <Skeleton className="size-10 shrink-0" />
         <div className="flex-1 space-y-2">
@@ -135,7 +103,6 @@ export function AddIntegrationDialog({ onInstalled }: { readonly onInstalled?: (
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState("")
   const [searchTerm, setSearchTerm] = useState("")
-  const [kind, setKind] = useState<KindFilter>(ALL_KINDS)
   const directUrl = endpointUrl(query)
   const trimmedQuery = directUrl === undefined ? query.trim().toLowerCase() : ""
 
@@ -151,27 +118,21 @@ export function AddIntegrationDialog({ onInstalled }: { readonly onInstalled?: (
     staleTime: 5 * 60_000
   })
   const search = useQuery({
-    queryKey: ["registry", "search", searchTerm, kind],
-    queryFn: () =>
-      gateway.searchRegistry({
-        query: searchTerm,
-        ...whenPresent("kind", kind === ALL_KINDS ? undefined : kind),
-        limit: 100
-      }),
+    queryKey: ["registry", "search", searchTerm],
+    queryFn: () => gateway.searchRegistry({ query: searchTerm, limit: 100 }),
     enabled: open && searchTerm.length > 0,
     staleTime: 5 * 60_000
   })
 
   const results = useMemo(() => {
     const local = (browse.data?.results ?? []).filter(
-      (result) =>
-        installableSurfaces(result, kind).length > 0 && (trimmedQuery.length === 0 || matches(result, trimmedQuery))
+      (result) => trimmedQuery.length === 0 || matches(result, trimmedQuery)
     )
     if (trimmedQuery.length === 0 || searchTerm !== trimmedQuery || search.data === undefined) return local
-    const found = search.data.results.filter((result) => installableSurfaces(result, kind).length > 0)
+    const found = search.data.results
     const domains = new Set(found.map((result) => result.domain))
     return [...found, ...local.filter((result) => !domains.has(result.domain))]
-  }, [browse.data, search.data, searchTerm, kind, trimmedQuery])
+  }, [browse.data, search.data, searchTerm, trimmedQuery])
 
   const install = useMutation({
     mutationFn: gateway.discoverIntegration,
@@ -205,36 +166,29 @@ export function AddIntegrationDialog({ onInstalled }: { readonly onInstalled?: (
         <DialogHeader className="shrink-0 pr-8">
           <DialogTitle>Add an integration</DialogTitle>
           <DialogDescription>
-            Search for a service, or paste the URL of an MCP server or OpenAPI document.
+            Search for an MCP server, or paste its URL. The URL of an OpenAPI document also works, but OpenAPI is legacy
+            and unsupported.
           </DialogDescription>
         </DialogHeader>
-        <div className="flex shrink-0 flex-col gap-2 sm:flex-row">
-          <div className="relative min-w-0 flex-1">
-            <Search className="text-muted-foreground absolute left-2.5 top-1/2 size-4 -translate-y-1/2" />
-            <Input
-              aria-label="Search integrations"
-              className="pl-8 pr-9"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search services, or paste an MCP / OpenAPI URL…"
-            />
-            {query.length > 0 ? (
-              <button
-                type="button"
-                onClick={() => setQuery("")}
-                aria-label="Clear search"
-                className="text-muted-foreground hover:text-foreground absolute right-2 top-1/2 -translate-y-1/2 p-1"
-              >
-                <X className="size-4" />
-              </button>
-            ) : null}
-          </div>
-          <Select
-            className="w-full sm:w-36"
-            value={kind}
-            onValueChange={(value) => setKind(decodeKindFilter(value))}
-            items={kindOptions}
+        <div className="relative shrink-0">
+          <Search className="text-muted-foreground absolute left-2.5 top-1/2 size-4 -translate-y-1/2" />
+          <Input
+            aria-label="Search integrations"
+            className="pl-8 pr-9"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search MCP servers, or paste a URL…"
           />
+          {query.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => setQuery("")}
+              aria-label="Clear search"
+              className="text-muted-foreground hover:text-foreground absolute right-2 top-1/2 -translate-y-1/2 p-1"
+            >
+              <X className="size-4" />
+            </button>
+          ) : null}
         </div>
         {error === null ? null : (
           <ErrorNotice
@@ -283,7 +237,6 @@ export function AddIntegrationDialog({ onInstalled }: { readonly onInstalled?: (
                   <RegistryCard
                     key={result.domain}
                     result={result}
-                    kind={kind}
                     installing={installing}
                     install={(url) => install.mutate(url)}
                   />
@@ -293,7 +246,7 @@ export function AddIntegrationDialog({ onInstalled }: { readonly onInstalled?: (
           ) : (
             <div className="text-muted-foreground flex min-h-56 items-center justify-center rounded-xl border border-dashed px-4 text-center text-sm">
               {error === null
-                ? "No matching integrations. Try another search or type."
+                ? "No matching integrations. Try another search, or paste the URL."
                 : "Could not load integrations. Paste the integration's URL to add it directly."}
             </div>
           )}

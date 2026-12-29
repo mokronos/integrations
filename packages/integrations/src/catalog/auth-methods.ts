@@ -1,7 +1,14 @@
-import { Option } from "effect"
-import type { CompiledSecurityScheme } from "../openapi/compile.ts"
+import { Option, Schema } from "effect"
 import { customHeadersTemplate, whenPresent } from "@integragents/contracts"
-import type { AuthMethod, AuthPlacement, McpProbe } from "@integragents/contracts"
+import type { AuthMethod, AuthPlacement, Json, McpProbe } from "@integragents/contracts"
+
+/** A connection's credential, and where its auth method says it goes in a request. */
+export interface ResolvedCredential {
+  readonly value: string
+  readonly placements: ReadonlyArray<AuthPlacement>
+  /** Sent as they are, in place of `value`. */
+  readonly headers?: Readonly<Record<string, string>>
+}
 
 const bearerPlacements: ReadonlyArray<AuthPlacement> = [
   {
@@ -62,77 +69,68 @@ export const mcpAuthMethods = (probe: McpProbe, endpoint: string): ReadonlyArray
   ]
 }
 
-const httpSchemeMethod = (scheme: CompiledSecurityScheme): Option.Option<AuthMethod> => {
-  const kind = Option.getOrElse(scheme.scheme, () => "bearer").toLowerCase()
-  if (kind === "basic") {
-    return Option.some({
-      id: scheme.name,
-      label: `${scheme.name} (HTTP basic)`,
-      kind: "header",
-      template: scheme.name,
-      placements: basicPlacements
+const SecurityScheme = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("http"), scheme: Schema.String }),
+  Schema.Struct({ type: Schema.Literal("apiKey"), in: Schema.Literals(["header", "query"]), name: Schema.String }),
+  Schema.Struct({
+    type: Schema.Literal("oauth2"),
+    flows: Schema.Struct({
+      authorizationCode: Schema.Struct({
+        authorizationUrl: Schema.String,
+        tokenUrl: Schema.String,
+        scopes: Schema.optional(Schema.Record(Schema.String, Schema.Json))
+      })
     })
-  }
-  if (kind === "bearer") {
-    return Option.some({
-      id: scheme.name,
-      label: `${scheme.name} (bearer token)`,
-      kind: "header",
-      template: scheme.name,
-      placements: bearerPlacements
-    })
-  }
-  return Option.none()
-}
+  }),
+  Schema.Struct({ type: Schema.Literal("openIdConnect"), openIdConnectUrl: Schema.String })
+])
 
-const apiKeyMethod = (scheme: CompiledSecurityScheme): Option.Option<AuthMethod> => {
-  const carrier = Option.getOrElse(scheme.in, () => "header" as const)
-  const name = Option.getOrElse(scheme.headerName, () => scheme.name)
-  if (carrier === "cookie") {
-    return Option.none()
-  }
-  return Option.some({
-    id: scheme.name,
-    label: `${scheme.name} (API key in ${carrier})`,
-    kind: "apikey",
-    template: scheme.name,
-    placements: [{ carrier, name, prefix: "" }]
-  })
-}
+const decodeSecurityScheme = Schema.decodeUnknownOption(SecurityScheme)
 
-const oauthMethod = (scheme: CompiledSecurityScheme): Option.Option<AuthMethod> => {
-  const discoveryUrl = scheme.openIdConnectUrl
-  const authorizationUrl = scheme.authorizationUrl
-  const tokenUrl = scheme.tokenUrl
-  if (Option.isNone(discoveryUrl) && (Option.isNone(authorizationUrl) || Option.isNone(tokenUrl))) {
-    return Option.none()
-  }
-  return Option.some({
-    id: scheme.name,
-    label: `${scheme.name} (OAuth)`,
-    kind: "oauth",
-    template: scheme.name,
-    oauth: {
-      ...whenPresent("discoveryUrl", Option.getOrUndefined(discoveryUrl)),
-      ...whenPresent("authorizationUrl", Option.getOrUndefined(authorizationUrl)),
-      ...whenPresent("tokenUrl", Option.getOrUndefined(tokenUrl)),
-      ...whenPresent("scopes", scheme.scopes.length === 0 ? undefined : scheme.scopes)
+const securitySchemeMethod = (name: string, scheme: typeof SecurityScheme.Type): AuthMethod | undefined => {
+  const named = { id: name, template: name }
+  switch (scheme.type) {
+    case "http":
+      switch (scheme.scheme.toLowerCase()) {
+        case "basic":
+          return { ...named, label: `${name} (HTTP basic)`, kind: "header", placements: basicPlacements }
+        case "bearer":
+          return { ...named, label: `${name} (bearer token)`, kind: "header", placements: bearerPlacements }
+        default:
+          return undefined
+      }
+    case "apiKey":
+      return {
+        ...named,
+        label: `${name} (API key in ${scheme.in})`,
+        kind: "apikey",
+        placements: [{ carrier: scheme.in, name: scheme.name, prefix: "" }]
+      }
+    case "oauth2": {
+      const { authorizationUrl, tokenUrl, scopes = {} } = scheme.flows.authorizationCode
+      const requested = Object.keys(scopes)
+      return {
+        ...named,
+        label: `${name} (OAuth)`,
+        kind: "oauth",
+        oauth: { authorizationUrl, tokenUrl, ...whenPresent("scopes", requested.length === 0 ? undefined : requested) }
+      }
     }
-  })
+    case "openIdConnect":
+      return { ...named, label: `${name} (OAuth)`, kind: "oauth", oauth: { discoveryUrl: scheme.openIdConnectUrl } }
+  }
 }
 
-export const openApiAuthMethods = (schemes: ReadonlyArray<CompiledSecurityScheme>): ReadonlyArray<AuthMethod> => {
-  const methods = schemes.flatMap((scheme) => {
-    switch (scheme.type) {
-      case "http":
-        return Option.toArray(httpSchemeMethod(scheme))
-      case "apiKey":
-        return Option.toArray(apiKeyMethod(scheme))
-      case "oauth2":
-      case "openIdConnect":
-        return Option.toArray(oauthMethod(scheme))
-    }
-  })
+/** The security schemes of an OpenAPI document that the gateway can hold a credential for. */
+export const openApiAuthMethods = (
+  schemes: ReadonlyArray<readonly [name: string, scheme: Json]>
+): ReadonlyArray<AuthMethod> => {
+  const methods = schemes.flatMap(
+    ([name, scheme]) =>
+      Option.getOrUndefined(
+        Option.map(decodeSecurityScheme(scheme), (decoded) => securitySchemeMethod(name, decoded))
+      ) ?? []
+  )
   return methods.length === 0 ? [noAuthMethod] : methods
 }
 

@@ -8,7 +8,6 @@ import {
   ConnectionOwner,
   Integration,
   IntegrationDiscovery,
-  IntegrationSearchKind,
   IntegrationSearchResponse,
   IntegrationSlug,
   IntegrationOverview,
@@ -104,8 +103,7 @@ export const ProvisioningGroup = HttpApiGroup.make("provisioning")
     HttpApiEndpoint.get("registrySearch", "/v1/registry/search", {
       query: {
         q: Schema.String,
-        limit: PositiveIntFromString.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(PositiveInt.make(5)))),
-        kind: Schema.optional(IntegrationSearchKind)
+        limit: PositiveIntFromString.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(PositiveInt.make(5))))
       },
       success: IntegrationSearchResponse,
       error: IntegrationError.members

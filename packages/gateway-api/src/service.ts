@@ -69,7 +69,7 @@ export interface GatewayServiceOptions {
   readonly encryption?: Encryption
   /** Whether a missing `INTEGRATIONS_MASTER_KEY` may fall back to the key file. Defaults to true. */
   readonly masterKeyFile?: boolean
-  /** Where uploaded and oversized response bodies live. Defaults to files under `home`. */
+  /** Where oversized and binary answers live. Defaults to files under `home`. */
   readonly blobs?: Layer.Layer<BlobStore, never, SqlClient.SqlClient>
   readonly home?: string
   readonly maintenance?: boolean
@@ -77,8 +77,6 @@ export interface GatewayServiceOptions {
   readonly secureCookies?: boolean
   /** Where finished spans are appended. Without one they only leave over OTLP, when configured. */
   readonly traceFile?: string
-  /** Names this build of the host, so a start by the same build keeps the OpenAPI tools it compiled before. */
-  readonly build?: string
 }
 
 interface GatewayCore {
@@ -143,8 +141,7 @@ const buildCoreWith = async (options: GatewayServiceOptions, telemetry: Telemetr
       blobs: options.blobs ?? BlobStore.fileLayer(home),
       publicUrlOf: resolvePublicUrl,
       authorizeLocally: authorizeInBrowser,
-      ...whenPresent("maintenance", options.maintenance),
-      ...whenPresent("build", options.build)
+      ...whenPresent("maintenance", options.maintenance)
     }).pipe(
       Layer.provide(Layer.mergeAll(options.sqlClient ?? libsqlLayer(`${home}/gateway.sqlite`), egress, telemetry.layer))
     )
@@ -241,7 +238,6 @@ export interface ServeOptions {
   readonly home?: string
   readonly web?: boolean
   readonly webDirectory?: string
-  readonly build?: string
 }
 
 export interface RunningGateway {

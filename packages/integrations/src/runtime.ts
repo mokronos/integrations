@@ -7,7 +7,7 @@ import { HttpClient } from "effect/http"
 import { Reactivity } from "effect/reactivity"
 import { SqlClient } from "effect/sql"
 import { LibsqlClient } from "@effect/sql-libsql"
-import { CatalogBuild, CatalogStore } from "./catalog/store.ts"
+import { CatalogStore } from "./catalog/store.ts"
 import { Egress } from "./egress/egress.ts"
 import { defaultUrlPolicy } from "./egress/url-policy.ts"
 import { CredentialStore } from "./storage/credentials.ts"
@@ -22,8 +22,6 @@ import { ToolsListener } from "./integrations/tool-lists.ts"
 import type { ToolsChange } from "./integrations/tool-lists.ts"
 import { McpClient } from "./mcp/client.ts"
 import { OAuthFlows } from "./oauth/flows.ts"
-import { OpenApiInvoker } from "./openapi/invoke.ts"
-import { SpecCache } from "./openapi/cache.ts"
 
 export const unavailableHttpClientLayer: Layer.Layer<HttpClient.HttpClient> = Layer.succeed(
   HttpClient.HttpClient,
@@ -35,26 +33,13 @@ const unavailableEgressLayer: Layer.Layer<Egress> = Layer.succeed(Egress, {
   fetch: () => Promise.reject(new Error("Unexpected HTTP request"))
 })
 
-const clientsLayer: Layer.Layer<McpClient | OpenApiInvoker, never, HttpClient.HttpClient | Egress | BlobStore> =
-  Layer.mergeAll(McpClient.layer, OpenApiInvoker.layer)
-
 const capabilitiesLayer: Layer.Layer<
-  Integrations | OAuthFlows | SpecCache | CatalogStore,
+  Integrations | OAuthFlows | CatalogStore,
   never,
-  Database | CredentialStore | HttpClient.HttpClient | Egress | McpClient | OpenApiInvoker | BlobStore
-> = Integrations.layer.pipe(
-  Layer.provideMerge(Layer.mergeAll(SpecCache.layer, OAuthFlows.layer)),
-  Layer.provideMerge(CatalogStore.layer)
-)
+  Database | CredentialStore | HttpClient.HttpClient | Egress | McpClient | BlobStore
+> = Integrations.layer.pipe(Layer.provideMerge(OAuthFlows.layer), Layer.provideMerge(CatalogStore.layer))
 
-export type IntegrationServices =
-  | Integrations
-  | McpClient
-  | OAuthFlows
-  | OpenApiInvoker
-  | SpecCache
-  | CatalogStore
-  | BlobStore
+export type IntegrationServices = Integrations | McpClient | OAuthFlows | CatalogStore | BlobStore
 
 export const integrationMigrationSet = { ledger: "integration_migration", migrations: integrationMigrations } as const
 
@@ -63,8 +48,6 @@ export const applyIntegrationMigrations = (sql: SqlClient.SqlClient) => applyMig
 export interface IntegrationLayerOptions {
   readonly encryption: Encryption
   readonly blobs: Layer.Layer<BlobStore, never, SqlClient.SqlClient>
-  /** Names this build of the host. Tools it compiled are kept until another build starts; without it, only until the next start. */
-  readonly build?: string
   /** Told of every change to a connection's tools, before whoever caused it goes on. */
   readonly onToolsChanged?: (change: ToolsChange) => Effect.Effect<void>
 }
@@ -77,13 +60,12 @@ export const integrationLayer = (
   options: IntegrationLayerOptions
 ): Layer.Layer<IntegrationServices, never, SqlClient.SqlClient | HttpClient.HttpClient | Egress> =>
   capabilitiesLayer.pipe(
-    Layer.provideMerge(clientsLayer),
+    Layer.provideMerge(McpClient.layer),
     Layer.provideMerge(options.blobs),
     Layer.provide(
       Layer.mergeAll(
         Database.layer,
         CredentialStore.sqlLayer(options.encryption),
-        Layer.succeed(CatalogBuild, options.build),
         options.onToolsChanged === undefined ? Layer.empty : Layer.succeed(ToolsListener, options.onToolsChanged)
       )
     )
@@ -109,13 +91,11 @@ export const temporarySqlLayer: Layer.Layer<SqlClient.SqlClient> = Layer.unwrap(
 )
 
 export const stubbedLayer = (
-  clients: Layer.Layer<McpClient | OpenApiInvoker>
-): Layer.Layer<
-  Integrations | OAuthFlows | SpecCache | CatalogStore | McpClient | OpenApiInvoker | Database | CredentialStore
-> =>
+  mcp: Layer.Layer<McpClient>
+): Layer.Layer<Integrations | OAuthFlows | CatalogStore | McpClient | Database | CredentialStore> =>
   capabilitiesLayer.pipe(
     Layer.provideMerge(
-      Layer.mergeAll(clients, unavailableHttpClientLayer, unavailableEgressLayer, BlobStore.temporaryLayer)
+      Layer.mergeAll(mcp, unavailableHttpClientLayer, unavailableEgressLayer, BlobStore.temporaryLayer)
     ),
     Layer.provideMerge(
       Layer.mergeAll(Database.layer, CredentialStore.sqlLayer(createEncryption(randomBytes(32)))).pipe(

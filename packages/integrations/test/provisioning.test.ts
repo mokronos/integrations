@@ -3,11 +3,10 @@ import { Effect, Layer } from "effect"
 import type { EndpointClassification } from "@integragents/contracts"
 import { Integrations } from "../src/integrations.ts"
 import { McpClient } from "../src/mcp/client.ts"
-import { OpenApiInvoker } from "../src/openapi/invoke.ts"
 import { installClassified } from "../src/provision.ts"
 import { stubbedLayer } from "../src/runtime.ts"
 
-const services = stubbedLayer(Layer.mergeAll(Layer.mock(McpClient)({}), Layer.mock(OpenApiInvoker)({})))
+const services = stubbedLayer(Layer.mock(McpClient)({}))
 
 const classification: EndpointClassification = {
   kind: "mcp",

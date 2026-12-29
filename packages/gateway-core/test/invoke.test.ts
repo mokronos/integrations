@@ -1,14 +1,11 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Clock, Effect, Layer, Predicate, Tracer } from "effect"
+import { Clock, Effect, Layer, Option, Predicate, Tracer } from "effect"
 import { TestClock } from "effect/testing"
 import { IdempotencyKey, type Json, whenPresent, whenPresentMap } from "@integragents/contracts"
 import {
   AuthTemplateSlug,
-  CatalogStore,
   Integrations,
-  InvocationError,
   McpClient,
-  OpenApiInvoker,
   stubbedLayer,
   unavailableHttpClientLayer
 } from "@integragents/integrations"
@@ -39,49 +36,44 @@ const alias = aliasForConnection(sandboxConnection)
 const alice = SubjectId.make("alice")
 const bob = SubjectId.make("bob")
 
-const specSource = "https://sandbox.example.com/openapi.json"
-const spec = JSON.stringify({
-  openapi: "3.0.3",
-  info: { title: "Sandbox", version: "1" },
-  servers: [{ url: "https://sandbox.example.com" }],
-  paths: {
-    "/run": {
-      post: {
-        operationId: "run_command",
-        parameters: [{ name: "command", in: "query", required: true, schema: { type: "string" } }],
-        responses: { "200": { description: "ok" } }
-      }
-    }
-  }
-})
+const seenBy = (seen: Array<Json>) =>
+  Layer.mock(McpClient)({
+    listTools: () =>
+      Effect.succeed({
+        era: "modern" as const,
+        instructions: "",
+        ttlMs: Option.none(),
+        tools: [
+          {
+            name: "run_command",
+            description: "Run a shell command",
+            inputSchema: { type: "object", properties: { command: { type: "string" } }, required: ["command"] }
+          }
+        ]
+      }),
+    callTool: (_server, _credential, _tool, input) =>
+      Effect.sync(() => {
+        const failed = Predicate.hasProperty(input, "command") && input.command === "fail"
+        if (!failed) seen.push(input)
+        return {
+          kind: "complete" as const,
+          declined: [],
+          toolsChanged: false,
+          result: failed
+            ? { isError: true, content: [{ type: "text", text: "disk full" }] }
+            : { structuredContent: { exitCode: 0, ran: input }, content: [] }
+        }
+      })
+  })
 
-/** The real integrations with a sandbox API whose commands land in `seen`; `fail` fails. */
+/** The real integrations with a sandbox server whose commands land in `seen`; `fail` fails. */
 const sandboxLayer = (seen: Array<Json>) =>
-  Layer.mergeAll(
-    stubbedLayer(
-      Layer.mergeAll(
-        Layer.mock(McpClient)({}),
-        Layer.mock(OpenApiInvoker)({
-          call: ({ input }) =>
-            Predicate.hasProperty(input, "command") && input.command === "fail"
-              ? Effect.fail(new InvocationError({ code: "tool_error", detail: "disk full" }))
-              : Effect.sync((): Json => {
-                  seen.push(input)
-                  return { exitCode: 0, ran: input }
-                })
-        })
-      )
-    ),
-    unavailableHttpClientLayer,
-    testServices
-  )
+  Layer.mergeAll(stubbedLayer(seenBy(seen)), unavailableHttpClientLayer, testServices)
 
 const unusedBlobs: BlobStore["Service"] = {
   write: () => Effect.die("unused"),
   readAll: () => Effect.die("unused"),
-  readPrefix: () => Effect.die("unused"),
   open: () => Effect.die("unused"),
-  discard: () => Effect.die("unused"),
   expire: () => Effect.succeed(0)
 }
 
@@ -99,8 +91,23 @@ const harness = Effect.fnUntraced(function* (
     }).pipe(Effect.withSpan("delivering"))
   )
   const integrations = yield* Integrations
-  yield* (yield* CatalogStore).putSpecDocument(specSource, spec)
-  yield* integrations.addOpenApi({ spec: specSource, slug: sandbox })
+  yield* integrations.addMcp({
+    endpoint: "https://sandbox.example.com/mcp",
+    name: "Sandbox",
+    slug: sandbox,
+    probe: {
+      connected: true,
+      requiresAuthentication: false,
+      requiresOAuth: false,
+      supportsDynamicRegistration: false,
+      scopes: [],
+      name: "Sandbox",
+      slug: "sandbox",
+      era: "modern",
+      serverName: "Sandbox",
+      instructions: null
+    }
+  })
   yield* integrations.createConnection({ ...sandboxConnection, template: AuthTemplateSlug.make("none") })
   const profile = yield* store.createProfile({
     id: yield* newProfileId,
@@ -149,7 +156,7 @@ describe("calls through the gateway", () => {
         decidedBy: "operator@example.com"
       })
 
-      expect(outcome).toEqual({ status: "succeeded", result: { exitCode: 0, ran: { command: "rm -rf build" } } })
+      expect(outcome).toMatchObject({ status: "succeeded", result: { exitCode: 0, ran: { command: "rm -rf build" } } })
       expect(seen).toEqual([{ command: "rm -rf build" }])
       expect(yield* auditOf(store)).toEqual(
         [
@@ -439,7 +446,10 @@ describe("approving with edited arguments", () => {
         "command"
       ])
       expect(seen).toEqual([{ command: "rm -rf ./build" }])
-      expect(outcome).toEqual({ status: "succeeded", result: { exitCode: 0, ran: { command: "rm -rf ./build" } } })
+      expect(outcome).toMatchObject({
+        status: "succeeded",
+        result: { exitCode: 0, ran: { command: "rm -rf ./build" } }
+      })
       expect([approval.arguments, approval.editedArguments]).toEqual([
         { command: "rm -rf /" },
         { command: "rm -rf ./build" }
@@ -495,7 +505,7 @@ describe("an idempotency key", () => {
       const refused = yield* invoke("deploy", { key: "b" })
       const unkeyedAgain = yield* invoke("deploy")
 
-      expect(collected).toEqual({ status: "succeeded", result: { exitCode: 0, ran: { command: "deploy" } } })
+      expect(collected).toMatchObject({ status: "succeeded", result: { exitCode: 0, ran: { command: "deploy" } } })
       expect(again).toEqual(collected)
       expect(refused.status).toBe("denied")
       expect(unkeyedAgain).toEqual(unkeyed)

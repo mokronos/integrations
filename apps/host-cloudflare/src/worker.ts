@@ -64,7 +64,6 @@ export default GatewayWorker.make(
       env: {
         INTEGRATIONS_MASTER_KEY: yield* masterKey,
         INTEGRATIONS_PUBLIC_URL: Cloudflare.Worker.URL,
-        CF_VERSION_METADATA: Cloudflare.Workers.VersionMetadata(),
         ...(yield* passThrough(
           [
             "INTEGRATIONS_GOOGLE_CLIENT_ID",

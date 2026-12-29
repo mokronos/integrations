@@ -37,30 +37,7 @@ export const handlesIn = (value: Json): ReadonlyArray<BlobHandle> =>
           : []
   })
 
-/**
- * The minimal form: a returned handle also satisfies it, so bytes that came out
- * of one call can be passed straight into the next without a round trip.
- */
-export const BlobRef = Schema.Struct({ [blobHandleKey]: BlobId })
-export type BlobRef = typeof BlobRef.Type
-
-/** What an agent writes to send a local file: resolved to a `BlobRef` by the CLI. */
-export const localFileKey = "@integrations/file"
-
-export const LocalFileRef = Schema.Struct({ [localFileKey]: Schema.String })
-export type LocalFileRef = typeof LocalFileRef.Type
-
-export const BlobUpload = Schema.Struct({
-  [blobHandleKey]: BlobId,
-  bytes: Schema.Number,
-  contentType: Schema.String,
-  sha256: Schema.String
-})
-export type BlobUpload = typeof BlobUpload.Type
-
 export const defaultMaxInlineBytes = 64 * 1024
-
-export const defaultMaxUploadBytes = 128 * 1024 * 1024
 
 export const isTextualContentType = (contentType: string): boolean => {
   const kind = contentType.split(";")[0]?.trim().toLowerCase() ?? ""
@@ -89,25 +66,3 @@ export const oversizeNote = (contentType: string, bytes: number, limit: number):
   `${describeBytes(bytes)} of ${contentType} exceeds the ${describeBytes(limit)} inline limit. ` +
   `The full response was written to disk; read it from "path". ` +
   `Filter it with jq or similar rather than reading the whole file into context.`
-
-const plainFilename = /(?:^|;)\s*filename\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^;]+))/i
-const encodedFilename = /(?:^|;)\s*filename\*\s*=\s*([^';]*)'[^';]*'([^;]+)/i
-
-/** The value of `filename*`, percent-encoded bytes in a character set the header names (RFC 8187). */
-const decodedFilename = (disposition: string): string | undefined => {
-  const [, charset, encoded] = encodedFilename.exec(disposition) ?? []
-  if (charset === undefined || encoded === undefined) return undefined
-  const text = encoded.trim().replace(/%([0-9a-f]{2})/gi, (_, byte: string) => String.fromCharCode(parseInt(byte, 16)))
-  try {
-    return new TextDecoder(charset).decode(Uint8Array.from(text, (character) => character.charCodeAt(0)))
-  } catch {
-    return undefined
-  }
-}
-
-export const filenameFromDisposition = (disposition: string | undefined): string | undefined => {
-  if (disposition === undefined) return undefined
-  const [, quoted, bare] = plainFilename.exec(disposition) ?? []
-  const name = decodedFilename(disposition) ?? quoted?.replace(/\\(["\\])/g, "$1") ?? bare?.trim()
-  return name?.split(/[/\\]/).pop() || undefined
-}

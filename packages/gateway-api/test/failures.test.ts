@@ -3,7 +3,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer, Tracer } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { whenPresent, whenPresentMap } from "@integragents/contracts"
-import { McpError, SpecError } from "@integragents/integrations"
+import { McpError } from "@integragents/integrations"
 import { recordingTracer } from "@integragents/observability"
 import { createGatewayHandler, defaultTenantId, generateApiKey, GatewayStoreError, newProfileId } from "./gateway.ts"
 import type { GatewayStore } from "./gateway.ts"
@@ -52,9 +52,6 @@ const setup = Effect.fnUntraced(function* (
           mcp: {
             probe: (endpoint: string) =>
               Effect.fail(new McpError({ endpoint, reason: "network", detail: "fetch failed" }))
-          },
-          specs: {
-            compileUrl: (url: string) => Effect.fail(new SpecError({ source: url, detail: "fetch failed" }))
           }
         }
       : {}

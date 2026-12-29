@@ -1,7 +1,7 @@
 /** The skill this gateway serves over MCP: how to use it through its MCP tools rather than the `i` CLI. */
 export const integrationsMcpSkill = `---
 name: integrations-mcp
-description: Use the integrations gateway's MCP tools to find, authorize, and call external services (Linear, GitHub, Gmail, Slack, any OpenAPI or MCP endpoint). Use when a task needs an outside service and this MCP server is connected.
+description: Use the integrations gateway's MCP tools to find, authorize, and call external services (Linear, GitHub, Gmail, Slack, any MCP server). Use when a task needs an outside service and this MCP server is connected.
 ---
 
 # Integrations gateway over MCP

@@ -6,27 +6,15 @@ import { CatalogStore } from "../src/catalog/store.ts"
 import { classify } from "../src/classify.ts"
 import { Egress } from "../src/egress/egress.ts"
 import { defaultUrlPolicy } from "../src/egress/url-policy.ts"
-import { StorageError } from "../src/errors.ts"
 import { McpClient } from "../src/mcp/client.ts"
-import { SpecCache } from "../src/openapi/cache.ts"
+import { loadSpec } from "../src/openapi/document.ts"
 import { temporarySqlLayer } from "../src/runtime.ts"
 import { Database } from "../src/storage/database.ts"
 
-const servicesOver = (catalog: typeof CatalogStore.layer) =>
-  Layer.mergeAll(McpClient.layer, SpecCache.layer).pipe(
-    Layer.provideMerge(catalog),
-    Layer.provideMerge(Layer.mergeAll(Database.layer, Egress.layer(defaultUrlPolicy))),
-    Layer.provide(temporarySqlLayer)
-  )
-const services = servicesOver(CatalogStore.layer)
-
-const unreadableDocuments = Layer.effect(
-  CatalogStore,
-  Effect.map(CatalogStore, (store) => ({
-    ...store,
-    findSpecDocument: () => Effect.fail(new StorageError({ message: "disk I/O error" }))
-  }))
-).pipe(Layer.provide(CatalogStore.layer))
+const services = Layer.mergeAll(McpClient.layer, CatalogStore.layer).pipe(
+  Layer.provideMerge(Layer.mergeAll(Database.layer, Egress.layer(defaultUrlPolicy))),
+  Layer.provide(temporarySqlLayer)
+)
 
 /** A server that takes every request and never answers; `arrived` completes once a request of `method` reaches it. */
 const silentServer = Effect.fnUntraced(function* (method: string) {
@@ -40,7 +28,7 @@ const silentServer = Effect.fnUntraced(function* (method: string) {
 
 const notFound = loopbackServer(() => new Response("no", { status: 404 }))
 
-const refusal = (url: string) => Effect.flip(Effect.catchTag(classify(url), "StorageError", Effect.die))
+const refusal = (url: string) => Effect.flip(classify(url))
 
 describe("detecting an integration", () => {
   it.live("asks for the scheme a URL leaves out instead of probing it", () =>
@@ -82,14 +70,6 @@ describe("detecting an integration", () => {
     }).pipe(Effect.provide(services))
   )
 
-  it.live("says that the database failed rather than that the document is no specification", () =>
-    Effect.gen(function* () {
-      const origin = yield* notFound
-      const failure = yield* Effect.flip(classify(`${origin}/openapi.json`))
-      expect(failure._tag).toBe("StorageError")
-    }).pipe(Effect.provide(servicesOver(unreadableDocuments)))
-  )
-
   it.effect("gives up on a server that never answers once the connect timeout passes, without trying OpenAPI too", () =>
     Effect.gen(function* () {
       const silent = yield* silentServer("POST")
@@ -110,9 +90,7 @@ describe("detecting an integration", () => {
   it.effect("gives up on an OpenAPI document that never arrives once the same timeout passes", () =>
     Effect.gen(function* () {
       const silent = yield* silentServer("GET")
-      const compiling = yield* Effect.forkChild(
-        Effect.flip(Effect.flatMap(SpecCache, (specs) => specs.compileUrl(`${silent.url}/openapi.json`)))
-      )
+      const compiling = yield* Effect.forkChild(Effect.flip(loadSpec(`${silent.url}/openapi.json`)))
       yield* Deferred.await(silent.arrived)
 
       yield* TestClock.adjust("30 seconds")

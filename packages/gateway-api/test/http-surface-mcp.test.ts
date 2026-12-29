@@ -256,24 +256,6 @@ describe("gateway http surface", () => {
     }).pipe(Effect.provide(testServices))
   )
 
-  it.effect("refuses local file arguments it cannot upload", () =>
-    Effect.gen(function* () {
-      const { handle, key, calls } = yield* setup()
-      const client = yield* mcpClient(handle, key.secret)
-
-      const refused = yield* Effect.promise(() =>
-        client.callTool({
-          name: "user__sebastian__gmail__work__sendEmail",
-          arguments: { to: "a@b.c", attachment: { "@integrations/file": "/tmp/report.pdf" } }
-        })
-      )
-      expect(refused.isError).toBe(true)
-      expect(mcpText(refused)).toContain("Code: NotImplemented")
-      expect(mcpText(refused)).toContain("POST /v1/blobs")
-      expect(calls).toEqual([])
-    }).pipe(Effect.provide(testServices))
-  )
-
   it.effect("asks for approval in an MCP client that supports elicitation", () =>
     Effect.gen(function* () {
       const { handle, key, calls, store } = yield* setup({ decision: "require_approval" })

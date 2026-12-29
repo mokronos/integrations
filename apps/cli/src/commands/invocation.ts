@@ -8,14 +8,14 @@ import type {
   Json
 } from "@integragents/contracts"
 import { exitCodes, ReportedFailure } from "../failure.ts"
-import type { GatewayCallFailure, GatewayTransport } from "@integragents/client"
+import type { GatewayTransport } from "@integragents/client"
 import { Effect, FileSystem, Option, Schema } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { IdempotencyKey, InvocationOutcome, ToolName, whenPresent, whenTrue } from "@integragents/contracts"
 import type { IntegrationsCliError } from "../connection.ts"
 import { attempt, cliError, thrownMessage } from "../connection.ts"
 import { jsonOutput, withNext, writeStdoutLine } from "../output.ts"
-import { requireSaved, resolveFileArguments, saveFiles } from "../blobs.ts"
+import { requireSaved, saveFiles } from "../blobs.ts"
 import {
   acceptedResponses,
   answerTemplate,
@@ -125,7 +125,7 @@ const report = (
 
 /** Makes a call and reports what became of it; one that asks its user something is kept for `i answer`. */
 const invoke = (
-  prepare: (client: GatewayTransport) => Effect.Effect<Prepared, IntegrationsCliError | GatewayCallFailure>,
+  prepare: Effect.Effect<Prepared, GatewayError | IntegrationsCliError>,
   options: {
     readonly out: Option.Option<string>
     readonly verbose: boolean
@@ -140,7 +140,7 @@ const invoke = (
           Effect.flatMap(execute({ payload }), (outcome) =>
             settleOutcome(client, outcome, Option.getOrUndefined(options.out))
           )
-        let payload = yield* prepare(client)
+        let payload = yield* prepare
         let settled = yield* call(payload)
         const { pages } = options
         if (pages === undefined) return report(payload, settled, options.verbose)
@@ -208,19 +208,17 @@ export const executeCommand = Command.make(
   },
   ({ alias, tool, json, file, pages, maxPages, idempotencyKey, out, verbose }) =>
     invoke(
-      (client) =>
-        Effect.gen(function* () {
-          if (Option.isSome(pages) && (Option.isSome(idempotencyKey) || Option.isSome(out))) {
-            return yield* cliError("--pages makes many calls, so it takes no --idempotency-key and no --out")
-          }
-          const written = yield* readJsonArgument(Option.getOrUndefined(json), Option.getOrUndefined(file))
-          return {
-            alias,
-            tool,
-            arguments: yield* resolveFileArguments(client, written),
-            ...whenPresent("idempotencyKey", Option.getOrUndefined(idempotencyKey))
-          }
-        }),
+      Effect.gen(function* () {
+        if (Option.isSome(pages) && (Option.isSome(idempotencyKey) || Option.isSome(out))) {
+          return yield* cliError("--pages makes many calls, so it takes no --idempotency-key and no --out")
+        }
+        return {
+          alias,
+          tool,
+          arguments: yield* readJsonArgument(Option.getOrUndefined(json), Option.getOrUndefined(file)),
+          ...whenPresent("idempotencyKey", Option.getOrUndefined(idempotencyKey))
+        }
+      }),
       {
         out,
         verbose,
@@ -253,19 +251,18 @@ export const answerCommand = Command.make(
   },
   ({ id, json, decline, cancel, out, verbose }) =>
     invoke(
-      () =>
-        Effect.gen(function* () {
-          if ([decline, cancel, Option.isSome(json)].filter(Boolean).length > 1) {
-            return yield* cliError("Pass the user's answer, --decline, or --cancel: only one of them")
-          }
-          const { inputRequests, requestState, ...call } = yield* readQuestion(id)
-          const inputResponses = decline
-            ? refusedResponses(inputRequests, "decline")
-            : cancel
-              ? refusedResponses(inputRequests, "cancel")
-              : yield* acceptedResponses(inputRequests, yield* readJsonArgument(Option.getOrUndefined(json), undefined))
-          return { ...call, answer: { inputResponses, requestState } }
-        }),
+      Effect.gen(function* () {
+        if ([decline, cancel, Option.isSome(json)].filter(Boolean).length > 1) {
+          return yield* cliError("Pass the user's answer, --decline, or --cancel: only one of them")
+        }
+        const { inputRequests, requestState, ...call } = yield* readQuestion(id)
+        const inputResponses = decline
+          ? refusedResponses(inputRequests, "decline")
+          : cancel
+            ? refusedResponses(inputRequests, "cancel")
+            : yield* acceptedResponses(inputRequests, yield* readJsonArgument(Option.getOrUndefined(json), undefined))
+        return { ...call, answer: { inputResponses, requestState } }
+      }),
       { out, verbose }
     ).pipe(Effect.tap(() => forgetQuestion(id)))
 ).pipe(Command.withDescription("Finish a call that asked your user something, with what they said"))

@@ -101,12 +101,6 @@ export const sqlBlobStore = (sql: SqlClient.SqlClient): BlobStore["Service"] => 
         Effect.map(concatBytes)
       ),
 
-    readPrefix: (id, bytes) =>
-      metadataOf(id).pipe(
-        Effect.flatMap(() => chunks(id, chunkCount(bytes))),
-        Effect.map((read) => concatBytes(read).subarray(0, bytes))
-      ),
-
     open: (id) =>
       Effect.map(metadataOf(id), (metadata) => ({
         metadata,
@@ -124,8 +118,6 @@ export const sqlBlobStore = (sql: SqlClient.SqlClient): BlobStore["Service"] => 
           )
         )
       })),
-
-    discard,
 
     expire: (before) =>
       sql

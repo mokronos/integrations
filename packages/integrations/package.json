@@ -2,7 +2,7 @@
   "name": "@integragents/integrations",
   "version": "0.3.3",
   "type": "module",
-  "description": "MCP and OpenAPI catalog, connections, and tool invocation.",
+  "description": "MCP catalog, connections, and tool invocation.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -15,7 +15,6 @@
     "gateway",
     "integration",
     "mcp",
-    "openapi",
     "oauth",
     "agent"
   ],
@@ -63,9 +62,7 @@
     "@integragents/contracts": "workspace:^",
     "@integragents/observability": "workspace:^",
     "ipaddr.js": "catalog:",
-    "oauth4webapi": "catalog:",
-    "oas": "catalog:",
-    "oas-normalize": "catalog:"
+    "oauth4webapi": "catalog:"
   },
   "peerDependencies": {
     "@effect/sql-libsql": "catalog:",

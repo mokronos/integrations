@@ -3,7 +3,7 @@ import type { Json, JsonObject } from "@integragents/contracts"
 
 type Definitions = Readonly<Record<string, Json>>
 
-export const definitionPointer = "#/$defs/"
+const definitionPointer = "#/$defs/"
 
 const collectReferencedNames = (pointer: string, value: Json, into: Set<string>): void => {
   if (Array.isArray(value)) {
@@ -23,7 +23,7 @@ const collectReferencedNames = (pointer: string, value: Json, into: Set<string>)
 const noNames: ReadonlySet<string> = new Set()
 
 /** Reads the names a schema refers to under a pointer, each schema only once. */
-export const referenceReader = (pointer: string) => {
+const referenceReader = (pointer: string) => {
   const known = new WeakMap<JsonObject, ReadonlySet<string>>()
   return (schema: Json): ReadonlySet<string> => {
     if (!isJsonObject(schema)) return noNames
@@ -81,45 +81,4 @@ export const completeWith = (definitions: Definitions) => {
     const complete = reached(referencesOf, root, (name) => own(name) ?? shared(name))
     return complete.size === 0 ? schema : { ...objectEntries(root), $defs: Object.fromEntries(complete) }
   }
-}
-
-interface SharedDefinitions {
-  readonly definitions: Definitions
-  /** Each schema, and whether it left definitions out for `completeWith` to put back. */
-  readonly schemas: ReadonlyArray<{ readonly schema: Json | undefined; readonly shares: boolean }>
-}
-
-const same = (left: Json, right: Json): boolean => left === right || JSON.stringify(left) === JSON.stringify(right)
-
-/** Takes out of each schema the definitions it has in common with the others, so each is kept once. */
-export const shareDefinitions = (schemas: ReadonlyArray<Json | undefined>): SharedDefinitions => {
-  const referencesOf = referenceReader(definitionPointer)
-  const candidates = new Map<string, Json>()
-  for (const schema of schemas) {
-    for (const [name, definition] of Object.entries(ownDefinitions(schema ?? null))) {
-      if (!candidates.has(name)) candidates.set(name, definition)
-    }
-  }
-  const definitions = new Map<string, Json>()
-  const separate = (schema: Json | undefined) => {
-    const whole = { schema, shares: false }
-    if (schema === undefined) return whole
-    const own = new Map(Object.entries(ownDefinitions(schema)))
-    if (own.size === 0) return whole
-    const root = withoutOwnDefinitions(schema)
-    // Unless it reaches exactly what it brought, putting definitions back would make it a different schema.
-    const complete = reached(referencesOf, root, (name) => own.get(name) ?? candidates.get(name))
-    if (complete.size !== own.size || [...complete.keys()].some((name) => !own.has(name))) return whole
-    const different: Array<readonly [string, Json]> = []
-    for (const [name, definition] of own) {
-      const candidate = candidates.get(name)
-      if (candidate !== undefined && same(candidate, definition)) definitions.set(name, candidate)
-      else different.push([name, definition])
-    }
-    return {
-      schema: different.length === 0 ? root : { ...objectEntries(root), $defs: Object.fromEntries(different) },
-      shares: true
-    }
-  }
-  return { schemas: schemas.map(separate), definitions: Object.fromEntries(definitions) }
 }

@@ -3,13 +3,9 @@ import type { ToolAnnotations } from "@modelcontextprotocol/server"
 import {
   ApprovalId,
   asJson,
-  blobHandleKey,
   ConnectionName,
   InvalidInput,
-  isJsonObject,
-  localFileKey,
   longestApprovalWaitSeconds,
-  NotImplemented,
   objectEntries,
   PositiveInt,
   privateAccount,
@@ -163,18 +159,6 @@ const agentTool = <S extends Schema.Top & { readonly DecodingServices: never }>(
   }
 }
 
-const mentionsKey = (value: Json, key: string): boolean =>
-  Array.isArray(value)
-    ? value.some((item) => mentionsKey(item, key))
-    : isJsonObject(value)
-      ? key in value || Object.values(value).some((nested) => mentionsKey(nested, key))
-      : false
-
-const filesUnsupported = new NotImplemented({
-  feature: `Local file arguments (${localFileKey}) over MCP`,
-  alternative: `Upload the bytes to POST /v1/blobs with this key and pass the ${blobHandleKey} handle it returns, or call the tool through the i CLI`
-})
-
 export const approvalMessage = (input: {
   readonly alias: string
   readonly tool: ToolName
@@ -260,7 +244,6 @@ export const invokeTool = (
   }
 ): ToolRun =>
   Effect.gen(function* () {
-    if (mentionsKey(input.arguments, localFileKey)) return yield* filesUnsupported
     const dependencies = yield* invokeDependencies
     const invoke = capture(
       invokeAsProfile(dependencies, {

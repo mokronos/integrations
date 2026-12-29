@@ -40,8 +40,6 @@
     "ipaddr.js": "^2.5.0",
     "lucide-react": "^1.23.0",
     "oauth4webapi": "^3.8.8",
-    "oas": "^38.3.0",
-    "oas-normalize": "^17.0.1",
     "oxc-parser": "0.164.0",
     "oxfmt": "0.73.0",
     "oxlint": "1.79.0",

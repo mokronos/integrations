@@ -26,7 +26,9 @@ export const discoverCommand = (runGateway: GatewayTask) =>
   Command.make(
     "discover",
     {
-      url: Argument.String("url").pipe(Argument.withDescription("MCP endpoint or OpenAPI document URL")),
+      url: Argument.String("url").pipe(
+        Argument.withDescription("MCP server URL, or an OpenAPI document URL (legacy, unsupported)")
+      ),
       slug: Flag.String("slug").pipe(
         Flag.withSchema(IntegrationSlug),
         Flag.optional,
@@ -70,10 +72,6 @@ export const searchCommand = (runGateway: GatewayTask) =>
     "search",
     {
       query: Argument.String("query").pipe(Argument.withDescription("Service name, domain, or integration keyword")),
-      kind: Flag.Literals("kind", ["mcp", "openapi", "graphql", "cli"]).pipe(
-        Flag.optional,
-        Flag.withDescription("Limit results to one integration kind")
-      ),
       limit: Flag.Int("limit").pipe(
         Flag.withSchema(PositiveInt),
         Flag.withDefault(PositiveInt.make(5)),
@@ -81,17 +79,13 @@ export const searchCommand = (runGateway: GatewayTask) =>
       ),
       verbose: verboseFlag()
     },
-    ({ query, kind, limit, verbose }) =>
+    ({ query, limit, verbose }) =>
       runGateway((client) =>
         Effect.flatMap(
           HttpApiClient.endpoint(AgentApi, { ...client, group: "provisioning", endpoint: "registrySearch" }),
           (registrySearch) =>
             registrySearch({
-              query: {
-                q: query,
-                limit,
-                ...whenPresent("kind", Option.getOrUndefined(kind))
-              }
+              query: { q: query, limit }
             })
         )
       ).pipe(
@@ -99,7 +93,7 @@ export const searchCommand = (runGateway: GatewayTask) =>
           writeStdoutLine(jsonOutput(withNext({ ...found, count: found.results.length }, "i discover <url>"), verbose))
         )
       )
-  ).pipe(Command.withDescription("Search integrations.sh for exact integration URLs"))
+  ).pipe(Command.withDescription("Search integrations.sh for the URLs of MCP servers"))
 
 export const renameCommand = (runGateway: GatewayTask) =>
   Command.make(

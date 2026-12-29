@@ -1,12 +1,12 @@
 import { Clock, Effect, Option } from "effect"
+import { HttpClient } from "effect/http"
 import { whenPresent } from "@integragents/contracts"
 import type { IntegrationSlug, McpProbe } from "@integragents/contracts"
-import { mcpAuthMethods, openApiAuthMethods } from "../catalog/auth-methods.ts"
+import { mcpAuthMethods } from "../catalog/auth-methods.ts"
 import { CatalogStore } from "../catalog/store.ts"
 import type { ConnectionReference } from "../catalog/store.ts"
 import type { StorageError } from "../errors.ts"
-import { SpecCache } from "../openapi/cache.ts"
-import { resolveServer } from "../openapi/compile.ts"
+import { loadSpec } from "../openapi/document.ts"
 import { CredentialStore, oauthClientCredentialKey } from "../storage/credentials.ts"
 import { toIntegration } from "./views.ts"
 
@@ -29,7 +29,7 @@ export const integrationMethods = (
   Effect.gen(function* () {
     const store = yield* CatalogStore
     const credentials = yield* CredentialStore
-    const specs = yield* SpecCache
+    const client = yield* HttpClient.HttpClient
 
     const addMcp = Effect.fn("Integrations.addMcp")(function* (options: AddMcpOptions) {
       const now = yield* Clock.currentTimeMillis
@@ -48,18 +48,17 @@ export const integrationMethods = (
     })
 
     const addOpenApi = Effect.fn("Integrations.addOpenApi")(function* (options: AddOpenApiOptions) {
-      const spec = yield* specs.compileUrl(options.spec)
+      const spec = yield* loadSpec(options.spec).pipe(Effect.provideService(HttpClient.HttpClient, client))
       const now = yield* Clock.currentTimeMillis
-      const name = options.name ?? Option.getOrElse(spec.title, () => new URL(options.spec).hostname)
       yield* store.putIntegration({
         slug: options.slug,
-        name,
-        description: Option.getOrElse(spec.description, () => ""),
+        name: options.name ?? spec.title ?? new URL(options.spec).hostname,
+        description: spec.description,
         kind: "openapi",
         specSource: options.spec,
-        baseUrl: resolveServer(spec, options.spec),
+        baseUrl: spec.server,
         displayUrl: options.spec,
-        authMethods: openApiAuthMethods(spec.securitySchemes),
+        authMethods: spec.authMethods,
         createdAt: now
       })
       return options.slug
@@ -78,12 +77,7 @@ export const integrationMethods = (
       yield* Effect.forEach(clients, (client) =>
         credentials.remove(oauthClientCredentialKey(client.owner, client.slug))
       )
-      const removed = yield* store.findIntegration(slug)
       yield* store.removeIntegration(slug)
-      const source = Option.getOrUndefined(removed)?.specSource
-      if (source === undefined) return
-      const remaining = yield* store.listIntegrations()
-      if (remaining.every((integration) => integration.specSource !== source)) yield* specs.forget(source)
     })
 
     return {

@@ -72,6 +72,7 @@ export const captureMcpTools = (
   return holdable(captures)
 }
 
+const safeMethods = new Set(["get", "head", "options", "trace"])
 const idempotentMethods = new Set(["put", "delete"])
 
 export const captureOpenApiTools = (
@@ -80,29 +81,16 @@ export const captureOpenApiTools = (
   capturedAt: number
 ): Effect.Effect<ReadonlyArray<IntegrationTool>> =>
   holdable(
-    spec.operations.map((operation) =>
-      record(target, capturedAt, {
-        name: operation.name,
-        title: Option.getOrUndefined(operation.summary),
-        description: Option.getOrElse(operation.description, () => Option.getOrElse(operation.summary, () => "")),
-        readOnly: operation.readOnly,
+    spec.operations.map(({ call, ...operation }) => {
+      const readOnly = safeMethods.has(call.method)
+      return record(target, capturedAt, {
+        ...operation,
+        call,
+        readOnly,
         // HTTP says what repeating a method does; it says nothing about what a write destroys, so every write may.
-        destructive: !operation.readOnly,
-        idempotent: operation.readOnly || idempotentMethods.has(operation.method),
-        openWorld: true,
-        inputSchema: operation.inputSchema,
-        outputSchema: Option.getOrUndefined(operation.outputSchema),
-        call: {
-          kind: "http",
-          method: operation.method,
-          path: operation.path,
-          parameters: operation.parameters,
-          locations: operation.locations,
-          contentType: Option.getOrUndefined(operation.contentType),
-          encoding: Option.getOrUndefined(operation.encoding),
-          bodyProperty: Option.getOrUndefined(operation.bodyProperty),
-          server: Option.getOrUndefined(operation.server)
-        }
+        destructive: !readOnly,
+        idempotent: readOnly || idempotentMethods.has(call.method),
+        openWorld: true
       })
-    )
+    })
   )

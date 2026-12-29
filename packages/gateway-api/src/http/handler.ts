@@ -30,7 +30,7 @@ import { gzipReads } from "./compression.ts"
 import { InvalidInput, PayloadTooLarge } from "@integragents/contracts"
 import type { ErrorSink } from "./observability.ts"
 import type { GatewaySettings, SignInPolicy } from "./services.ts"
-import { defaultMaxUploadBytes, NonNegativeIntFromString, whenPresent } from "@integragents/contracts"
+import { NonNegativeIntFromString, whenPresent } from "@integragents/contracts"
 import type { IntegrationServices } from "@integragents/integrations"
 import { GatewayEvents, GatewayStoreService, OAuthFlowSessions } from "@integragents/gateway-core"
 import type { EventBus } from "@integragents/gateway-core"
@@ -75,21 +75,11 @@ export interface GatewayHandlerOptions extends GatewaySettings {
   readonly errorCapture?: ErrorSink
 }
 
-interface BodyLimits {
-  readonly request: number
-  readonly upload: number
-}
-
-// Blob uploads are the one route whose whole purpose is a large body.
-const bodyLimitOf = (limits: BodyLimits, request: HttpServerRequest.HttpServerRequest): number =>
-  new URL(request.url, "http://localhost").pathname === "/v1/blobs" ? limits.upload : limits.request
-
-const bodyLimitLayer = (limits: BodyLimits) =>
+const bodyLimitLayer = (limitBytes: number) =>
   HttpRouter.use((router) =>
     router.addGlobalMiddleware((httpEffect) =>
       Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) => {
         const declared = Schema.decodeUnknownOption(NonNegativeIntFromString)(request.headers["content-length"])
-        const limitBytes = bodyLimitOf(limits, request)
         return Option.getOrElse(declared, () => 0) > limitBytes
           ? Effect.succeed(errorResponse(new PayloadTooLarge({ limitBytes })))
           : Effect.provideService(httpEffect, HttpServerRequest.MaxBodySize, ByteSize.bytes(limitBytes))
@@ -122,7 +112,7 @@ const requestPart = (kind: HttpApiSchemaError["kind"]): string => {
   }
 }
 
-const failureLayer = (limits: BodyLimits) =>
+const failureLayer = (limitBytes: number) =>
   HttpRouter.use((router) =>
     router.addGlobalMiddleware((httpEffect) =>
       Effect.catchCauseIf(
@@ -142,9 +132,7 @@ const failureLayer = (limits: BodyLimits) =>
               ? defect.success.reason
               : undefined
           if (unread?._tag === "RequestParseError" && unread.reason === "BodyTooLarge") {
-            return Effect.succeed(
-              errorResponse(new PayloadTooLarge({ limitBytes: bodyLimitOf(limits, unread.request) }))
-            )
+            return Effect.succeed(errorResponse(new PayloadTooLarge({ limitBytes })))
           }
           return Effect.map(undeclaredFailure(cause), errorResponse)
         }
@@ -185,12 +173,9 @@ export const gatewayAppLayer = (options: GatewayHandlerOptions) => {
     Etag.layerWeak,
     Path.layer
   )
-  const limits = {
-    request: options.maxBodyBytes ?? defaultMaxBodyBytes,
-    upload: defaultMaxUploadBytes
-  }
-  const base = failureLayer(limits).pipe(
-    Layer.provideMerge(bodyLimitLayer(limits)),
+  const maxBodyBytes = options.maxBodyBytes ?? defaultMaxBodyBytes
+  const base = failureLayer(maxBodyBytes).pipe(
+    Layer.provideMerge(bodyLimitLayer(maxBodyBytes)),
     Layer.provideMerge(options.compressJson === true ? compressionLayer : Layer.empty),
     Layer.provideMerge(platform),
     Layer.provideMerge(errorCapture)

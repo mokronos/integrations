@@ -1,9 +1,8 @@
 import { whenPresent, withoutReply } from "@integragents/contracts"
 import type { CredentialIdentity } from "@integragents/contracts"
 import { BlobStore, Integrations } from "@integragents/integrations"
-import { Effect, Stream } from "effect"
+import { Effect } from "effect"
 import { HttpApiBuilder } from "effect/http-api"
-import { blobHandleKey } from "@integragents/contracts"
 import {
   invokeAsProfile,
   listEffectiveTools,
@@ -101,25 +100,6 @@ export const DelegatedLayer = HttpApiBuilder.group(GatewayApi, "delegated", (han
         Effect.gen(function* () {
           const opened = yield* capture(blobs.open(request.params["id"]))
           return opened.content
-        })
-      )
-      .handle("uploadBlob", (request) =>
-        Effect.gen(function* () {
-          const stored = yield* capture(
-            blobs.write(
-              {
-                contentType: request.headers["x-blob-content-type"] ?? "application/octet-stream",
-                filename: request.headers["x-blob-filename"]
-              },
-              Stream.succeed(request.payload)
-            )
-          )
-          return {
-            [blobHandleKey]: stored.id,
-            bytes: stored.bytes,
-            contentType: stored.contentType,
-            sha256: stored.sha256
-          }
         })
       )
       .handle("approval", (request) =>

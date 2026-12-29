@@ -3,12 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Layer, Option, Schema, Stream } from "effect"
-import { FetchHttpClient } from "effect/http"
-import { BlobHandle, blobHandleKey } from "@integragents/contracts"
-import type { Json } from "@integragents/contracts"
-import { loopbackServer } from "@integragents/contracts/test-fixtures"
-import { OpenApiInvoker } from "../src/openapi/invoke.ts"
+import { Effect, Layer, Stream } from "effect"
 import { temporarySqlLayer } from "../src/runtime.ts"
 import { SqlClient } from "effect/sql"
 import { BlobStore } from "../src/storage/blobs.ts"
@@ -18,210 +13,14 @@ const stores = [
   ["the database", BlobStore.sqlLayer.pipe(Layer.provide(temporarySqlLayer))]
 ] as const
 
-const decodeHandle = Schema.decodeUnknownSync(BlobHandle)
-const decodeRows = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ rows: Schema.Array(Schema.Number) })))
-
 const zipBytes = new Uint8Array(200_000)
 for (let index = 0; index < zipBytes.length; index += 1) {
   zipBytes[index] = (index * 7 + 13) % 256
 }
 
-const server = loopbackServer((request) => {
-  const url = new URL(request.url)
-  if (url.pathname === "/binary") {
-    return new Response(zipBytes, {
-      headers: {
-        "content-type": "application/zip",
-        "content-disposition": 'attachment; filename="archive.zip"'
-      }
-    })
-  }
-  if (url.pathname === "/upload") {
-    return request.bytes().then(
-      (received) =>
-        new Response(
-          JSON.stringify({
-            bytes: received.length,
-            sha256: createHash("sha256").update(received).digest("hex"),
-            contentType: request.headers.get("content-type")
-          }),
-          { headers: { "content-type": "application/json" } }
-        )
-    )
-  }
-  if (url.pathname === "/form") {
-    return request.formData().then(async (form) =>
-      Response.json(
-        await Promise.all(
-          [...new Set(form.keys())].flatMap((name) =>
-            form.getAll(name).map(async (value) =>
-              value instanceof File
-                ? [
-                    name,
-                    value.name,
-                    value.type,
-                    createHash("sha256")
-                      .update(await value.bytes())
-                      .digest("hex")
-                  ]
-                : [name, value]
-            )
-          )
-        )
-      )
-    )
-  }
-  if (url.pathname === "/large") {
-    return new Response(JSON.stringify({ rows: Array.from({ length: 4000 }, (_, i) => i) }), {
-      headers: { "content-type": "application/json" }
-    })
-  }
-  return new Response(JSON.stringify({ ok: true }), {
-    headers: { "content-type": "application/json" }
-  })
-})
-
-const upload = (baseUrl: string, blobId: string) =>
-  send(baseUrl, "/upload", "application/octet-stream", { [blobHandleKey]: blobId })
-
-const send = (baseUrl: string, pathname: string, contentType: string, body: Json) =>
-  Effect.flatMap(OpenApiInvoker, (invoker) =>
-    invoker.call({
-      integration: "Blobs",
-      call: {
-        kind: "http",
-        method: "post",
-        path: pathname,
-        parameters: [],
-        locations: { body: "body" },
-        bodyProperty: "body",
-        contentType
-      },
-      tool: "reference.upload",
-      server: baseUrl,
-      input: { body },
-      credential: Option.none()
-    })
-  )
-
-const invoke = (baseUrl: string, pathname: string, maxInlineBytes: number) =>
-  Effect.flatMap(OpenApiInvoker, (invoker) =>
-    invoker.call({
-      integration: "Blobs",
-      call: {
-        kind: "http",
-        method: "get",
-        path: pathname,
-        parameters: [],
-        locations: {}
-      },
-      tool: "reference.download",
-      server: baseUrl,
-      input: {},
-      credential: Option.none(),
-      maxInlineBytes
-    })
-  )
-
 for (const [where, store] of stores) {
-  const services = OpenApiInvoker.layer.pipe(Layer.provideMerge(store), Layer.provide(FetchHttpClient.layer))
-
-  describe(`byte-faithful responses, with blobs in ${where}`, () => {
-    it.live("preserves binary content exactly instead of decoding it as text", () =>
-      Effect.gen(function* () {
-        const origin = yield* server
-        const result = yield* invoke(origin, "/binary", 64 * 1024)
-        const handle = decodeHandle(result)
-
-        expect(handle.contentType).toBe("application/zip")
-        expect(handle.bytes).toBe(zipBytes.length)
-        expect(handle.filename).toBe("archive.zip")
-
-        const blobs = yield* BlobStore
-        const stored = yield* blobs.readAll(handle[blobHandleKey])
-        expect(stored).toEqual(zipBytes)
-        expect(handle.sha256).toBe(createHash("sha256").update(zipBytes).digest("hex"))
-      }).pipe(Effect.provide(services), Effect.scoped)
-    )
-
-    it.live("writes oversized text to disk rather than truncating it", () =>
-      Effect.gen(function* () {
-        const origin = yield* server
-        const result = yield* invoke(origin, "/large", 1024)
-        const handle = decodeHandle(result)
-
-        expect(handle.note).toContain("exceeds")
-        expect(handle.preview).toContain("rows")
-
-        const blobs = yield* BlobStore
-        const stored = yield* blobs.readAll(handle[blobHandleKey])
-        expect(decodeRows(new TextDecoder().decode(stored)).rows).toHaveLength(4000)
-      }).pipe(Effect.provide(services), Effect.scoped)
-    )
-
-    it.live("streams stored bytes back out as a request body", () =>
-      Effect.gen(function* () {
-        const origin = yield* server
-        const blobs = yield* BlobStore
-        const stored = yield* blobs.write(
-          { contentType: "application/zip", filename: "archive.zip" },
-          Stream.succeed(zipBytes)
-        )
-
-        const echoed = yield* upload(origin, stored.id)
-        const report = Schema.decodeUnknownSync(
-          Schema.Struct({
-            bytes: Schema.Number,
-            sha256: Schema.String,
-            contentType: Schema.String
-          })
-        )(echoed)
-
-        expect(report.bytes).toBe(zipBytes.length)
-        expect(report.sha256).toBe(createHash("sha256").update(zipBytes).digest("hex"))
-        expect(report.contentType).toBe("application/zip")
-      }).pipe(Effect.provide(services), Effect.scoped)
-    )
-
-    it.live("sends a multipart form with stored files among its fields", () =>
-      Effect.gen(function* () {
-        const origin = yield* server
-        const blobs = yield* BlobStore
-        const stored = yield* blobs.write(
-          { contentType: "application/zip", filename: "archive.zip" },
-          Stream.succeed(zipBytes)
-        )
-        const received = yield* send(origin, "/form", "multipart/form-data", {
-          purpose: "backup",
-          tags: ["a", "b"],
-          file: { [blobHandleKey]: stored.id }
-        })
-        expect(received).toEqual([
-          ["purpose", "backup"],
-          ["tags", "a"],
-          ["tags", "b"],
-          ["file", "archive.zip", "application/zip", stored.sha256]
-        ])
-      }).pipe(Effect.provide(services), Effect.scoped)
-    )
-
-    it.live("says which file is missing when an upload names one that expired", () =>
-      Effect.gen(function* () {
-        const origin = yield* server
-        const failure = yield* Effect.flip(upload(origin, "0".repeat(32)))
-        expect(failure).toMatchObject({ _tag: "NotFound", resource: "blob", id: "0".repeat(32) })
-      }).pipe(Effect.provide(services), Effect.scoped)
-    )
-
-    it.live("keeps small JSON inline", () =>
-      Effect.gen(function* () {
-        const origin = yield* server
-        const result = yield* invoke(origin, "/small", 64 * 1024)
-        expect(result).toEqual({ ok: true })
-      }).pipe(Effect.provide(services), Effect.scoped)
-    )
-
-    it.effect("keeps a blob larger than any one stored piece whole, prefix by prefix and streamed", () =>
+  describe(`blobs in ${where}`, () => {
+    it.effect("keeps a blob larger than any one stored piece whole, read at once and streamed", () =>
       Effect.gen(function* () {
         const blobs = yield* BlobStore
         const large = new Uint8Array(2_500_000).map((_, index) => (index * 31 + 7) % 256)
@@ -235,7 +34,6 @@ for (const [where, store] of stores) {
         expect(stored.bytes).toBe(large.length)
         expect(stored.sha256).toBe(sha256(large))
         expect(sha256(yield* blobs.readAll(stored.id))).toBe(stored.sha256)
-        expect(sha256(yield* blobs.readPrefix(stored.id, 1_100_000))).toBe(sha256(large.subarray(0, 1_100_000)))
 
         const opened = yield* blobs.open(stored.id)
         expect(opened.metadata).toEqual({
@@ -248,12 +46,7 @@ for (const [where, store] of stores) {
 
         const empty = yield* blobs.write({ contentType: "text/plain", filename: "empty.txt" }, Stream.empty)
         expect(yield* blobs.readAll(empty.id)).toEqual(new Uint8Array(0))
-
-        yield* blobs.discard(stored.id)
-        expect((yield* Effect.flip(blobs.readAll(stored.id)))._tag).toBe("NotFound")
-        expect((yield* Effect.flip(blobs.readPrefix(stored.id, 1)))._tag).toBe("NotFound")
-        expect((yield* Effect.flip(blobs.open(stored.id)))._tag).toBe("NotFound")
-      }).pipe(Effect.provide(services), Effect.scoped)
+      }).pipe(Effect.provide(store))
     )
 
     it.live("expires only the blobs stored before the cutoff", () =>
@@ -273,8 +66,9 @@ for (const [where, store] of stores) {
 
         expect(yield* blobs.expire(cutoff)).toBe(1)
         expect((yield* Effect.flip(blobs.readAll(old.id)))._tag).toBe("NotFound")
+        expect((yield* Effect.flip(blobs.open(old.id)))._tag).toBe("NotFound")
         expect(yield* blobs.readAll(fresh.id)).toEqual(zipBytes)
-      }).pipe(Effect.provide(services), Effect.scoped)
+      }).pipe(Effect.provide(store))
     )
   })
 }

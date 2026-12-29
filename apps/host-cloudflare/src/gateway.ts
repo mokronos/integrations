@@ -9,8 +9,7 @@ import { HttpServerRequest, HttpServerResponse } from "effect/http"
 
 const GatewayEnvironment = Schema.Struct({
   INTEGRATIONS_MASTER_KEY: Schema.String,
-  INTEGRATIONS_PUBLIC_URL: Schema.String,
-  CF_VERSION_METADATA: Schema.Struct({ id: Schema.String })
+  INTEGRATIONS_PUBLIC_URL: Schema.String
 })
 
 /**
@@ -33,8 +32,7 @@ export class Gateway extends Cloudflare.DurableObject<Gateway>()(
           blobs: BlobStore.sqlLayer,
           encryption: createEncryption(masterKey),
           maintenance: false,
-          secureCookies: true,
-          build: env.CF_VERSION_METADATA.id
+          secureCookies: true
         })
       )
       return {

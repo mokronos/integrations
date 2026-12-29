@@ -1,7 +1,9 @@
 import { Clock, Duration, Effect, Fiber, FiberMap, Option } from "effect"
+import { HttpClient } from "effect/http"
 import { connectionAddress, InvalidInput, OAuthReconnectRequired, whenPresent } from "@integragents/contracts"
 import type { ConnectionName, ConnectionOwner, IntegrationSlug } from "@integragents/contracts"
 import { findAuthMethod } from "../catalog/auth-methods.ts"
+import type { ResolvedCredential } from "../catalog/auth-methods.ts"
 import { captureMcpTools, captureOpenApiTools } from "../catalog/capture.ts"
 import { AuthTemplateSlug, gatewayOAuthClientSlug } from "../catalog/ids.ts"
 import { CatalogStore } from "../catalog/store.ts"
@@ -10,8 +12,7 @@ import { fromOAuthError } from "../errors.ts"
 import type { OAuthError, StorageError } from "../errors.ts"
 import { McpClient } from "../mcp/client.ts"
 import { OAuthFlows } from "../oauth/flows.ts"
-import { SpecCache } from "../openapi/cache.ts"
-import type { ResolvedCredential } from "../openapi/invoke.ts"
+import { loadSpec } from "../openapi/document.ts"
 import { connectionCredentialKey, CredentialStore } from "../storage/credentials.ts"
 import { mcpCredential, requireMcpServer, resolveSecret } from "./access.ts"
 import type { ConnectionAccess } from "./access.ts"
@@ -48,7 +49,7 @@ export const connectionMethods = (access: ConnectionAccess, toolLists: ToolLists
     const credentials = yield* CredentialStore
     const mcp = yield* McpClient
     const oauth = yield* OAuthFlows
-    const specs = yield* SpecCache
+    const client = yield* HttpClient.HttpClient
     const refreshes = yield* FiberMap.make<string, void>()
     const { requireIntegration, requireConnection, resolveCredential } = access
 
@@ -77,8 +78,9 @@ export const connectionMethods = (access: ConnectionAccess, toolLists: ToolLists
       }
 
       const reference = { owner: connection.owner, integration: integration.slug, name: connection.name }
-      if (integration.kind !== "mcp") {
-        const tools = yield* captureOpenApiTools(target, yield* specs.load(integration), capturedAt)
+      if (integration.specSource !== undefined) {
+        const spec = yield* loadSpec(integration.specSource).pipe(Effect.provideService(HttpClient.HttpClient, client))
+        const tools = yield* captureOpenApiTools(target, spec, capturedAt)
         return { tools, store: toolLists.replace(reference, tools) }
       }
       const listing = yield* listMcpTools(integration, credential)
@@ -90,36 +92,6 @@ export const connectionMethods = (access: ConnectionAccess, toolLists: ToolLists
           store.scheduleToolRefresh(reference, capturedAt + toolListFreshness(listing.ttlMs))
         )
       }
-    })
-
-    const recompileOpenApiTools = Effect.fn("Integrations.recompileOpenApiTools")(function* () {
-      const stale = Map.groupBy(yield* store.connectionsFromOtherBuilds(), (connection) => connection.integration)
-      yield* Effect.forEach(
-        (yield* store.listIntegrations()).filter((integration) => stale.has(integration.slug)),
-        (integration) =>
-          Effect.gen(function* () {
-            const spec = yield* specs.load(integration)
-            const capturedAt = yield* Clock.currentTimeMillis
-            yield* Effect.forEach(
-              stale.get(integration.slug) ?? [],
-              (connection) =>
-                Effect.flatMap(
-                  captureOpenApiTools(
-                    { owner: connection.owner, integration: integration.slug, connection: connection.name },
-                    spec,
-                    capturedAt
-                  ),
-                  (captured) => toolLists.replace(connection, captured)
-                ),
-              { discard: true }
-            )
-          }).pipe(
-            Effect.catch((failure) =>
-              Effect.logWarning(`Kept the stored tools for ${integration.slug}: ${failure.message}`)
-            )
-          ),
-        { discard: true }
-      )
     })
 
     const createConnection = Effect.fn("Integrations.createConnection")(function* (options: CreateConnectionOptions) {
@@ -267,7 +239,6 @@ export const connectionMethods = (access: ConnectionAccess, toolLists: ToolLists
       }),
       removeConnection,
       refreshConnection,
-      refreshStaleTools,
-      recompileOpenApiTools
+      refreshStaleTools
     }
   })

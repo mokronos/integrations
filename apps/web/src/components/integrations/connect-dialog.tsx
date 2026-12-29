@@ -38,7 +38,7 @@ const needsClientMessage =
 const credentialLabel = (method: AuthMethod): string => {
   const placement = method.placements?.[0]
   if (method.kind === "apikey") return placement?.name ?? "API key"
-  if (placement?.prefix.trim().toLowerCase() === "basic") return "Basic credential"
+  if (placement?.prefix.trim().toLowerCase() === "basic") return "Username and password, as username:password"
   if (placement?.prefix.trim().toLowerCase() === "bearer") return "Bearer token"
   return "Credential"
 }

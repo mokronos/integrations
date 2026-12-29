@@ -1,28 +1,23 @@
 import { Schema } from "effect"
 
-export const IntegrationSearchKind = Schema.Literals(["mcp", "openapi", "graphql", "cli"])
-export type IntegrationSearchKind = typeof IntegrationSearchKind.Type
-
 export const IntegrationSearchQuery = Schema.Struct({
   q: Schema.String.check(Schema.isTrimmed()),
-  kind: Schema.optional(IntegrationSearchKind),
   limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 })))
 })
 export type IntegrationSearchQuery = typeof IntegrationSearchQuery.Type
 
-export const IntegrationSearchSurface = Schema.Struct({
-  type: Schema.Literals(["openapi", "graphql", "mcp", "cli"]),
+/** An MCP server a registry entry lists. */
+export const IntegrationSearchServer = Schema.Struct({
   slug: Schema.String,
-  name: Schema.String,
-  url: Schema.optional(Schema.String)
+  url: Schema.String
 })
-export type IntegrationSearchSurface = typeof IntegrationSearchSurface.Type
+export type IntegrationSearchServer = typeof IntegrationSearchServer.Type
 
 export const IntegrationSearchMatch = Schema.Struct({
   domain: Schema.String,
   name: Schema.String,
   description: Schema.String,
-  surfaces: Schema.Array(IntegrationSearchSurface)
+  servers: Schema.Array(IntegrationSearchServer)
 })
 export type IntegrationSearchMatch = typeof IntegrationSearchMatch.Type
 

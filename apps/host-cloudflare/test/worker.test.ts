@@ -38,12 +38,13 @@ afterAll(destroy(Stack).pipe(Effect.andThen(Effect.sync(() => void collector.sto
 
 const Created = Schema.Struct({ id: Schema.String })
 const Key = Schema.Struct({ secret: Schema.String })
-const StoredBlob = Schema.Struct({ [blobHandleKey]: Schema.String, bytes: Schema.Number, sha256: Schema.String })
+const StoredBlob = Schema.Struct({ [blobHandleKey]: Schema.String, bytes: Schema.Number })
 const Served = Schema.Struct({ port: Schema.Number })
 const EnabledTools = Schema.Struct({
   tools: Schema.Array(Schema.Struct({ alias: Schema.String, tool: Schema.String }))
 })
 const Outcome = Schema.Struct({ status: Schema.String })
+const Downloaded = Schema.Struct({ result: StoredBlob })
 const Revoked = Schema.Struct({ cancelledApprovals: Schema.Number })
 const Destination = Schema.Struct({ destination: Schema.Struct({ id: Schema.String }) })
 const Assigned = Schema.Struct({ destinationIds: Schema.Array(Schema.String) })
@@ -103,40 +104,20 @@ const operator = beforeAll(
   })
 )
 
-test(
-  "an operator signs up, creates a profile, and an app's key moves a blob larger than one upload part",
-  Effect.gen(function* () {
-    const { url, post } = yield* operator
-    const call = (path: string, init?: RequestInit) => Effect.promise(() => fetch(`${url}${path}`, init))
+/** Larger than several rows of the blob store. */
+const recording = new Uint8Array(9 * 1024 * 1024).map((_, index) => index % 251)
 
-    const profile = yield* post(Created, "/v1/profiles", { name: "worker-test" })
-    const key = yield* post(Key, `/v1/profiles/${profile.id}/keys`, { name: "worker-test app" })
-    const bearer = { authorization: `Bearer ${key.secret}` }
-
-    const body = new Uint8Array(9 * 1024 * 1024).map((_, index) => index % 251)
-    const uploaded = yield* call("/v1/blobs", {
-      method: "POST",
-      headers: { ...bearer, "content-type": "application/octet-stream" },
-      body
-    })
-    expect(uploaded.status).toBe(200)
-    const blob = yield* decode(StoredBlob, uploaded)
-    expect(blob.bytes).toBe(body.length)
-    expect(blob.sha256).toBe(sha256(body))
-
-    const downloaded = yield* call(`/v1/blobs/${blob[blobHandleKey]}`, { headers: bearer })
-    const bytes = new Uint8Array(yield* Effect.promise(() => downloaded.arrayBuffer()))
-    expect(sha256(bytes)).toBe(blob.sha256)
-  }),
-  { timeout: 60_000 }
-)
-
-/** An API on this machine that needs no credentials, whose operations' answers each have a schema of their own. */
+/** An API on this machine that needs no credentials, whose operations all answer with `recording`. */
 const apiOf = (operations: number) =>
   Effect.acquireRelease(
     Effect.promise(async () => {
       const names = Array.from({ length: operations }, (_, index) => `note${index}`)
-      const server = createServer((_request, response) => {
+      const server = createServer((request, response) => {
+        if (request.url !== "/openapi.json") {
+          response.setHeader("content-type", "application/octet-stream")
+          response.end(recording)
+          return
+        }
         response.setHeader("content-type", "application/json")
         response.end(
           JSON.stringify({
@@ -150,24 +131,11 @@ const apiOf = (operations: number) =>
                   get: {
                     operationId: name,
                     parameters: [{ name: "page", in: "query", schema: { type: "integer" } }],
-                    responses: {
-                      200: {
-                        description: "ok",
-                        content: { "application/json": { schema: { $ref: `#/components/schemas/${name}` } } }
-                      }
-                    }
+                    responses: { 200: { description: "ok" } }
                   }
                 }
               ])
-            ),
-            components: {
-              schemas: Object.fromEntries(
-                names.map((name) => [
-                  name,
-                  { type: "object", properties: { next: { $ref: `#/components/schemas/${name}` } } }
-                ])
-              )
-            }
+            )
           })
         )
       }).listen(0, "127.0.0.1")
@@ -213,6 +181,39 @@ test(
     expect((yield* answered(EnabledTools, enabled)).tools.map(({ tool }) => tool).toSorted()).toEqual(
       tools.map(({ name }) => String(name)).toSorted()
     )
+  }),
+  { timeout: 60_000 }
+)
+
+test(
+  "keeps a binary answer larger than one stored piece whole until the caller downloads it",
+  Effect.gen(function* () {
+    const { url, post } = yield* operator
+    yield* post(IntegrationDiscovery, "/v1/integrations/discover", { url: yield* apiOf(1), slug: "recordings" })
+    const profile = yield* post(Created, "/v1/profiles", {
+      name: "listens",
+      tools: [
+        { connection: { owner: "org", integration: "recordings", name: "default" }, tool: "note0", decision: "allow" }
+      ]
+    })
+    const key = yield* post(Key, `/v1/profiles/${profile.id}/keys`, { name: "listens app" })
+    const headers = { authorization: `Bearer ${key.secret}`, "content-type": "application/json" }
+    const enabled = yield* Effect.promise(() => fetch(`${url}/v1/tools`, { headers }))
+    const alias = (yield* answered(EnabledTools, enabled)).tools[0]?.alias
+
+    const executed = yield* Effect.promise(() =>
+      fetch(`${url}/v1/execute`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ alias, tool: "note0", arguments: {} })
+      })
+    )
+    const { result: blob } = yield* answered(Downloaded, executed)
+    expect(blob.bytes).toBe(recording.length)
+
+    const downloaded = yield* Effect.promise(() => fetch(`${url}/v1/blobs/${blob[blobHandleKey]}`, { headers }))
+    const bytes = new Uint8Array(yield* Effect.promise(() => downloaded.arrayBuffer()))
+    expect(sha256(bytes)).toBe(sha256(recording))
   }),
   { timeout: 60_000 }
 )

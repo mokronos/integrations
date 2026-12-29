@@ -86,8 +86,7 @@ export const ProvisioningLayer = HttpApiBuilder.group(GatewayApi, "provisioning"
           searchIntegrations(
             {
               q: request.query["q"],
-              limit: request.query["limit"],
-              ...whenPresent("kind", request.query["kind"])
+              limit: request.query["limit"]
             },
             whenPresent("registryUrl", config.registryUrl)
           )

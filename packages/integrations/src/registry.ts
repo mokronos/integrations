@@ -3,10 +3,9 @@ import { HttpClient, HttpClientResponse } from "effect/http"
 import {
   IntegrationSearchQuery,
   IntegrationSearchResponse,
-  IntegrationSearchSurface,
+  IntegrationSearchServer,
   InvalidInput,
-  RegistryUnavailable,
-  whenPresent
+  RegistryUnavailable
 } from "@integragents/contracts"
 
 export interface SearchIntegrationsOptions {
@@ -16,7 +15,7 @@ export interface SearchIntegrationsOptions {
 const integrationsRegistryUrl = "https://integrations.sh"
 
 const RegistrySurface = Schema.Struct({
-  kind: Schema.Literals(["mcp", "openapi", "graphql", "cli"]),
+  kind: Schema.String,
   slug: Schema.String,
   url: Schema.optional(Schema.String)
 })
@@ -35,12 +34,8 @@ const RegistrySearchResponse = Schema.Struct({
 const decodeSearch = Schema.decodeUnknownEffect(Schema.fromJsonString(RegistrySearchResponse))
 const decodeQuery = Schema.decodeUnknownEffect(IntegrationSearchQuery)
 
-const toSearchSurface = (surface: typeof RegistrySurface.Type): IntegrationSearchSurface => ({
-  type: surface.kind,
-  slug: surface.slug,
-  name: surface.kind === "mcp" ? "MCP" : surface.kind === "openapi" ? "OpenAPI" : surface.kind,
-  ...whenPresent("url", surface.url)
-})
+const mcpServersOf = (surfaces: ReadonlyArray<typeof RegistrySurface.Type>): ReadonlyArray<IntegrationSearchServer> =>
+  surfaces.flatMap(({ kind, slug, url }) => (kind === "mcp" && url !== undefined ? [{ slug, url }] : []))
 
 const fetchText = Effect.fn("Registry.fetchText")((url: URL) =>
   HttpClient.get(url).pipe(
@@ -67,7 +62,7 @@ export const searchIntegrations = Effect.fn("Registry.search")(function* (
 
   const url = new URL("/api/search", registryUrl)
   url.searchParams.set("q", decoded.q)
-  if (decoded.kind !== undefined) url.searchParams.set("kind", decoded.kind)
+  url.searchParams.set("kind", "mcp")
   if (decoded.limit !== undefined) url.searchParams.set("limit", String(decoded.limit))
 
   const body = yield* fetchText(url)
@@ -75,17 +70,9 @@ export const searchIntegrations = Effect.fn("Registry.search")(function* (
     Effect.mapError(() => new RegistryUnavailable({ reason: "unreadable" }))
   )
 
-  const results = parsed.results.flatMap((result) =>
-    result.surfaces === undefined || result.surfaces.length === 0
-      ? []
-      : [
-          {
-            domain: result.domain,
-            name: result.name,
-            description: result.description,
-            surfaces: result.surfaces.map(toSearchSurface)
-          }
-        ]
-  )
+  const results = parsed.results.flatMap(({ surfaces = [], ...result }) => {
+    const servers = mcpServersOf(surfaces)
+    return servers.length === 0 ? [] : [{ ...result, servers }]
+  })
   return { query: decoded.q, results } satisfies IntegrationSearchResponse
 })

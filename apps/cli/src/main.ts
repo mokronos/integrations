@@ -4,7 +4,6 @@ import { Data, Effect, Option } from "effect"
 import { Command, Flag } from "effect/cli"
 import { HttpClient } from "effect/http"
 import { defaultGatewayPort, integrationsHome, readGatewayConfig } from "@integragents/client"
-import { whenPresent } from "@integragents/contracts"
 import {
   approvalsCommand,
   approveCommand,
@@ -53,8 +52,7 @@ const runForeground = async (port: number, host: string): Promise<void> => {
     port,
     hostname: host,
     connect: nativeConnect,
-    webDirectory: process.env["INTEGRATIONS_WEB_DIR"] ?? bundledWebDirectory,
-    ...whenPresent("build", process.env["INTEGRATIONS_BUILD"])
+    webDirectory: process.env["INTEGRATIONS_WEB_DIR"] ?? bundledWebDirectory
   })
   await Effect.runPromise(writeStdoutLine(`integrations gateway listening at ${running.url}`))
   loopbackWarning(host)

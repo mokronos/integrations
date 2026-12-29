@@ -1,4 +1,5 @@
 import { Clock, Effect, Option, Predicate } from "effect"
+import { HttpClient } from "effect/http"
 import {
   InvalidInput,
   NotFound,
@@ -21,6 +22,7 @@ import type {
   ToolAddress,
   ToolReply
 } from "@integragents/contracts"
+import type { ResolvedCredential } from "../catalog/auth-methods.ts"
 import { CatalogStore } from "../catalog/store.ts"
 import type { ConnectionRecord, ConnectionReference, IntegrationRecord, ToolFilter } from "../catalog/store.ts"
 import { InvocationError } from "../errors.ts"
@@ -28,9 +30,8 @@ import type { StorageError } from "../errors.ts"
 import { McpClient } from "../mcp/client.ts"
 import { normalizeToolResult } from "../mcp/result.ts"
 import { declinedInputNote } from "../mcp/unrelayable-input.ts"
-import { OpenApiInvoker } from "../openapi/invoke.ts"
+import { callOperation } from "../openapi/invoke.ts"
 import { BlobStore } from "../storage/blobs.ts"
-import type { ResolvedCredential } from "../openapi/invoke.ts"
 import { mcpCredential, requireMcpServer } from "./access.ts"
 import type { ConnectionAccess, IntegrationFailure } from "./access.ts"
 import { toTool, toToolSummary } from "./views.ts"
@@ -164,7 +165,7 @@ export const toolMethods = (
   Effect.gen(function* () {
     const store = yield* CatalogStore
     const mcp = yield* McpClient
-    const invoker = yield* OpenApiInvoker
+    const client = yield* HttpClient.HttpClient
     const blobs = yield* BlobStore
     const { requireIntegration, requireConnection, withCredential } = access
 
@@ -291,14 +292,14 @@ export const toolMethods = (
                 problem: `${integration.slug} records no server to call`
               })
             }
-            const result = yield* invoker.call({
+            const result = yield* callOperation({
               integration: integration.name,
               call,
               tool: tool.name,
               server,
               input,
               credential
-            })
+            }).pipe(Effect.provideService(HttpClient.HttpClient, client), Effect.provideService(BlobStore, blobs))
             return { kind: "complete", result, attachments: [] }
           })
 

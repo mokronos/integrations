@@ -17,9 +17,7 @@ import { listIntegrationOverviews } from "../src/overview.ts"
 import { McpClient } from "../src/mcp/client.ts"
 import type { McpCredential, McpServer } from "../src/mcp/client.ts"
 import { OAuthFlows } from "../src/oauth/flows.ts"
-import { OpenApiInvoker } from "../src/openapi/invoke.ts"
 import { stubbedLayer } from "../src/runtime.ts"
-import { Database } from "../src/storage/database.ts"
 import { AuthTemplateSlug, OAuthClientSlug } from "../src/catalog/ids.ts"
 import { ConnectionName, connectionAddress, IntegrationSlug, whenPresent, whenTrue } from "@integragents/contracts"
 import { ToolAddress } from "@integragents/contracts"
@@ -121,8 +119,7 @@ const mcpAccepting = (token: string): Layer.Layer<McpClient> =>
     }))
   )
 
-const testIntegrations = (mcp: Layer.Layer<McpClient> = stubMcp()) =>
-  stubbedLayer(Layer.mergeAll(mcp, Layer.mock(OpenApiInvoker)({})))
+const testIntegrations = (mcp: Layer.Layer<McpClient> = stubMcp()) => stubbedLayer(mcp)
 
 const notes = IntegrationSlug.make("notes")
 const primary = ConnectionName.make("primary")
@@ -922,138 +919,4 @@ describe("tools", () => {
       expect(seen).toEqual([Option.none()])
     }).pipe(Effect.provide(testIntegrations(stubMcp({ onCall: (_tool, credential) => seen.push(credential) }))))
   })
-})
-
-describe("an OpenAPI document that changed", () => {
-  const source = "https://pets.example.com/openapi.json"
-  const publish = (operationId: string) =>
-    Effect.flatMap(CatalogStore, (store) =>
-      store.putSpecDocument(
-        source,
-        JSON.stringify({
-          openapi: "3.0.3",
-          info: { title: "Pets", version: "1" },
-          paths: { "/pets": { get: { operationId, responses: { "200": { description: "ok" } } } } }
-        })
-      )
-    )
-  const add = (name: string) =>
-    Effect.gen(function* () {
-      const host = yield* Integrations
-      const slug = IntegrationSlug.make(name)
-      yield* host.addOpenApi({ spec: source, slug })
-      yield* host.createConnection({
-        owner: "org",
-        integration: slug,
-        name: primary,
-        template: AuthTemplateSlug.make("none")
-      })
-      return (yield* host.listTools({ integration: slug })).map((tool) => String(tool.name))
-    })
-
-  it.effect("is read again once every integration made from it is gone", () =>
-    Effect.gen(function* () {
-      const host = yield* Integrations
-      const store = yield* CatalogStore
-      yield* publish("listPets")
-      yield* add("pets")
-      yield* add("more_pets")
-
-      yield* host.removeIntegration(IntegrationSlug.make("pets"))
-      expect(Option.isSome(yield* store.findSpecDocument(source))).toBe(true)
-      yield* host.removeIntegration(IntegrationSlug.make("more_pets"))
-      expect(Option.isNone(yield* store.findSpecDocument(source))).toBe(true)
-
-      yield* publish("listAllPets")
-      expect(yield* add("pets")).toEqual(["listAllPets"])
-    }).pipe(Effect.provide(testIntegrations()))
-  )
-})
-
-describe("recompiling OpenAPI tools", () => {
-  const source = "https://items.example.com/openapi.json"
-  const items = IntegrationSlug.make("items")
-
-  it.effect("rebuilds stored tools that an older compile left behind", () =>
-    Effect.gen(function* () {
-      const store = yield* CatalogStore
-      const host = yield* Integrations
-      yield* store.putSpecDocument(
-        source,
-        JSON.stringify({
-          openapi: "3.0.3",
-          info: { title: "Items", version: "1" },
-          servers: [{ url: "https://items.example.com" }],
-          paths: {
-            "/items": {
-              get: {
-                operationId: "listItems",
-                parameters: [{ name: "filter[status]", in: "query", schema: { type: "string" } }],
-                responses: { "200": { description: "ok" } }
-              }
-            }
-          }
-        })
-      )
-      yield* host.addOpenApi({ spec: source, slug: items })
-      yield* host.createConnection({
-        owner: "org",
-        integration: items,
-        name: primary,
-        template: AuthTemplateSlug.make("none")
-      })
-      const current = yield* store.listTools({ integration: items })
-      yield* store.replaceTools(
-        { owner: "org", integration: items, name: primary },
-        current.map((tool) => ({ ...tool, inputSchema: { type: "object", properties: { "filter[status]": {} } } }))
-      )
-
-      yield* host.recompileOpenApiTools()
-
-      const rebuilt = yield* store.listTools({ integration: items })
-      expect(rebuilt.map((tool) => tool.inputSchema)).toEqual(current.map((tool) => tool.inputSchema))
-    }).pipe(Effect.provide(testIntegrations()))
-  )
-
-  it.effect("keeps the stored tools of an integration it cannot rebuild and goes on to the next", () =>
-    Effect.gen(function* () {
-      const store = yield* CatalogStore
-      const host = yield* Integrations
-      const database = yield* Database
-      const added = yield* Effect.forEach(["first", "second"], (name) =>
-        Effect.gen(function* () {
-          const spec = `https://${name}.example.com/openapi.json`
-          const slug = IntegrationSlug.make(name)
-          yield* store.putSpecDocument(
-            spec,
-            JSON.stringify({
-              openapi: "3.0.3",
-              info: { title: name, version: "1" },
-              paths: { "/items": { get: { operationId: "listItems", responses: { "200": { description: "ok" } } } } }
-            })
-          )
-          yield* host.addOpenApi({ spec, slug })
-          yield* host.createConnection({
-            owner: "org",
-            integration: slug,
-            name: primary,
-            template: AuthTemplateSlug.make("none")
-          })
-          return slug
-        })
-      )
-      yield* database.query({ sql: "UPDATE tool SET description = 'stale'" })
-      yield* database.query({
-        sql: `CREATE TRIGGER refuse_first BEFORE INSERT ON tool WHEN NEW.integration = 'first'
-              BEGIN SELECT RAISE(ABORT, 'refused'); END`
-      })
-
-      yield* host.recompileOpenApiTools()
-
-      const descriptions = yield* Effect.forEach(added, (integration) =>
-        Effect.map(store.listTools({ integration }), (tools) => tools.map((tool) => tool.description))
-      )
-      expect(descriptions).toEqual([["stale"], [""]])
-    }).pipe(Effect.provide(testIntegrations()))
-  )
 })

@@ -24,7 +24,7 @@ export type GatewayCoreServices = GatewayStoreService | IntegrationServices | OA
 
 export interface GatewayCoreOptions {
   readonly encryption: Encryption
-  /** Where uploaded blobs live; the only thing the core keeps outside the database. */
+  /** Where oversized and binary answers live; the only thing the core keeps outside the database. */
   readonly blobs: Layer.Layer<BlobStore, never, SqlClient.SqlClient>
   /** Where OAuth callbacks and approval links resolve to, read when needed. */
   readonly publicUrlOf?: () => string | undefined
@@ -37,11 +37,6 @@ export interface GatewayCoreOptions {
   readonly authorizeLocally?: LocalAuthorizer
   /** Sweep expired approvals and deliver notifications on a timer. Off when the host schedules it. */
   readonly maintenance?: boolean
-  /**
-   * Names this build of the host, different for every build whose code differs. OpenAPI tools it compiled are kept
-   * until another build starts; without it every start compiles them again.
-   */
-  readonly build?: string
 }
 
 const oauthSessionsLayer = (
@@ -93,7 +88,7 @@ const oauthSessionsLayer = (
   )
 
 /** The integration host, telling profiles and listening apps when a connection's tools change. */
-const integrationsLayer = (options: Pick<GatewayCoreOptions, "encryption" | "blobs" | "build">) =>
+const integrationsLayer = (options: Pick<GatewayCoreOptions, "encryption" | "blobs">) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const events = yield* GatewayEvents
@@ -101,7 +96,6 @@ const integrationsLayer = (options: Pick<GatewayCoreOptions, "encryption" | "blo
       return integrationLayer({
         encryption: options.encryption,
         blobs: options.blobs,
-        ...whenPresent("build", options.build),
         onToolsChanged: (change) =>
           applyToolsChange(store, change).pipe(
             Effect.catch((failure) => Effect.logWarning("Profiles did not follow a connection's new tools", failure)),
@@ -141,22 +135,17 @@ const publishing = (options: Pick<GatewayCoreOptions, "publicUrlOf">) =>
     })
   )
 
-const reconcileOnStart: Layer.Layer<
-  never,
-  GatewayStoreError | StorageError,
-  GatewayStoreService | Integrations | CatalogStore
-> = Layer.effectDiscard(
-  Effect.gen(function* () {
-    const store = yield* GatewayStoreService
-    const catalog = yield* CatalogStore
-    const integrations = yield* Integrations
-    yield* integrations.recompileOpenApiTools()
-    const tenants = yield* store.listTenants()
-    yield* Effect.forEach(tenants, (tenant) => pruneProfileTools({ store, catalog, tenantId: tenant.id }), {
-      discard: true
+const reconcileOnStart: Layer.Layer<never, GatewayStoreError | StorageError, GatewayStoreService | CatalogStore> =
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const store = yield* GatewayStoreService
+      const catalog = yield* CatalogStore
+      const tenants = yield* store.listTenants()
+      yield* Effect.forEach(tenants, (tenant) => pruneProfileTools({ store, catalog, tenantId: tenant.id }), {
+        discard: true
+      })
     })
-  })
-)
+  )
 
 const maintenanceLayer = (
   options: Pick<GatewayCoreOptions, "publicUrlOf">

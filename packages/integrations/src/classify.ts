@@ -1,10 +1,11 @@
 import { Effect, Option, Result } from "effect"
+import type { HttpClient } from "effect/http"
 import { DiscoveryFailed, serviceName, slugify } from "@integragents/contracts"
 import type { EndpointClassification } from "@integragents/contracts"
 import { withoutTypedCredentials } from "./errors.ts"
-import type { McpError, SpecError, StorageError } from "./errors.ts"
+import type { McpError, SpecError } from "./errors.ts"
 import { McpClient } from "./mcp/client.ts"
-import { SpecCache } from "./openapi/cache.ts"
+import { loadSpec } from "./openapi/document.ts"
 
 const asMcp = Effect.fnUntraced(function* (url: string): Effect.fn.Return<EndpointClassification, McpError, McpClient> {
   const mcp = yield* McpClient
@@ -14,10 +15,9 @@ const asMcp = Effect.fnUntraced(function* (url: string): Effect.fn.Return<Endpoi
 
 const asOpenApi = Effect.fnUntraced(function* (
   url: string
-): Effect.fn.Return<EndpointClassification, SpecError | StorageError, SpecCache> {
-  const specs = yield* SpecCache
-  const spec = yield* specs.compileUrl(url)
-  const name = Option.getOrElse(spec.title, () => serviceName(new URL(url).hostname))
+): Effect.fn.Return<EndpointClassification, SpecError, HttpClient.HttpClient> {
+  const { title } = yield* loadSpec(url)
+  const name = title ?? serviceName(new URL(url).hostname)
   return { kind: "openapi", endpoint: url, name, slug: Option.getOrElse(slugify(name), () => "api") }
 })
 
@@ -45,7 +45,6 @@ export const classify = Effect.fn("Discovery.classify")(function* (url: string) 
 
   const openapi = yield* Effect.result(asOpenApi(url))
   if (Result.isSuccess(openapi)) return openapi.success
-  if (openapi.failure._tag === "StorageError") return yield* openapi.failure
 
   return yield* new DiscoveryFailed({
     url: reported,

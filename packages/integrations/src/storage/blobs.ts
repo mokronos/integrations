@@ -8,7 +8,6 @@ import {
   openSync,
   readdirSync,
   readFileSync,
-  readSync,
   rmSync,
   statSync,
   write,
@@ -47,14 +46,12 @@ export class BlobStore extends Context.Service<
     ) => Effect.Effect<StoredBlob, StorageError | E, R>
     /** Reading a blob that was never stored, or has expired, fails with `NotFound`. */
     readonly readAll: (id: BlobId) => Effect.Effect<Uint8Array, StorageError | NotFound>
-    readonly readPrefix: (id: BlobId, bytes: number) => Effect.Effect<Uint8Array, StorageError | NotFound>
     readonly open: (
       id: BlobId
     ) => Effect.Effect<
       { readonly metadata: BlobMetadata; readonly content: Stream.Stream<Uint8Array, StorageError> },
       StorageError | NotFound
     >
-    readonly discard: (id: BlobId) => Effect.Effect<void>
     /** Deletes every blob stored before the cutoff and returns how many went. */
     readonly expire: (before: Date) => Effect.Effect<number, StorageError>
   }
@@ -177,20 +174,6 @@ const fileBlobStore = (directory: string): BlobStore["Service"] => {
         catch: readFailure(id)
       }),
 
-    readPrefix: (id, bytes) =>
-      Effect.try({
-        try: () => {
-          const target = new Uint8Array(bytes)
-          const descriptor = openSync(contentPath(id), "r")
-          try {
-            return target.subarray(0, readSync(descriptor, target, 0, bytes, 0))
-          } finally {
-            closeSync(descriptor)
-          }
-        },
-        catch: readFailure(id)
-      }),
-
     open: (id) =>
       Effect.map(metadataOf(id), (metadata) => ({
         metadata,
@@ -198,8 +181,6 @@ const fileBlobStore = (directory: string): BlobStore["Service"] => {
           Stream.fromAsyncIterable(createReadStream(contentPath(id)), storageFailure(`Could not read blob ${id}`))
         ).pipe(Stream.map((chunk: Uint8Array) => new Uint8Array(chunk)))
       })),
-
-    discard,
 
     expire: (before) =>
       Effect.try({

@@ -94,7 +94,6 @@ const build = async (target: typeof CompileTarget.Type, outfile: string): Promis
     minify: true,
     format: "esm",
     bytecode: true,
-    define: { releaseBuild: JSON.stringify(crypto.randomUUID()) },
     plugins: [releasePlugin(target)]
   })
   if (!result.success) {

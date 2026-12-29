@@ -1,15 +1,7 @@
 import { Context, Effect, Layer, Option } from "effect"
 import { NotFound } from "@integragents/contracts"
 import type { OAuthSessions } from "@integragents/gateway-core"
-import {
-  BlobStore,
-  CatalogStore,
-  Integrations,
-  McpClient,
-  OAuthFlows,
-  OpenApiInvoker,
-  SpecCache
-} from "@integragents/integrations"
+import { BlobStore, CatalogStore, Integrations, McpClient, OAuthFlows } from "@integragents/integrations"
 import type { IntegrationServices } from "@integragents/integrations"
 
 export const idleOAuthSessions: OAuthSessions = {
@@ -26,7 +18,6 @@ export const stubIntegrationsContext = (
   reading: {
     readonly catalog?: Partial<CatalogStore["Service"]>
     readonly mcp?: Partial<McpClient["Service"]>
-    readonly specs?: Partial<SpecCache["Service"]>
     readonly flows?: Partial<OAuthFlows["Service"]>
     readonly blobs?: BlobStore["Service"]
   } = {}
@@ -38,7 +29,6 @@ export const stubIntegrationsContext = (
       savedOAuthClientId: () => Effect.succeed(Option.none()),
       listConnections: () => Effect.succeed([]),
       refreshStaleTools: () => Effect.void,
-      recompileOpenApiTools: () => Effect.void,
       toolSummaries: () => Effect.succeed([]),
       offeredToolSummaries: () => Effect.succeed([]),
       listTools: () => Effect.succeed([]),
@@ -54,12 +44,9 @@ export const stubIntegrationsContext = (
     Layer.mock(CatalogStore, {
       scheduleToolRefresh: () => Effect.void,
       connectionsDueForRefresh: () => Effect.succeed([]),
-      connectionsFromOtherBuilds: () => Effect.succeed([]),
       ...reading.catalog
     }),
     Layer.mock(BlobStore, reading.blobs ?? {}),
     Layer.mock(McpClient, reading.mcp ?? {}),
-    Layer.mock(SpecCache, reading.specs ?? {}),
-    Layer.mock(OpenApiInvoker, {}),
     Layer.mock(OAuthFlows, reading.flows ?? {})
   ).pipe(Layer.build, Effect.scoped, Effect.runSync)

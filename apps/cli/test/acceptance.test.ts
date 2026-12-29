@@ -116,9 +116,9 @@ const startVendor = Effect.acquireRelease(
                 description: "Creates tickets for the acceptance journey",
                 surfaces: [
                   {
-                    kind: "openapi",
+                    kind: "mcp",
                     slug: "acceptance-tickets",
-                    url: `${baseUrl}/openapi.json`
+                    url: `${baseUrl}/mcp`
                   }
                 ]
               }
@@ -567,7 +567,7 @@ describe("integrations CLI acceptance", { concurrent: true }, () => {
           results: Schema.Array(
             Schema.Struct({
               name: Schema.String,
-              surfaces: Schema.Array(Schema.Struct({ url: Schema.optional(Schema.String) }))
+              servers: Schema.Array(Schema.Struct({ url: Schema.String }))
             })
           )
         })
@@ -575,10 +575,9 @@ describe("integrations CLI acceptance", { concurrent: true }, () => {
         expect(searchBody.query).toBe("acceptance tickets")
         expect(searchBody.results).toHaveLength(1)
         expect(searchBody.results[0]?.name).toBe("Acceptance Tickets")
-        const discoveryUrl = searchBody.results[0]?.surfaces[0]?.url
-        expect(discoveryUrl).toBe(vendor.specUrl)
+        expect(searchBody.results[0]?.servers).toEqual([{ url: `${vendor.registryUrl}/mcp` }])
 
-        const discovered = yield* integrations(["discover", discoveryUrl ?? ""])
+        const discovered = yield* integrations(["discover", vendor.specUrl])
         expect(discovered.exitCode, discovered.stderr).toBe(0)
         const DiscoverBody = Schema.Struct({
           integration: Schema.Struct({ slug: Schema.String }),

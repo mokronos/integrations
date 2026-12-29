@@ -242,7 +242,7 @@ export class PayloadTooLarge extends Schema.TaggedError<PayloadTooLarge>()(
     return `Request body exceeds ${this.limitBytes} bytes`
   }
   override get hint(): string | undefined {
-    return "Upload large content to POST /v1/blobs and pass the blob handle instead"
+    return undefined
   }
   override get retryable(): boolean {
     return false

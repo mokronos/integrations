@@ -3,7 +3,7 @@ import path from "node:path"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { temporaryDirectory, testServices } from "./fixtures.ts"
-import { runCli, stubGateway, unreachableGateway } from "./stub-gateway.ts"
+import { runCli, stubGateway } from "./stub-gateway.ts"
 
 const blobId = "a".repeat(32)
 
@@ -80,22 +80,4 @@ describe("a file a call returned", { concurrent: true }, () => {
       }).pipe(Effect.provide(testServices))
     )
   }
-})
-
-describe("a file sent with a call", () => {
-  it.live("that cannot be uploaded reports the gateway's own error", () =>
-    Effect.gen(function* () {
-      const home = yield* temporaryDirectory("integrations-cli-")
-      writeFileSync(path.join(home, "f.txt"), "x")
-      const failed = yield* runCli(
-        "i",
-        ["execute", "a", "t", '{"file":{"@integrations/file":"f.txt"}}'],
-        unreachableGateway,
-        { home }
-      )
-
-      expect(JSON.parse(failed.stderr)).toMatchObject({ error: { _tag: "GatewayUnavailable" } })
-      expect(failed.exitCode).toBe(4)
-    }).pipe(Effect.provide(testServices))
-  )
 })

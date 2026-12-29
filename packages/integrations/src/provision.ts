@@ -1,12 +1,10 @@
 import { Effect, Option } from "effect"
+import type { HttpClient } from "effect/http"
 import { InvalidInput, whenPresent } from "@integragents/contracts"
 import type { DiscoveryFailed } from "@integragents/contracts"
 import { requiresAuthentication } from "./catalog/auth-methods.ts"
 import { classify } from "./classify.ts"
 import type { McpClient } from "./mcp/client.ts"
-import type { SpecCache } from "./openapi/cache.ts"
-
-type ClassifyServices = McpClient | SpecCache
 import { Integrations } from "./integrations.ts"
 import { AuthTemplateSlug } from "./catalog/ids.ts"
 import type { IntegrationFailure } from "./integrations/access.ts"
@@ -100,7 +98,11 @@ const ensureConnection = Effect.fn("Integrations.ensureConnection")(function* (
 export const provisionIntegration = Effect.fn("Integrations.provision")(function* (
   url: string,
   options: DiscoverIntegrationsOptions = {}
-): Effect.fn.Return<IntegrationDiscovery, IntegrationFailure | DiscoveryFailed, Integrations | ClassifyServices> {
+): Effect.fn.Return<
+  IntegrationDiscovery,
+  IntegrationFailure | DiscoveryFailed,
+  Integrations | McpClient | HttpClient.HttpClient
+> {
   const host = yield* Integrations
   const described = named(yield* classify(url), options)
   const classification = options.slug === undefined ? yield* underFreeSlug(described) : described
