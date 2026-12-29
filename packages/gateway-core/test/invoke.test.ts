@@ -192,6 +192,23 @@ describe("calls through the gateway", () => {
     }).pipe(Effect.provide(sandboxLayer([])))
   )
 
+  it.effect("a call nobody decided in time cannot be approved any more, and never runs", () => {
+    const seen: Array<Json> = []
+    return Effect.gen(function* () {
+      const { dependencies, invoke } = yield* harness({ decision: "require_approval" })
+      const pending = yield* invoke("rm -rf build")
+      if (pending.status !== "pending") return yield* Effect.die(`expected pending, got ${pending.status}`)
+      yield* TestClock.adjust("365 days")
+
+      const decide = Effect.flip(
+        approveApproval(dependencies, { tenantId: defaultTenantId, id: pending.approvalId, decidedBy: "ann" })
+      )
+      expect(yield* decide).toMatchObject({ _tag: "ApprovalConflict", state: "expired" })
+      expect(yield* decide).toMatchObject({ _tag: "ApprovalConflict", state: "expired" })
+      expect(seen).toEqual([])
+    }).pipe(Effect.provide(sandboxLayer(seen)))
+  })
+
   it.effect("the same command for two people waits for two decisions", () =>
     Effect.gen(function* () {
       const { invoke } = yield* harness({ decision: "require_approval" })
