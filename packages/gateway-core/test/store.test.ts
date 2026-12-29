@@ -14,9 +14,12 @@ import {
   IntegrationSlug,
   newApprovalDestinationId,
   newAuditId,
+  newOAuthApplicationId,
+  newOAuthGrantId,
   newProfileId,
   newSubjectId,
   newTenantId,
+  OAuthSecretHash,
   SubjectId,
   ToolName,
   unattributedOrigin
@@ -84,6 +87,82 @@ const recordingClient = (record: (init: RequestInit | undefined) => void, status
       )
     )
   )
+
+/** An app signed in for 90 days, and its exchange of the refresh token issued last, good for another 30 days. */
+const signedInApp = Effect.fnUntraced(function* (gateway: GatewayStore) {
+  const profile = yield* seedProfile(gateway)
+  const subject = yield* gateway.createSubject({ id: yield* newSubjectId, tenantId: defaultTenantId })
+  const application = yield* gateway.upsertOAuthApplication({
+    id: yield* newOAuthApplicationId,
+    kind: "dcr",
+    clientIdentifier: "app",
+    name: "App",
+    redirectUris: [],
+    metadata: {}
+  })
+  const resource = "https://gateway.example/mcp"
+  const grant = yield* gateway.findOrCreateOAuthGrant({
+    id: yield* newOAuthGrantId,
+    applicationId: application.id,
+    subjectId: subject.id,
+    tenantId: defaultTenantId,
+    profileId: profile.id,
+    resource,
+    scope: "mcp"
+  })
+  const inDays = (days: number) => Effect.map(Clock.currentTimeMillis, (now) => new Date(now + days * 86_400_000))
+  let issued = 0
+  yield* gateway.createOAuthTokens([
+    {
+      hash: OAuthSecretHash.make("refresh-0"),
+      kind: "refresh",
+      familyId: "family",
+      grantId: grant.id,
+      applicationId: application.id,
+      resource,
+      scope: "mcp",
+      expiresAt: yield* inDays(90)
+    }
+  ])
+  return {
+    refresh: Effect.gen(function* () {
+      const rotated = yield* gateway.rotateOAuthRefreshToken({
+        hash: OAuthSecretHash.make(`refresh-${issued}`),
+        applicationId: application.id,
+        resource,
+        accessHash: OAuthSecretHash.make(`access-${issued + 1}`),
+        refreshHash: OAuthSecretHash.make(`refresh-${issued + 1}`),
+        accessExpiresAt: yield* inDays(1),
+        refreshExpiresAt: yield* inDays(30)
+      })
+      issued += 1
+      return rotated !== undefined && rotated !== "reused"
+    })
+  }
+})
+
+describe("an app's sign-in", () => {
+  it.effect("lasts its 90 days while the app keeps refreshing, and no longer", () =>
+    Effect.gen(function* () {
+      const app = yield* signedInApp(yield* store)
+      const refreshed: Array<boolean> = []
+      for (const _ of [20, 40, 60, 80, 100]) {
+        yield* TestClock.adjust("20 days")
+        refreshed.push(yield* app.refresh)
+      }
+      expect(refreshed).toEqual([true, true, true, true, false])
+    }).pipe(Effect.provide(testServices))
+  )
+
+  it.effect("ends once the app has not refreshed for 30 days", () =>
+    Effect.gen(function* () {
+      const app = yield* signedInApp(yield* store)
+      expect(yield* app.refresh).toBe(true)
+      yield* TestClock.adjust("31 days")
+      expect(yield* app.refresh).toBe(false)
+    }).pipe(Effect.provide(testServices))
+  )
+})
 
 describe("gateway store", () => {
   it.effect("creating a profile under a taken id changes nothing about the existing one", () =>

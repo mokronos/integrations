@@ -597,12 +597,16 @@ export const oauthStore = (db: StoreQueries): OAuthStore => ({
             return "reused" as const
           }
           yield* db.run("UPDATE gateway_oauth_token SET used_at = ? WHERE hash = ?", [timestamp, input.hash])
+          const signInEndsAt = yield* db.count(
+            "SELECT MAX(expires_at) AS total FROM gateway_oauth_token WHERE family_id = ? AND kind = 'refresh'",
+            [token.familyId]
+          )
           const replacements = [
             { hash: input.accessHash, kind: "access", expiresAt: input.accessExpiresAt },
             {
               hash: input.refreshHash,
               kind: "refresh",
-              expiresAt: new Date(Math.min(input.refreshExpiresAt.getTime(), token.expiresAt.getTime()))
+              expiresAt: new Date(Math.min(input.refreshExpiresAt.getTime(), signInEndsAt))
             }
           ]
           for (const replacement of replacements) {
