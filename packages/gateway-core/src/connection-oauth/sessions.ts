@@ -94,7 +94,7 @@ export interface OAuthSessionStore {
   deleteState(state: string): Effect.Effect<void, OAuthSessionError>
 }
 
-const sessionTtlMs = 24 * 60 * 60 * 1000
+export const oauthSessionTtlMs = 24 * 60 * 60 * 1000
 
 const StoredSessionRow = Schema.Struct({
   id: Schema.String,
@@ -166,7 +166,7 @@ export const sqlOAuthSessionStore = (sql: SqlClient.SqlClient): OAuthSessionStor
           )
           const row = rows[0]
           if (row === undefined) return undefined
-          if ((yield* Clock.currentTimeMillis) - row.created_at > sessionTtlMs) return undefined
+          if ((yield* Clock.currentTimeMillis) - row.created_at > oauthSessionTtlMs) return undefined
           return sessionOf(row)
         })
       ),
@@ -180,7 +180,7 @@ export const sqlOAuthSessionStore = (sql: SqlClient.SqlClient): OAuthSessionStor
               `SELECT id, integration, connection_name, status_json, request_json, created_at
          FROM gateway_oauth_session WHERE integration = ? AND connection_name = ? AND created_at > ?
          ORDER BY created_at DESC`,
-              [wanted.integration, wanted.connection, (yield* Clock.currentTimeMillis) - sessionTtlMs]
+              [wanted.integration, wanted.connection, (yield* Clock.currentTimeMillis) - oauthSessionTtlMs]
             )
           )
           return rows.map(sessionOf).find(asksFor(wanted))
@@ -208,7 +208,7 @@ export const sqlOAuthSessionStore = (sql: SqlClient.SqlClient): OAuthSessionStor
           )
           const owner = rows[0]
           if (owner === undefined) return undefined
-          if ((yield* Clock.currentTimeMillis) - owner.created_at > sessionTtlMs) return undefined
+          if ((yield* Clock.currentTimeMillis) - owner.created_at > oauthSessionTtlMs) return undefined
           return owner.session_id
         })
       ),

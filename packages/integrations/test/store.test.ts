@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer, Option } from "effect"
+import { TestClock } from "effect/testing"
 import { CatalogStore } from "../src/catalog/store.ts"
 import { Database } from "../src/storage/database.ts"
 import { temporarySqlLayer } from "../src/runtime.ts"
@@ -129,22 +130,37 @@ describe("OAuth flows", () => {
     }).pipe(Effect.provide(catalog))
   )
 
+  const flow = (state: OAuthState) => ({
+    state,
+    owner: "org" as const,
+    integration: notes,
+    connection: ConnectionName.make("primary"),
+    template: AuthTemplateSlug.make("oauth2"),
+    clientOwner: "org" as const,
+    clientSlug: client.slug,
+    codeVerifier: "verifier",
+    redirectUri: "https://gateway.example.com/callback",
+    scopes: ["read"]
+  })
+
+  it.effect("forgets a sign-in nobody finished within a day", () =>
+    Effect.gen(function* () {
+      const store = yield* CatalogStore
+      const [abandoned, recent] = [OAuthState.make("abandoned"), OAuthState.make("recent")]
+      yield* store.putOAuthFlow(flow(abandoned))
+      yield* TestClock.adjust("25 hours")
+      yield* store.putOAuthFlow(flow(recent))
+
+      expect(Option.isSome(yield* store.takeOAuthFlow(abandoned))).toBe(false)
+      expect(Option.isSome(yield* store.takeOAuthFlow(recent))).toBe(true)
+    }).pipe(Effect.provide(catalog))
+  )
+
   it.effect("spends a state value once, so a replayed callback finds nothing", () =>
     Effect.gen(function* () {
       const store = yield* CatalogStore
       const state = OAuthState.make("state-1")
-      yield* store.putOAuthFlow({
-        state,
-        owner: "org",
-        integration: notes,
-        connection: ConnectionName.make("primary"),
-        template: AuthTemplateSlug.make("oauth2"),
-        clientOwner: "org",
-        clientSlug: client.slug,
-        codeVerifier: "verifier",
-        redirectUri: "https://gateway.example.com/callback",
-        scopes: ["read"]
-      })
+      yield* store.putOAuthFlow(flow(state))
 
       expect(Option.isSome(yield* store.takeOAuthFlow(state))).toBe(true)
       expect(Option.isSome(yield* store.takeOAuthFlow(state))).toBe(false)

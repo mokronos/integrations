@@ -11,6 +11,7 @@ import {
 import type { OAuthGrantView, Profile } from "../domain.ts"
 import { OAuthSecretHash, OAuthTokenKind } from "../authorization-server.ts"
 import type { OAuthActor } from "../authorization-server.ts"
+import { oauthSessionTtlMs } from "../connection-oauth/sessions.ts"
 import { JsonText, millis, Millis, NullableMillis } from "./columns.ts"
 import { requireProfile } from "./profiles.ts"
 import { now, operation, stored } from "./sql.ts"
@@ -679,7 +680,14 @@ export const oauthStore = (db: StoreQueries): OAuthStore => ({
         const tokens = yield* db.changed("DELETE FROM gateway_oauth_token WHERE expires_at <= ? RETURNING hash", [
           expiresAt
         ])
-        return requests + codes + devices + tokens
+        const sessionsBefore = expiresAt - oauthSessionTtlMs
+        const sessions = yield* db.changed("DELETE FROM gateway_oauth_session WHERE created_at < ? RETURNING id", [
+          sessionsBefore
+        ])
+        const states = yield* db.changed("DELETE FROM gateway_oauth_state WHERE created_at < ? RETURNING state", [
+          sessionsBefore
+        ])
+        return requests + codes + devices + tokens + sessions + states
       })
     )
 })

@@ -14,6 +14,7 @@ import {
   newProfileId,
   refreshIntegrationSnapshot,
   runMaintenance,
+  sqlOAuthSessionStore,
   ToolName,
   unattributedOrigin
 } from "../src/index.ts"
@@ -249,6 +250,36 @@ describe("gateway maintenance", () => {
       expect((yield* maintain(gateway)).expiredIdentityFlows).toBe(2)
       expect(yield* gateway.getLoginHandoff(handoff.hash)).toBeUndefined()
       expect(yield* gateway.consumeIdentityOAuthState(state.hash)).toBeUndefined()
+    }).pipe(Effect.provide(testServices))
+  )
+
+  it.effect("deletes the sign-ins to a service that nobody can finish or ask about any more", () =>
+    Effect.gen(function* () {
+      const sql = yield* openDatabase(yield* temporaryDirectory("gateway-drift-"))
+      const gateway = yield* storeOn(sql)
+      const signIns = sqlOAuthSessionStore(sql)
+      const begin = (id: string) =>
+        Effect.andThen(
+          signIns.put({
+            id,
+            integration: "tickets",
+            connection: "default",
+            request: {
+              integration: "tickets",
+              connection: "default",
+              authMethod: { id: "oauth2", label: "OAuth", kind: "oauth", template: "oauth2" }
+            },
+            state: { status: "pending", authorizationUrl: "https://accounts.example/authorize" }
+          }),
+          signIns.putState(`state-${id}`, id)
+        )
+      yield* begin("abandoned")
+      yield* TestClock.adjust("25 hours")
+      yield* begin("recent")
+
+      expect((yield* maintain(gateway)).expiredOAuthState).toBe(2)
+      expect(yield* sql`SELECT id FROM gateway_oauth_session`).toEqual([{ id: "recent" }])
+      expect(yield* sql`SELECT session_id FROM gateway_oauth_state`).toEqual([{ session_id: "recent" }])
     }).pipe(Effect.provide(testServices))
   )
 })

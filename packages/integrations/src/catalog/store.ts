@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Option, Predicate, Schema } from "effect"
+import { Clock, Context, Duration, Effect, Layer, Option, Predicate, Schema } from "effect"
 import { Database, insertStatements } from "../storage/database.ts"
 import type { SqlRow, SqlStatement, SqlValue } from "../storage/database.ts"
 import { StorageError } from "../errors.ts"
@@ -80,6 +80,8 @@ export const OAuthFlowRecord = Schema.Struct({
   scopes: Schema.Array(Schema.String)
 })
 export type OAuthFlowRecord = typeof OAuthFlowRecord.Type
+
+const unfinishedFlowLifetime = Duration.days(1)
 
 /** The WHERE clause for the columns that were given a value. The keys become SQL, so each caller spells them out. */
 const matching = (columns: Readonly<Record<string, SqlValue | undefined>>) => {
@@ -596,28 +598,35 @@ export class CatalogStore extends Context.Service<
         })
       )
 
-      const putOAuthFlow = Effect.fn("CatalogStore.putOAuthFlow")((record: OAuthFlowRecord) =>
-        write({
-          sql: `INSERT INTO oauth_flow
+      const putOAuthFlow = Effect.fn("CatalogStore.putOAuthFlow")(function* (record: OAuthFlowRecord) {
+        const now = yield* Clock.currentTimeMillis
+        yield* database.batch([
+          {
+            sql: "DELETE FROM oauth_flow WHERE created_at <= ?",
+            params: [now - Duration.toMillis(unfinishedFlowLifetime)]
+          },
+          {
+            sql: `INSERT INTO oauth_flow
                     (state, owner, integration, connection, template, client_owner,
                      client_slug, code_verifier, redirect_uri, resource, scopes, created_at)
                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          params: [
-            record.state,
-            record.owner,
-            record.integration,
-            record.connection,
-            record.template,
-            record.clientOwner,
-            record.clientSlug,
-            record.codeVerifier,
-            record.redirectUri,
-            nullable(record.resource),
-            JSON.stringify(record.scopes),
-            Date.now()
-          ]
-        })
-      )
+            params: [
+              record.state,
+              record.owner,
+              record.integration,
+              record.connection,
+              record.template,
+              record.clientOwner,
+              record.clientSlug,
+              record.codeVerifier,
+              record.redirectUri,
+              nullable(record.resource),
+              JSON.stringify(record.scopes),
+              now
+            ]
+          }
+        ])
+      })
 
       const takeOAuthFlow = Effect.fn("CatalogStore.takeOAuthFlow")(function* (state: OAuthState) {
         const rows = yield* database.query({
