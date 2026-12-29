@@ -108,8 +108,8 @@ i approval approval_...`,
 npx add-mcp http://127.0.0.1:4788/mcp --transport http --name integrations
 
 # tools surface:  <service>__<account>__<tool>
-#   org_github_work__createIssue
-# discovery surface: search, discover, connect, execute, approval`
+#   github__work__create_issue
+# find and add services: search_services, connect_service`
 } as const satisfies Record<CodeTab, string>
 
 export interface Deployment {

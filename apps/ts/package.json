@@ -7,7 +7,7 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/mokronos/integrations.git",
-    "directory": "apps/integrations/ts"
+    "directory": "apps/ts"
   },
   "homepage": "https://github.com/mokronos/integrations#readme",
   "bugs": "https://github.com/mokronos/integrations/issues",

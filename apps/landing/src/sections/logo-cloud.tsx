@@ -36,7 +36,7 @@ export function LogoCloud() {
             </span>
             <div>
               <p className="text-[15px] font-semibold">Your API here</p>
-              <p className="text-[13px] text-neutral-500">Any OpenAPI · GraphQL · MCP server</p>
+              <p className="text-[13px] text-neutral-500">Any OpenAPI document or MCP server</p>
             </div>
           </div>
         </div>

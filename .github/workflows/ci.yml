@@ -38,6 +38,7 @@ jobs:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup
       - run: bun run build
+      - run: bun run --cwd apps/landing build
       - name: Build and smoke-test standalone executable
         run: |
           bun run release:build --target bun-linux-x64-baseline --outfile "${{ runner.temp }}/integrations"

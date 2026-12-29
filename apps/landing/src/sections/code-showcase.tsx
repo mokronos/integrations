@@ -20,7 +20,7 @@ export function CodeShowcase() {
             <ul className="mt-6 space-y-3 text-sm">
               {[
                 { icon: Search, text: "Search integrations and discover auth + schemas" },
-                { icon: Braces, text: "Inspect schemas, validate inputs, execute tools" },
+                { icon: Braces, text: "Inspect schemas and execute tools" },
                 { icon: Zap, text: "Poll approvals and resume paused executions" }
               ].map((item) => (
                 <li key={item.text} className="flex items-center gap-3 text-neutral-300">
