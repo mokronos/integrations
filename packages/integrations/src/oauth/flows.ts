@@ -88,8 +88,28 @@ const claimPollInterval = "100 millis"
 const minimumStateLength = 32
 const expiredWithoutRefresh = "The access token expired and no refresh token is available"
 
-const serverOf = (client: OAuthClientRecord): AuthorizingServer => ({
-  issuer: client.issuer ?? new URL(client.tokenUrl).origin,
+/** Providers that end sign-ins early for a reason their answer leaves out, by the host of their token endpoint. */
+const endedGrantNotes = new Map([
+  [
+    "oauth2.googleapis.com",
+    "Google ends a sign-in after 7 days while the publishing status of its OAuth app is Testing; publishing the app stops that"
+  ]
+])
+
+const refusedRefresh = (client: OAuthClientRecord, error: OAuthError): string => {
+  const note = error.reason === "invalid_grant" ? endedGrantNotes.get(new URL(client.tokenUrl).host) : undefined
+  return [`The provider refused the refresh: ${error.detail}`, ...(note === undefined ? [] : [note])].join(". ")
+}
+
+/** Without metadata nobody published the issuer, so one a callback names counts when it is on the site people sign in at. */
+const issuerOf = (client: OAuthClientRecord, named: string | null): string => {
+  if (client.issuer !== undefined) return client.issuer
+  const onSignInSite = named !== null && URL.parse(named)?.origin === new URL(client.authorizationUrl).origin
+  return onSignInSite ? named : new URL(client.tokenUrl).origin
+}
+
+const serverOf = (client: OAuthClientRecord, namedIssuer: string | null = null): AuthorizingServer => ({
+  issuer: issuerOf(client, namedIssuer),
   authorization_endpoint: client.authorizationUrl,
   token_endpoint: client.tokenUrl,
   authorization_response_iss_parameter_supported: client.issParameterSupported
@@ -367,7 +387,7 @@ export class OAuthFlows extends Context.Service<
 
         const client = yield* requireClient("complete", { owner: flow.clientOwner, slug: flow.clientSlug })
         const response = yield* protocol.exchange({
-          server: serverOf(client.record),
+          server: serverOf(client.record, callback.get("iss")),
           client: client.credentials,
           callback: callbackUrl,
           state,
@@ -452,9 +472,7 @@ export class OAuthFlows extends Context.Service<
         if (refreshed._tag === "Failure") {
           yield* credentials.settleClaim(key, claim, Option.none())
           const error = refreshed.failure
-          return yield* deadGrant(error)
-            ? reconnect(grant, `The provider refused the refresh: ${error.detail}`)
-            : Effect.fail(error)
+          return yield* deadGrant(error) ? reconnect(grant, refusedRefresh(client.record, error)) : Effect.fail(error)
         }
         const next = yield* persistTokens(refreshed.success, Option.some(tokens))
         const settled = yield* credentials.settleClaim(key, claim, Option.some(encodeTokens(next)))

@@ -224,6 +224,30 @@ describe("registration and code exchange", () => {
     )
   )
 
+  it.effect.each([
+    {
+      names: "itself by a path on the site people sign in at",
+      issuerOf: (origin: string) => `${origin}/tenant`,
+      taken: true
+    },
+    { names: "another site", issuerOf: () => "https://evil.test", taken: false }
+  ])("with only endpoints configured, a callback whose issuer names $names is taken: $taken", ({ issuerOf, taken }) =>
+    withServer({}, (fake) =>
+      Effect.gen(function* () {
+        const { authorization } = yield* startWith(
+          { authorizationUrl: `${fake.origin}/authorize`, tokenUrl: `${fake.origin}/token` },
+          false
+        )
+        const callback = callbackFor(authorization, { iss: issuerOf(fake.origin) })
+        const completed = yield* Effect.result((yield* OAuthFlows).complete(callback))
+        expect({ taken: completed._tag === "Success", exchanges: fake.tokenRequests.length }).toEqual({
+          taken,
+          exchanges: taken ? 1 : 0
+        })
+      })
+    )
+  )
+
   it.effect("reports a refused exchange without the provider's own words", () =>
     withServer(
       {
