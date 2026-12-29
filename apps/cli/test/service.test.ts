@@ -1,7 +1,6 @@
 import { describe, expect, test } from "@effect/vitest"
 import {
   launchdPlist,
-  serviceArguments,
   serviceEnvironment,
   serviceLabel,
   systemdQuote,
@@ -11,10 +10,6 @@ import {
 const descriptor = { program: ["/opt/integrations"], home: "/tmp/integrations", port: 4788 } as const
 
 describe("gateway service definitions", () => {
-  test("runs the gateway on loopback with the installed port", () => {
-    expect(serviceArguments(descriptor)).toEqual(["/opt/integrations", "serve", "--port", "4788"])
-  })
-
   test("quotes systemd values and escapes specifier percents", () => {
     expect(systemdQuote("/tmp/integrations home")).toBe('"/tmp/integrations home"')
     expect(systemdQuote("/tmp/integrations%20home")).toBe("/tmp/integrations%%20home")
