@@ -79,18 +79,21 @@ describe("gateway service", { concurrent: true }, () => {
     }).pipe(Effect.provide(services))
   )
 
-  it.live("replaces its own key on a restart, and leaves alone the key an app was given", () =>
+  it.live("replaces its own keys on a restart, and leaves alone the key an app was given", () =>
     Effect.gen(function* () {
       const home = yield* temporaryDirectory("gateway-restart-")
       const started = gatewayAt(home, { encryption: testEncryption })
       const appKey = yield* generateApiKey
-      const ownKey = yield* Effect.scoped(
+      const ownKeys = yield* Effect.scoped(
         Effect.gen(function* () {
           const { store } = (yield* started).service
           const agent = yield* store.findProfileByName(defaultTenantId, localAgentProfileName)
           if (agent === undefined) throw new Error("the gateway made no agent profile")
           yield* store.addApiKey({ id: appKey.id, profileId: agent.id, name: "Claude Code", hash: appKey.hash })
-          return (yield* Effect.promise(() => readGatewayConfig(home)))?.apiKey ?? ""
+          const configs = yield* Effect.promise(() =>
+            Promise.all([readGatewayConfig(home), readOperatorGatewayConfig(home)])
+          )
+          return configs.map((config) => config?.apiKey ?? "")
         })
       )
 
@@ -100,7 +103,8 @@ describe("gateway service", { concurrent: true }, () => {
           HttpClient.get(`${url}/v1/whoami`, { headers: { authorization: `Bearer ${secret}` } }),
           ({ status }) => status
         )
-      expect({ app: yield* statusWith(appKey.secret), own: yield* statusWith(ownKey) }).toEqual({ app: 200, own: 401 })
+      expect(yield* statusWith(appKey.secret)).toBe(200)
+      expect(yield* Effect.forEach(ownKeys, statusWith)).toEqual([401, 401])
     }).pipe(Effect.provide(services))
   )
 
@@ -148,24 +152,6 @@ describe("gateway service", { concurrent: true }, () => {
 
       expect(Number(info.mode) & 0o777).toBe(0o600)
       expect(Number(operatorInfo.mode) & 0o777).toBe(0o600)
-    }).pipe(Effect.provide(services))
-  )
-
-  it.live("revokes the former local keys when the gateway restarts", () =>
-    Effect.gen(function* () {
-      const home = yield* temporaryDirectory("gateway-restart-")
-      const first = yield* gatewayAt(home)
-      const oldAgent = yield* Effect.promise(() => readGatewayConfig(home))
-      const oldOperator = yield* Effect.promise(() => readOperatorGatewayConfig(home))
-      yield* Effect.promise(() => first.stop())
-
-      const second = yield* gatewayAt(home)
-      for (const key of [oldAgent?.apiKey, oldOperator?.apiKey]) {
-        const response = yield* HttpClient.get(`${second.url}/v1/profiles`, {
-          headers: { authorization: `Bearer ${key ?? ""}` }
-        })
-        expect(response.status).toBe(401)
-      }
     }).pipe(Effect.provide(services))
   )
 

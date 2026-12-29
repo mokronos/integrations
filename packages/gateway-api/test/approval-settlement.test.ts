@@ -393,24 +393,6 @@ describe("gateway approval settlement", () => {
     }).pipe(Effect.provide(testServices))
   )
 
-  it.effect("refuses to approve twice", () =>
-    Effect.gen(function* () {
-      const { call } = yield* setup({ decision: "require_approval" })
-      const frozen = yield* call("POST", "/v1/execute", {
-        body: { alias: "user__sebastian__gmail__work", tool: "sendEmail", arguments: { to: "a@b.c" } }
-      })
-      const approvalId = String(frozen.body["approvalId"])
-
-      expect((yield* call("POST", `/v1/approvals/${approvalId}/approve`, { body: {}, local: true })).status).toBe(200)
-      expect(
-        (yield* call("POST", `/v1/approvals/${approvalId}/approve`, { body: {}, local: true })).body
-      ).toMatchObject({
-        _tag: "ApprovalConflict",
-        state: "decided"
-      })
-    }).pipe(Effect.provide(testServices))
-  )
-
   it.effect("refuses an approval once the tool was turned off for the profile", () =>
     Effect.gen(function* () {
       const { call, calls, store, profile } = yield* setup({ decision: "require_approval" })

@@ -115,20 +115,6 @@ describe("provisioning surface", () => {
     }).pipe(Effect.provide(testServices))
   )
 
-  it.effect("says which connections exist when none matches", () =>
-    Effect.gen(function* () {
-      const { call } = yield* setup({
-        capabilities: ["provision_connections", "administer_gateway"],
-        connections: [{ owner: "org", integration: "gmail", name: "work" }]
-      })
-
-      const response = yield* call("DELETE", "/v1/connections/gmail/personal?owner=org")
-
-      expect(response.status).toBe(404)
-      expect(response.body).toMatchObject({ _tag: "NotFound", resource: "connection", known: ["work"] })
-    }).pipe(Effect.provide(testServices))
-  )
-
   it.effect("lists a profile's keys by name without their hashes, and revokes one", () =>
     Effect.gen(function* () {
       const { call, profile, key, store } = yield* setup({

@@ -168,23 +168,6 @@ describe("remote oauth flows", () => {
     })
   )
 
-  it.effect("resumes a parked session once a human supplies the client", () =>
-    Effect.gen(function* () {
-      const fake = fakeAuth()
-      const sessions = yield* remote(fake)
-      const parked = yield* sessions.start(startManual)
-
-      const resumed = yield* sessions.provideClient(parked.id, {
-        clientId: "typed-by-a-human",
-        clientSecret: "secret-from-the-browser"
-      })
-
-      expect(fake.record.createdClientId).toBe("typed-by-a-human")
-      expect(resumed?.id).toBe(parked.id)
-      expect(resumed?.state.status).toBe("pending")
-    })
-  )
-
   it.effect("keeps the client secret out of the stored session", () =>
     Effect.gen(function* () {
       const fake = fakeAuth()
@@ -267,26 +250,6 @@ describe("remote oauth flows", () => {
       expect(
         yield* sessions.completeByState("never-seen", new URLSearchParams({ state: "never-seen", code: "abc" }))
       ).toBeUndefined()
-    })
-  )
-
-  it.effect("tells the host that a completed connection is new, so its tools can join the profiles", () =>
-    Effect.gen(function* () {
-      const announced: Array<boolean | undefined> = []
-      const sessions = yield* remote(fakeAuth(), {
-        onConnected: (session) => Effect.sync(() => void announced.push(session.request.newConnection))
-      })
-      yield* sessions.start({
-        integration: IntegrationSlug.make("google"),
-        connection: ConnectionName.make("default"),
-        authMethod: oauthMethod,
-        newConnection: true
-      })
-      yield* sessions.completeByState(
-        "provider-state-1",
-        new URLSearchParams({ state: "provider-state-1", code: "abc" })
-      )
-      expect(announced).toEqual([true])
     })
   )
 

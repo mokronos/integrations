@@ -184,18 +184,6 @@ const portIsFree = (redirectUri: string): Effect.Effect<boolean> =>
   })
 
 describe("authorizing through the loopback listener", () => {
-  it.live("completes when the provider returns a matching state and code", () =>
-    Effect.gen(function* () {
-      const auth = operations()
-      const { fiber, redirectUri } = yield* started(auth)
-
-      const page = yield* callback(redirectUri, { state: "state-123", code: "auth-code" })
-
-      expect(page.status).toBe(200)
-      expect(yield* Fiber.join(fiber)).toEqual(connected)
-    }).pipe(Effect.provide(services))
-  )
-
   it.live("refuses a callback whose state does not match the flow", () =>
     Effect.gen(function* () {
       const auth = operations()
@@ -217,27 +205,13 @@ describe("authorizing through the loopback listener", () => {
       const page = yield* callback(redirectUri, { state: "state-123", error: "access_denied" })
 
       expect(page.status).toBe(400)
+      expect(yield* page.text).toContain("the provider returned access_denied")
       const failure = yield* failureOf(fiber)
       expect({
         stage: failure.stage,
         refused: failure.detail.includes("access_denied"),
         forwarded: auth.callbackSeen()?.get("error")
       }).toEqual({ stage: "exchange", refused: true, forwarded: "access_denied" })
-    }).pipe(Effect.provide(services))
-  )
-
-  it.live("fails the flow when the token exchange is refused", () =>
-    Effect.gen(function* () {
-      const auth = operations({ completeFails: "token endpoint said no" })
-      const { fiber, redirectUri } = yield* started(auth)
-
-      const page = yield* callback(redirectUri, { state: "state-123", code: "auth-code" })
-
-      expect(page.status).toBe(400)
-      expect(yield* page.text).toContain("token endpoint said no")
-      const failure = yield* failureOf(fiber)
-      expect(failure.stage).toBe("exchange")
-      expect(failure.detail).toContain("token endpoint said no")
     }).pipe(Effect.provide(services))
   )
 

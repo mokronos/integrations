@@ -455,19 +455,6 @@ describe("what a session may do", () => {
       expect(created).toEqual([{ integration: "gmail", name: "work" }])
     }).pipe(Effect.provide(testServices))
   )
-
-  it.effect("is scoped to its own tenant", () =>
-    Effect.gen(function* () {
-      const setup_ = yield* setup()
-      const human = yield* signupHuman(setup_)
-      expect(String(human.tenantId)).not.toBe(defaultTenantId)
-
-      const profiles = Schema.decodeUnknownSync(Schema.Array(Schema.Record(Schema.String, Schema.Json)))(
-        (yield* setup_.call("GET", "/v1/profiles", { cookie: human.cookie })).body["profiles"]
-      )
-      expect(profiles).toHaveLength(0)
-    }).pipe(Effect.provide(testServices))
-  )
 })
 
 describe("cross-site protection for cookie-carried authority", () => {

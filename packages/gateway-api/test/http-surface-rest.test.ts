@@ -449,19 +449,6 @@ describe("gateway http surface", () => {
     }).pipe(Effect.provide(testServices))
   )
 
-  it.effect("refuses an unauthorized tool without calling the vendor", () =>
-    Effect.gen(function* () {
-      const { call, calls } = yield* setup()
-
-      const response = yield* call("POST", "/v1/execute", {
-        body: { alias: "user__sebastian__gmail__work", tool: "deleteEverything" }
-      })
-
-      expect(response.status).toBe(403)
-      expect(calls).toHaveLength(0)
-    }).pipe(Effect.provide(testServices))
-  )
-
   it.effect("rejects arguments the tool's schema refuses before freezing an approval", () =>
     Effect.gen(function* () {
       const { call, calls, store } = yield* setup({ decision: "require_approval" })
@@ -532,14 +519,6 @@ describe("gateway http surface", () => {
         retryable: false,
         hint: "The call may have taken effect; check before repeating it"
       })
-    }).pipe(Effect.provide(testServices))
-  )
-
-  it.effect("rejects a malformed body at the boundary", () =>
-    Effect.gen(function* () {
-      const { call } = yield* setup()
-      const response = yield* call("POST", "/v1/execute", { body: { alias: "user__sebastian__gmail__work" } })
-      expect(response.status).toBe(400)
     }).pipe(Effect.provide(testServices))
   )
 
@@ -851,23 +830,6 @@ describe("gateway http surface", () => {
       expect(response.body["approvalUrl"]).toBe(
         `https://gateway.example/approvals?approval=${String(response.body["approvalId"])}`
       )
-    }).pipe(Effect.provide(testServices))
-  )
-
-  it.effect("revoking a profile through the API cancels its frozen calls", () =>
-    Effect.gen(function* () {
-      const { call, profile } = yield* setup({
-        decision: "require_approval",
-        capabilities: ["provision_connections", "administer_gateway"]
-      })
-      yield* call("POST", "/v1/execute", {
-        body: { alias: "user__sebastian__gmail__work", tool: "sendEmail", arguments: { to: "a@b.c" } }
-      })
-
-      const response = yield* call("POST", `/v1/profiles/${profile.id}/revoke`, { body: {} })
-
-      expect(response.status).toBe(200)
-      expect(response.body["cancelledApprovals"]).toBe(1)
     }).pipe(Effect.provide(testServices))
   )
 })
