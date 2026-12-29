@@ -81,6 +81,7 @@
     "prepare": "effect-tsgo patch",
     "typecheck": "tsc --build --noEmit && tsc -p apps/web && tsc -p apps/landing && tsc -p apps/host-cloudflare",
     "test": "bun --bun run vitest run",
+    "test:conformance": "bun run packages/gateway-api/test/conformance/run.ts",
     "verify": "bun run check && bun run test && bun run build:control-plane",
     "test:watch": "bun --bun run vitest"
   },

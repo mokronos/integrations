@@ -1,0 +1,30 @@
+server:
+  # The gateway offers no completions: no capability of it is declared.
+  - completion-complete
+  # Deprecated in 2026-07-28, and the gateway never declared them to older clients.
+  - logging-set-level
+  - tools-call-with-logging
+  - tools-call-sampling
+  - input-required-result-basic-sampling
+  - input-required-result-basic-list-roots
+  - input-required-result-multiple-input-requests
+  - input-required-result-capability-check
+  # Upstream resources are read when asked for; the gateway declares no subscriptions to them.
+  - resources-subscribe
+  - resources-unsubscribe
+  # Older clients are served without sessions, which leaves no way to ask them something during a call.
+  - tools-call-elicitation
+  - elicitation-sep1034-defaults
+  - elicitation-sep1330-enums
+  - server-sse-multiple-streams:server-sse-multiple-streams-session
+  - server-sse-polling
+  # The suite answers without the request state the gateway gave it, so the question is put again.
+  - input-required-result-ignore-extra-params
+  # An upstream's list changes are noticed when its lists are next read, not through a stream held open per account.
+  - server-stateless:sep-2575-server-sends-prompts-list-changed-on-subscription
+  - server-stateless:sep-2575-server-sends-tools-list-changed-on-subscription
+client:
+  # The suite wants its own document's address as the client id; the gateway has one of its own once it is on public HTTPS.
+  - auth/basic-cimd
+  # What a 2025 server asks during a call has nobody to go to: its session outlives the caller's request.
+  - elicitation-sep1034-client-defaults
