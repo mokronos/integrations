@@ -4,6 +4,7 @@ import type { Scope } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { Client, ProtocolError, ProtocolErrorCode, StreamableHTTPClientTransport } from "@modelcontextprotocol/client"
 import { createMcpHandler, fromJsonSchema, inputRequired, inputResponse, McpServer } from "@modelcontextprotocol/server"
+import type { ServerContext } from "@modelcontextprotocol/server"
 import { whenPresent } from "@integragents/contracts"
 import { BlobStore, defaultUrlPolicy, Egress, integrationLayer, temporarySqlLayer } from "@integragents/integrations"
 import { nativeConnect } from "@integragents/integrations/native-egress"
@@ -29,7 +30,25 @@ const RoundResult = Schema.Struct({
   requestState: Schema.String
 })
 
-/** A 2026-07-28 server whose `greet` asks for a name before it answers, as `input_required` rounds do. */
+const nameQuestion = (requestState: string) =>
+  inputRequired({
+    inputRequests: {
+      name: inputRequired.elicit({
+        message: "Your name?",
+        requestedSchema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] }
+      })
+    },
+    requestState
+  })
+
+/** The name a round was answered with, and the state it came back with; nothing before it was asked for. */
+const givenName = ({ mcpReq }: ServerContext): string | undefined => {
+  const answer = inputResponse(mcpReq.inputResponses, "name")
+  if (answer.kind !== "elicit") return undefined
+  return `${answer.action === "accept" ? String(answer.content?.["name"]) : "stranger"} (${mcpReq.requestState()})`
+}
+
+/** A 2026-07-28 server that asks for a name before it greets, fills in a prompt or reads a card. */
 const upstreamServer = Effect.acquireRelease(
   Effect.sync(() => {
     const runs: Array<typeof Schema.Json.Type> = []
@@ -46,26 +65,24 @@ const upstreamServer = Effect.acquireRelease(
         },
         async (arguments_, context) => {
           runs.push({ ...arguments_ })
-          const answer = inputResponse(context.mcpReq.inputResponses, "name")
-          if (answer.kind !== "elicit") {
-            return inputRequired({
-              inputRequests: {
-                name: inputRequired.elicit({
-                  message: "Your name?",
-                  requestedSchema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] }
-                })
-              },
-              requestState: `asked-for-${arguments_.who ?? "nobody"}`
-            })
-          }
-          const name = answer.action === "accept" ? String(answer.content?.["name"]) : "stranger"
-          return {
-            content: [
-              { type: "text", text: `hello ${name}, from ${arguments_.who} (${context.mcpReq.requestState()})` }
-            ]
-          }
+          const name = givenName(context)
+          return name === undefined
+            ? nameQuestion(`asked-for-${arguments_.who ?? "nobody"}`)
+            : { content: [{ type: "text", text: `hello ${name}, from ${arguments_.who}` }] }
         }
       )
+      server.registerPrompt("introduce", {}, (context) => {
+        const name = givenName(context)
+        return name === undefined
+          ? nameQuestion("introducing")
+          : { messages: [{ role: "user", content: { type: "text", text: `introduce ${name}` } }] }
+      })
+      server.registerResource("card", "card://own", {}, (uri, context) => {
+        const name = givenName(context)
+        return name === undefined
+          ? nameQuestion("card")
+          : { contents: [{ uri: uri.href, text: `the card of ${name}` }] }
+      })
       return server
     })
     const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => handler.fetch(request) })
@@ -163,7 +180,16 @@ const setup = Effect.fnUntraced(function* (decision: "allow" | "require_approval
       )
       return { status: response.status, body: Schema.decodeUnknownSync(JsonBody)(await response.json()) }
     })
-  return { handle, store, secret, upstream, execute, approvals, tool: `${aliasForConnection(connection)}__greet` }
+  return {
+    handle,
+    store,
+    secret,
+    upstream,
+    execute,
+    approvals,
+    tool: `${aliasForConnection(connection)}__greet`,
+    prompt: `${aliasForConnection(connection)}__introduce`
+  }
 })
 
 /**
@@ -221,7 +247,7 @@ describe("relaying an upstream server's input requests", () => {
 
         const result = yield* Effect.promise(() => client.callTool({ name: tool, arguments: { who: "w" } }))
 
-        expect(mcpText(result)).toContain("hello Ada, from w (asked-for-w)")
+        expect(mcpText(result)).toContain("hello Ada (asked-for-w), from w")
         expect(asked).toEqual(["Your name?"])
         expect(upstream.runs).toEqual([{ who: "w" }, { who: "w" }])
         expect((yield* store.listAudit(defaultTenantId, {})).map((record) => [record.tool, record.outcome])).toEqual([
@@ -229,6 +255,30 @@ describe("relaying an upstream server's input requests", () => {
         ])
       })
     ).pipe(Effect.provide(testServices))
+  )
+
+  it.effect(
+    "puts the question of a prompt or a resource to the client too, and finishes the request with its answer",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { handle, secret, prompt } = yield* setup("allow")
+          const client = yield* mcpClient(handle, secret, {
+            elicitation: true,
+            answers: { "Your name?": { name: "Ada" } }
+          })
+
+          const filled = yield* Effect.promise(() => client.getPrompt({ name: prompt }))
+          const { resources } = yield* Effect.promise(() => client.listResources())
+          const uri = resources.find(({ name }) => name === "card")?.uri ?? ""
+          const read = yield* Effect.promise(() => client.readResource({ uri }))
+
+          expect(filled.messages).toEqual([
+            { role: "user", content: { type: "text", text: "introduce Ada (introducing)" } }
+          ])
+          expect(read.contents).toEqual([{ uri, text: "the card of Ada (card)" }])
+        })
+      ).pipe(Effect.provide(testServices))
   )
 
   it.effect("asks for approval once across the rounds of an approval-gated call", () =>
@@ -340,7 +390,7 @@ describe("relaying an upstream server's input requests", () => {
 
         const answered = yield* execute({ who: "w" }, { inputResponses, requestState })
         expect(answered.body["status"]).toBe("succeeded")
-        expect(JSON.stringify(answered.body["result"])).toContain("hello Ada, from w")
+        expect(JSON.stringify(answered.body["result"])).toContain("hello Ada (asked-for-w), from w")
         expect(upstream.runs).toEqual([{ who: "w" }, { who: "w" }])
       })
     ).pipe(Effect.provide(testServices))
@@ -372,7 +422,7 @@ describe("relaying an upstream server's input requests", () => {
         }
         const answered = yield* execute({ who: "w" }, answer)
         expect(answered.body["status"]).toBe("succeeded")
-        expect(JSON.stringify(answered.body["result"])).toContain("hello Ada, from edited")
+        expect(JSON.stringify(answered.body["result"])).toContain("hello Ada (asked-for-edited), from edited")
 
         const finished = yield* approvals(id, { dashboard: false })
         expect(finished.body).toMatchObject({ status: "approved", question: null, result: answered.body["result"] })
@@ -412,7 +462,7 @@ describe("relaying an upstream server's input requests", () => {
 
         const done = resultOf(yield* send("tasks/get", { taskId }))
         expect(done["status"]).toBe("completed")
-        expect(JSON.stringify(done["result"])).toContain("hello Ada, from w")
+        expect(JSON.stringify(done["result"])).toContain("hello Ada (asked-for-w), from w")
         expect(upstream.runs).toHaveLength(2)
       })
     ).pipe(Effect.provide(testServices))

@@ -3,7 +3,6 @@ import {
   AuditApproval,
   canonicalJson,
   ProfileId,
-  ToolAddress,
   whenPresent,
   type CryptoServices
 } from "@integragents/contracts"
@@ -32,7 +31,8 @@ export type RoundApproval = typeof RoundApproval.Type
  */
 const RoundState = Schema.Struct({
   profileId: ProfileId,
-  tool: ToolAddress,
+  /** What was called: a tool's address, or the method of a prompt or resource request. */
+  target: Schema.String,
   argumentsHash: Schema.String,
   approval: Schema.NullOr(RoundApproval),
   /** The approval the answer finishes. */
@@ -49,7 +49,7 @@ const decodeRoundState = Schema.decodeUnknownOption(RoundStateJson)
 /** The exact call a round belongs to. */
 export interface RoundCall {
   readonly profileId: ProfileId
-  readonly tool: ToolAddress
+  readonly target: string
   readonly arguments: Json
 }
 
@@ -66,7 +66,7 @@ export const sealRound = Effect.fn("InputRounds.seal")(function* (
 ) {
   const state: RoundState = {
     profileId: call.profileId,
-    tool: call.tool,
+    target: call.target,
     argumentsHash: yield* argumentsHash(call.arguments),
     approval: round.approval,
     ...whenPresent("approvalId", round.approvalId),
@@ -97,5 +97,5 @@ export const openRound = Effect.fn("InputRounds.open")(function* (
   const state = yield* openState(store, token, call.profileId)
   if (Option.isNone(state)) return state
   const hash = yield* argumentsHash(call.arguments)
-  return Option.filter(state, (opened) => opened.tool === call.tool && opened.argumentsHash === hash)
+  return Option.filter(state, (opened) => opened.target === call.target && opened.argumentsHash === hash)
 })

@@ -8,6 +8,7 @@ import {
   listEffectiveTools,
   reachableBy,
   refreshProfileTools,
+  toGatewayError,
   toolListPatience
 } from "@integragents/gateway-core"
 import { GatewayStoreService } from "@integragents/gateway-core"
@@ -86,7 +87,9 @@ export const DelegatedLayer = HttpApiBuilder.group(GatewayApi, "delegated", (han
         Effect.gen(function* () {
           const caller = yield* requireProfileCaller
           return {
-            contents: yield* readProfileResource(yield* profileConnections(caller), request.query["uri"])
+            contents: yield* readProfileResource(yield* profileConnections(caller), request.query["uri"]).pipe(
+              Effect.catchTag("InputAsked", (asked) => Effect.fail(toGatewayError(asked)))
+            )
           }
         })
       )

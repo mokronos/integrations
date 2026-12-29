@@ -1,6 +1,6 @@
 import { McpServerFailed, OAuthFailed, SpecInvalid, whenPresent } from "@integragents/contracts"
 import type { DiscoveryFailed, IntegrationError, RegistryUnavailable } from "@integragents/contracts"
-import { fromOAuthError } from "@integragents/integrations"
+import { fromOAuthError, unrelayableInputMessage } from "@integragents/integrations"
 import type { IntegrationFailure, StorageError } from "@integragents/integrations"
 import type { OAuthFlowError } from "./connection-oauth/flows.ts"
 
@@ -26,6 +26,12 @@ export const toGatewayError = (failure: CallerFailure, integration?: string): In
         reason: failure.reason,
         detail: failure.detail,
         ...whenPresent("status", failure.status)
+      })
+    case "InputAsked":
+      return new McpServerFailed({
+        endpoint: failure.endpoint,
+        reason: "refused",
+        detail: unrelayableInputMessage(failure.round.inputRequests)
       })
     case "OAuthError":
       return fromOAuthError(failure, integration ?? "the integration")

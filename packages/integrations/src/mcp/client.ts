@@ -1,9 +1,17 @@
 import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/client"
-import type { CallToolRequest, Client, RequestOptions, Tool } from "@modelcontextprotocol/client"
+import type {
+  CallToolRequest,
+  Client,
+  GetPromptResult,
+  InputRequiredResult as InputRequired,
+  ReadResourceResult,
+  RequestOptions,
+  Tool
+} from "@modelcontextprotocol/client"
 import { SkillsClient } from "@modelcontextprotocol/client/ext/skills"
 import { Context, Duration, Effect, Layer, Option, Schema } from "effect"
 import { HttpClient, HttpClientRequest } from "effect/http"
-import { McpError } from "../errors.ts"
+import { InputAsked, McpError } from "../errors.ts"
 import { Egress, gatewayUserAgent } from "../egress/egress.ts"
 import { OAuthProtocol } from "../oauth/protocol.ts"
 import { whenPresent } from "@integragents/contracts"
@@ -31,7 +39,7 @@ import type { ResourceContents } from "@integragents/contracts"
 import type { InputAnswer, InputRound, McpProbe } from "@integragents/contracts"
 import { probeServer } from "./discovery.ts"
 import { asMcpError, sessionPool } from "./session.ts"
-import type { McpCredential, McpServer, Session, SessionFailure } from "./session.ts"
+import type { McpCredential, McpServer, SessionFailure } from "./session.ts"
 
 export type { McpCredential, McpServer } from "./session.ts"
 
@@ -155,20 +163,26 @@ const InputRequiredResult = Schema.Struct({
 })
 const decodeInputRequiredResult = Schema.decodeUnknownOption(InputRequiredResult)
 
-const callResultOf = (result: Json, session: Session): McpCallResult =>
-  Option.match(decodeInputRequiredResult(result), {
-    onNone: (): McpCallResult => ({
-      kind: "complete",
-      result,
-      declined: [...session.declined],
-      toolsChanged: session.toolsChanged()
-    }),
-    onSome: (asked): McpCallResult => ({
-      kind: "input-required",
-      toolsChanged: session.toolsChanged(),
-      round: { inputRequests: asked.inputRequests ?? {}, ...whenPresent("requestState", asked.requestState) }
-    })
+type PromptOrResource = GetPromptResult | ReadResourceResult | InputRequired
+
+/** The round of input a result asks for; none when the result is what was asked of the server. */
+const askedRound = (result: Json | PromptOrResource): Option.Option<InputRound> =>
+  Option.map(decodeInputRequiredResult(result), ({ inputRequests, requestState }) => ({
+    inputRequests: inputRequests ?? {},
+    ...whenPresent("requestState", requestState)
+  }))
+
+const failWhenAsked = (endpoint: string) => (result: PromptOrResource) =>
+  Option.match(askedRound(result), {
+    onNone: () => Effect.void,
+    onSome: (round) => Effect.fail(new InputAsked({ endpoint, round }))
   })
+
+/** A round's answer among the params of the request it continues. */
+const answerParams = (answer: InputAnswer | undefined) => ({
+  ...whenPresent("inputResponses", answer?.inputResponses),
+  ...whenPresent("requestState", answer?.requestState)
+})
 
 /** A refusal handed back the way a tool reports its own error, so the caller can fix its arguments. */
 const refusalResult = (message: string): Json => ({
@@ -255,13 +269,15 @@ export class McpClient extends Context.Service<
       server: McpServer,
       credential: Option.Option<McpCredential>,
       name: string,
-      input: Readonly<Record<string, string>>
-    ) => Effect.Effect<FilledPrompt, McpError | InvalidInput>
+      input: Readonly<Record<string, string>>,
+      answer?: InputAnswer
+    ) => Effect.Effect<FilledPrompt, McpError | InvalidInput | InputAsked>
     readonly readResource: (
       server: McpServer,
       credential: Option.Option<McpCredential>,
-      uri: string
-    ) => Effect.Effect<ReadonlyArray<ResourceContents>, McpError | NotFound>
+      uri: string,
+      answer?: InputAnswer
+    ) => Effect.Effect<ReadonlyArray<ResourceContents>, McpError | NotFound | InputAsked>
     /** The skills the server publishes (MCP Skills extension); none from a server without the extension. */
     readonly listSkills: (
       server: McpServer,
@@ -386,13 +402,20 @@ export class McpClient extends Context.Service<
           server: McpServer,
           credential: Option.Option<McpCredential>,
           name: string,
-          input: Readonly<Record<string, string>>
+          input: Readonly<Record<string, string>>,
+          answer?: InputAnswer
         ) =>
           sessions.withClient(server, credential, (session) =>
             session
-              .run((open, signal) => open.getPrompt({ name, arguments: { ...input } }, { signal }))
+              .run((open, signal) =>
+                open.getPrompt(
+                  { name, arguments: { ...input }, ...answerParams(answer) },
+                  { signal, allowInputRequired: true }
+                )
+              )
               .pipe(
                 Effect.catchTag("SessionFailure", promptFailure(server.endpoint, name)),
+                Effect.tap(failWhenAsked(server.endpoint)),
                 Effect.flatMap((filled) =>
                   decodeFilledPrompt(filled).pipe(
                     Effect.mapError(unreadable(server.endpoint, `prompts/get ${name} returned an unreadable prompt`))
@@ -403,13 +426,19 @@ export class McpClient extends Context.Service<
       )
 
       const readResource = Effect.fn("McpClient.readResource")(
-        (server: McpServer, credential: Option.Option<McpCredential>, uri: string) =>
+        (server: McpServer, credential: Option.Option<McpCredential>, uri: string, answer?: InputAnswer) =>
           sessions.withClient(server, credential, (session) =>
             session
-              .run(async (open, signal) => (await open.readResource({ uri }, { signal, cacheMode: "bypass" })).contents)
+              .run((open, signal) =>
+                open.readResource(
+                  { uri, ...answerParams(answer) },
+                  { signal, cacheMode: "bypass", allowInputRequired: true }
+                )
+              )
               .pipe(
                 Effect.catchTag("SessionFailure", resourceFailure(server.endpoint, uri)),
-                Effect.flatMap((contents) =>
+                Effect.tap(failWhenAsked(server.endpoint)),
+                Effect.flatMap(({ contents }) =>
                   decodeContents(contents).pipe(
                     Effect.mapError(unreadable(server.endpoint, `resources/read ${uri} returned unreadable contents`))
                   )
@@ -436,8 +465,7 @@ export class McpClient extends Context.Service<
                     {
                       name: tool.name,
                       ...whenPresent("arguments", callArguments(input)),
-                      ...whenPresent("inputResponses", answer?.inputResponses),
-                      ...whenPresent("requestState", answer?.requestState)
+                      ...answerParams(answer)
                     },
                     {
                       allowInputRequired: true,
@@ -459,7 +487,21 @@ export class McpClient extends Context.Service<
                       Effect.mapError(unreadable(server.endpoint, `tools/call ${tool.name} returned a non-JSON result`))
                     )
                   ),
-                  Effect.map((result) => callResultOf(result, session))
+                  Effect.map((result) =>
+                    Option.match(askedRound(result), {
+                      onNone: (): McpCallResult => ({
+                        kind: "complete",
+                        result,
+                        declined: [...session.declined],
+                        toolsChanged: session.toolsChanged()
+                      }),
+                      onSome: (round): McpCallResult => ({
+                        kind: "input-required",
+                        round,
+                        toolsChanged: session.toolsChanged()
+                      })
+                    })
+                  )
                 )
             )
           )

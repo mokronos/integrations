@@ -1,5 +1,13 @@
 import { Effect, Schema } from "effect"
-import { OAuthFailed, OAuthFailureReason, serverHost, ToolReply, UpstreamFailure } from "@integragents/contracts"
+import {
+  InputRound,
+  OAuthFailed,
+  OAuthFailureReason,
+  serverHost,
+  ToolReply,
+  UpstreamFailure
+} from "@integragents/contracts"
+import { unrelayableInputMessage } from "./mcp/unrelayable-input.ts"
 
 export class StorageError extends Schema.TaggedError<StorageError>()("StorageError", {
   message: Schema.String,
@@ -72,6 +80,17 @@ export class McpError extends Schema.TaggedError<McpError>()("McpError", {
 }) {
   override get message(): string {
     return `MCP server ${serverHost(this.endpoint)}: ${this.detail}`
+  }
+}
+
+/** A prompt or resource its server gives only once a person has answered what it asks (MCP `input_required`). */
+export class InputAsked extends Schema.TaggedError<InputAsked>()("InputAsked", {
+  endpoint: Schema.String,
+  round: InputRound
+}) {
+  override get message(): string {
+    const { inputRequests } = this.round
+    return `MCP server ${serverHost(this.endpoint)}: ${unrelayableInputMessage(inputRequests)}`
   }
 }
 

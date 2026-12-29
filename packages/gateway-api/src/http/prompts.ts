@@ -1,8 +1,9 @@
 import { Effect } from "effect"
 import { NotFound } from "@integragents/contracts"
-import type { FilledPrompt, IntegrationError, PromptBlock, PromptEntry } from "@integragents/contracts"
+import type { FilledPrompt, InputAnswer, IntegrationError, PromptBlock, PromptEntry } from "@integragents/contracts"
 import { Integrations } from "@integragents/integrations"
-import { asCallerFailure } from "./operations.ts"
+import type { InputAsked } from "@integragents/integrations"
+import { asCallerFailureOrQuestion } from "./operations.ts"
 import type { GatewayOperationServices } from "./operations.ts"
 import { gatewayUriOf, listedByEach } from "./resources.ts"
 import type { ProfileConnection } from "./resources.ts"
@@ -33,8 +34,9 @@ const addressedBlock = ({ alias }: ProfileConnection, block: PromptBlock): Promp
 export const getProfilePrompt = (
   connections: ReadonlyArray<ProfileConnection>,
   name: string,
-  input: Readonly<Record<string, string>>
-): Effect.Effect<FilledPrompt, IntegrationError, GatewayOperationServices> =>
+  input: Readonly<Record<string, string>>,
+  answer?: InputAnswer
+): Effect.Effect<FilledPrompt, IntegrationError | InputAsked, GatewayOperationServices> =>
   Effect.gen(function* () {
     const integrations = yield* Integrations
     const [connection] = connections
@@ -42,8 +44,8 @@ export const getProfilePrompt = (
       .toSorted((left, right) => right.alias.length - left.alias.length)
     if (connection === undefined) return yield* new NotFound({ resource: "prompt", id: name })
     const { alias, reference } = connection
-    const filled = yield* asCallerFailure(
-      integrations.getPrompt(reference, name.slice(alias.length + 2), input),
+    const filled = yield* asCallerFailureOrQuestion(
+      integrations.getPrompt(reference, name.slice(alias.length + 2), input, answer),
       reference.integration
     )
     return {

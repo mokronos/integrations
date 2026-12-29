@@ -82,14 +82,17 @@ export class Integrations extends Context.Service<
     readonly listPrompts: (
       reference: ConnectionReference
     ) => Effect.Effect<ReadonlyArray<PromptEntry>, IntegrationFailure>
+    /** Fails with `InputAsked` when the server asks something first; `answer` continues the round that asked. */
     readonly getPrompt: (
       reference: ConnectionReference,
       name: string,
-      input: Readonly<Record<string, string>>
+      input: Readonly<Record<string, string>>,
+      answer?: InputAnswer
     ) => Effect.Effect<FilledPrompt, IntegrationFailure>
     readonly readResource: (
       reference: ConnectionReference,
-      uri: string
+      uri: string,
+      answer?: InputAnswer
     ) => Effect.Effect<ReadonlyArray<ResourceContents>, IntegrationFailure>
     /** The skills a connection's server publishes; none for an integration that is not MCP. */
     readonly listSkills: (

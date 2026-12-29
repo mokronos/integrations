@@ -28,7 +28,8 @@ import {
   GatewayStoreService,
   invokeAsProfile,
   listEffectiveTools,
-  newAppSessionId
+  newAppSessionId,
+  toGatewayError
 } from "@integragents/gateway-core"
 import type { CallOrigin } from "@integragents/gateway-core"
 import type { ProfileCaller } from "./identity.ts"
@@ -179,7 +180,9 @@ export const readFromApp = Effect.fnUntraced(function* (tenantId: Profile["tenan
   const own = (yield* profileConnections({ profile, subject })).filter(
     (connection) => connection.alias === session.alias
   )
-  const contents: ReadonlyArray<ResourceContents> = yield* readProfileResource(own, uri)
+  const contents: ReadonlyArray<ResourceContents> = yield* readProfileResource(own, uri).pipe(
+    Effect.catchTag("InputAsked", (asked) => Effect.fail(toGatewayError(asked)))
+  )
   return contents
 })
 

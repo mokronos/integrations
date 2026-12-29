@@ -27,7 +27,7 @@ import type {
   TenantId
 } from "@integragents/contracts"
 import { AuthTemplateSlug, Integrations, provisionIntegration } from "@integragents/integrations"
-import type { IntegrationServices, StorageError } from "@integragents/integrations"
+import type { InputAsked, IntegrationFailure, IntegrationServices, StorageError } from "@integragents/integrations"
 import {
   approvalLink,
   deliverDueApprovalNotifications,
@@ -78,6 +78,15 @@ export const asCallerFailure = <A, R>(
   integration?: string
 ): Effect.Effect<A, IntegrationError, R> =>
   capture(effect).pipe(Effect.mapError((failure) => toGatewayError(failure, integration)))
+
+/** As `asCallerFailure`, but a server's question is left for a caller that can put it to a person. */
+export const asCallerFailureOrQuestion = <A, R>(
+  effect: Effect.Effect<A, IntegrationFailure, R>,
+  integration: string
+): Effect.Effect<A, IntegrationError | InputAsked, R> =>
+  capture(effect).pipe(
+    Effect.mapError((failure) => (failure._tag === "InputAsked" ? failure : toGatewayError(failure, integration)))
+  )
 
 export const invokeDependencies: Effect.Effect<
   InvokeDependencies,

@@ -1,5 +1,11 @@
 import { ResourceTemplate } from "@modelcontextprotocol/server"
-import type { McpServer, ReadResourceResult, Resource, ServerContext } from "@modelcontextprotocol/server"
+import type {
+  InputRequiredResult,
+  McpServer,
+  ReadResourceResult,
+  Resource,
+  ServerContext
+} from "@modelcontextprotocol/server"
 import { Effect } from "effect"
 import { blobResourcePrefix, connectionResourcePrefix, uiResourceScheme, whenPresent } from "@integragents/contracts"
 import type { GatewayError, ResourceContents, ResourceEntry } from "@integragents/contracts"
@@ -11,6 +17,7 @@ import {
   readProfileResource
 } from "./resources.ts"
 import type { Reach } from "./resources.ts"
+import { inRounds } from "./mcp-rounds.ts"
 
 export type ResourceRun = <A>(
   effect: Effect.Effect<A, GatewayError, GatewayOperationServices>,
@@ -44,11 +51,16 @@ const blobsDescription = "Files and media tool results carried, kept by the gate
  * resources its server lists, including the `ui://` views MCP Apps render.
  */
 export const serveResources = (server: McpServer, run: ResourceRun, reach: Reach): void => {
-  const read = (uri: URL, context: ServerContext): Promise<ReadResourceResult> =>
+  const read = (uri: URL, context: ServerContext): Promise<ReadResourceResult | InputRequiredResult> =>
     run(
       profileConnections(reach).pipe(
-        Effect.flatMap((connections) => readProfileResource(connections, uri.href)),
-        Effect.map((contents) => ({ contents: contents.map(wireContents) }))
+        Effect.flatMap((connections) =>
+          inRounds(reach, context, { method: "resources/read", params: uri.href }, (answer) =>
+            Effect.map(readProfileResource(connections, uri.href, answer), (contents) => ({
+              contents: contents.map(wireContents)
+            }))
+          )
+        )
       ),
       context
     )

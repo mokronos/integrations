@@ -29,8 +29,8 @@ const askedMessages = (requests: InputRequests): ReadonlyArray<string> =>
 export const unrelayableInputMessage = (requests: InputRequests): string => {
   const asked = askedMessages(requests)
   return (
-    `This tool needs interactive input${asked.length === 0 ? "" : ` (${asked.join("; ")})`}. ` +
-    "Only an MCP client that supports elicitation (protocol 2026-07-28) can answer it, or the `i` CLI; call the tool from one."
+    `This needs interactive input${asked.length === 0 ? "" : ` (${asked.join("; ")})`}. ` +
+    "Only an MCP client that supports elicitation (protocol 2026-07-28) can answer it, or for a tool the `i` CLI; ask from one."
   )
 }
 

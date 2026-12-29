@@ -307,7 +307,7 @@ const continueRound = Effect.fn("Invocation.continueRound")(function* (
 ): Effect.fn.Return<InvocationOutcome, GatewayStoreError | StorageError, CryptoServices> {
   const state = yield* openRound(dependencies.store, input.answer.requestState, {
     profileId: authorization.profile.id,
-    tool: boundToolAddress(authorization.connection, authorization.profileTool.tool),
+    target: boundToolAddress(authorization.connection, authorization.profileTool.tool),
     arguments: input.arguments
   })
   if (Option.isNone(state)) {

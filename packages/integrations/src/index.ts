@@ -63,7 +63,7 @@ export {
 export type { ConnectionGrant, OAuthMethodSettings, OAuthSetup } from "./oauth/flows.ts"
 export type { StartedOAuthFlow } from "./oauth/connect.ts"
 
-export { fromOAuthError, InvocationError, McpError, OAuthError, SpecError, StorageError } from "./errors.ts"
+export { fromOAuthError, InputAsked, InvocationError, McpError, OAuthError, SpecError, StorageError } from "./errors.ts"
 
 export { AuthTemplateSlug, gatewayOAuthClientSlug, OAuthClientSlug, OAuthState } from "./catalog/ids.ts"
 

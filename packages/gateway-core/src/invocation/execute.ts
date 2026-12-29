@@ -139,7 +139,7 @@ export const executeAuthorized = Effect.fn("Invocation.executeAuthorized")(funct
     inputRequests,
     requestState: yield* sealRound(
       dependencies.store,
-      { profileId: authorization.profile.id, tool: address, arguments: round.calledWith ?? argumentsValue },
+      { profileId: authorization.profile.id, target: address, arguments: round.calledWith ?? argumentsValue },
       { approval: approved ?? null, approvalId: round.approvalId, upstream: requestState }
     )
   }

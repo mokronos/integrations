@@ -41,15 +41,7 @@ import {
   whenPresent,
   whenPresentMap
 } from "@integragents/contracts"
-import type {
-  ConnectionRef,
-  InputRequests,
-  Json,
-  Profile,
-  ProfileId,
-  SubjectId,
-  TenantId
-} from "@integragents/contracts"
+import type { ConnectionRef, Json, Profile, ProfileId, SubjectId, TenantId } from "@integragents/contracts"
 import { Integrations, ProgressListener, unrelayableInputMessage } from "@integragents/integrations"
 import type { CallProgress, IntegrationServices } from "@integragents/integrations"
 import {
@@ -78,7 +70,7 @@ import {
 } from "./mcp-tools.ts"
 import { qualifiedName } from "./agent-services.ts"
 import { outcomeResult, valueResult } from "./mcp-results.ts"
-import { relayedAnswers, relayedRequests } from "./mcp-rounds.ts"
+import { isModern, relayedAnswers, relayedRound, requestStateOf, upstreamInputPrefix } from "./mcp-rounds.ts"
 import { instructionsFor, shownAccounts } from "./mcp-instructions.ts"
 import { serveResources } from "./mcp-resources.ts"
 import { servePrompts } from "./mcp-prompts.ts"
@@ -242,32 +234,17 @@ const answersOf = (context: ServerContext): McpCaller["answered"] =>
     })
   )
 
-/** An upstream server's input requests ride under their own prefix, apart from the gateway's own keys. */
-const upstreamInputPrefix = "upstream/"
-
-const decodeRequestState = Schema.decodeUnknownOption(Schema.String)
-
 /**
  * Every 2026-07-28 client gets the upstream's rounds. When it calls again with
  * `requestState`, its answers to the upstream keys go back without their prefix.
  */
 const interactionOf = (context: ServerContext): Interaction => {
-  const relay = context.mcpReq.envelope !== undefined
-  const requestState = Option.getOrUndefined(decodeRequestState(context.mcpReq.requestState()))
+  const relay = isModern(context)
+  const requestState = requestStateOf(context)
   if (requestState === undefined) return { relay }
   const upstream = relayedAnswers(context.mcpReq.inputResponses, upstreamInputPrefix)
   return { relay, answer: { inputResponses: upstream, requestState } }
 }
-
-/** The SDK refuses a client that did not declare what a request needs, by the capability it lacks. */
-const relayedRound = (inputRequests: InputRequests, requestState: string) =>
-  Option.match(relayedRequests(inputRequests, { form: true, url: true }, upstreamInputPrefix), {
-    onNone: (): CallReply => ({
-      content: [{ type: "text", text: unrelayableInputMessage(inputRequests) }],
-      isError: true
-    }),
-    onSome: (relayed) => inputRequired({ inputRequests: relayed, requestState })
-  })
 
 type CallReply = CallToolResult | InputRequiredResult
 
@@ -318,7 +295,12 @@ const replyOf = (
         })
       )
     case "input-required":
-      return Effect.succeed(relayedRound(output.inputRequests, output.requestState))
+      return Effect.succeed(
+        Option.getOrElse(relayedRound(output.inputRequests, output.requestState), () => ({
+          content: [{ type: "text" as const, text: unrelayableInputMessage(output.inputRequests) }],
+          isError: true
+        }))
+      )
   }
 }
 

@@ -21,6 +21,7 @@ import type {
   BlobId,
   Connection,
   ConnectionRef,
+  InputAnswer,
   IntegrationError,
   Profile,
   ResourceContents,
@@ -29,10 +30,10 @@ import type {
   SubjectId
 } from "@integragents/contracts"
 import { BlobStore, Integrations } from "@integragents/integrations"
-import type { ConnectionReference, IntegrationFailure } from "@integragents/integrations"
+import type { ConnectionReference, InputAsked, IntegrationFailure } from "@integragents/integrations"
 import { GatewayStoreService } from "@integragents/gateway-core"
 import { capture } from "./observability.ts"
-import { asCallerFailure } from "./operations.ts"
+import { asCallerFailure, asCallerFailureOrQuestion } from "./operations.ts"
 import { readSkillFile } from "./skills.ts"
 import type { GatewayOperationServices } from "./operations.ts"
 
@@ -143,7 +144,9 @@ const addressedContents = (alias: Alias, contents: ResourceContents): ResourceCo
 /** A resource its server does not have is unknown by the URI the caller used, not by the server's own. */
 const asAskedFor =
   (uri: string) =>
-  <A, R>(read: Effect.Effect<A, IntegrationError, R>): Effect.Effect<A, IntegrationError, R> =>
+  <A, R>(
+    read: Effect.Effect<A, IntegrationError | InputAsked, R>
+  ): Effect.Effect<A, IntegrationError | InputAsked, R> =>
     Effect.mapError(read, (error) =>
       error._tag === "NotFound" && error.resource === "resource"
         ? new NotFound({ resource: "resource", id: uri })
@@ -184,8 +187,9 @@ const readBlob = (uri: string, id: BlobId): ResourceOperation<ReadonlyArray<Reso
  */
 export const readProfileResource = (
   connections: ReadonlyArray<ProfileConnection>,
-  uri: string
-): ResourceOperation<ReadonlyArray<ResourceContents>> =>
+  uri: string,
+  answer?: InputAnswer
+): Effect.Effect<ReadonlyArray<ResourceContents>, IntegrationError | InputAsked, GatewayOperationServices> =>
   Effect.gen(function* () {
     if (uri.startsWith(skillResourceScheme)) return yield* readSkillFile(connections, uri)
     const address = parseResourceUri(uri)
@@ -195,8 +199,8 @@ export const readProfileResource = (
     const connection = connections.find((candidate) => candidate.alias === resource.alias)
     if (connection === undefined) return yield* new NotFound({ resource: "resource", id: uri })
     const integrations = yield* Integrations
-    const contents = yield* asCallerFailure(
-      integrations.readResource(connection.reference, resource.uri),
+    const contents = yield* asCallerFailureOrQuestion(
+      integrations.readResource(connection.reference, resource.uri, answer),
       connection.reference.integration
     ).pipe(asAskedFor(uri))
     return contents.map((entry) => addressedContents(connection.alias, entry))

@@ -1,6 +1,7 @@
 import { Effect, Option } from "effect"
 import type {
   FilledPrompt,
+  InputAnswer,
   PromptEntry,
   ResourceContents,
   ResourceEntry,
@@ -47,21 +48,23 @@ export const resourceMethods = (access: ConnectionAccess) =>
     const getPrompt = Effect.fn("Integrations.getPrompt")(function* (
       reference: ConnectionReference,
       name: string,
-      input: Readonly<Record<string, string>>
+      input: Readonly<Record<string, string>>,
+      answer?: InputAnswer
     ): Effect.fn.Return<FilledPrompt, IntegrationFailure> {
       const integration = yield* requireIntegration(reference.integration)
       return yield* withMcpServer(integration, reference, (server, credential) =>
-        mcp.getPrompt(server, credential, name, input)
+        mcp.getPrompt(server, credential, name, input, answer)
       )
     })
 
     const readResource = Effect.fn("Integrations.readResource")(function* (
       reference: ConnectionReference,
-      uri: string
+      uri: string,
+      answer?: InputAnswer
     ): Effect.fn.Return<ReadonlyArray<ResourceContents>, IntegrationFailure> {
       const integration = yield* requireIntegration(reference.integration)
       return yield* withMcpServer(integration, reference, (server, credential) =>
-        mcp.readResource(server, credential, uri)
+        mcp.readResource(server, credential, uri, answer)
       )
     })
 
