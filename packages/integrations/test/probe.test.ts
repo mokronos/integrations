@@ -64,4 +64,35 @@ describe("probing an MCP endpoint", () => {
       expect((yield* probe(`${origin}/mcp`)).era).toBe("modern")
     }).pipe(Effect.provide(services))
   )
+
+  it.live.each([
+    { answer: "a bare 403", headers: {}, publishes: false, outcome: "rejected" },
+    {
+      answer: "a 403 with a Bearer challenge",
+      headers: { "www-authenticate": "Bearer" },
+      publishes: false,
+      outcome: "sign-in"
+    },
+    { answer: "a 403 beside OAuth metadata", headers: {}, publishes: true, outcome: "sign-in" }
+  ])("takes $answer for $outcome", ({ headers, publishes, outcome }) =>
+    Effect.gen(function* () {
+      const origin = yield* loopbackServer((request) => {
+        const url = new URL(request.url)
+        if (publishes && url.pathname === "/.well-known/oauth-authorization-server") {
+          return Response.json({
+            issuer: url.origin,
+            authorization_endpoint: `${url.origin}/authorize`,
+            token_endpoint: `${url.origin}/token`,
+            code_challenge_methods_supported: ["S256"]
+          })
+        }
+        return new Response(null, { status: url.pathname === "/mcp" ? 403 : 404, headers })
+      })
+      const probed = yield* Effect.match(probe(`${origin}/mcp`), {
+        onFailure: ({ reason }) => reason,
+        onSuccess: ({ requiresAuthentication }) => (requiresAuthentication ? "sign-in" : "open")
+      })
+      expect(probed).toBe(outcome)
+    }).pipe(Effect.provide(services))
+  )
 })

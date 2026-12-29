@@ -29,11 +29,7 @@ const servicesWith = (credentials: typeof credentialStore) =>
   OAuthFlows.layer.pipe(
     Layer.provideMerge(CatalogStore.layer),
     Layer.provideMerge(
-      Layer.mergeAll(
-        Database.layer,
-        credentials,
-        Egress.layer(defaultUrlPolicy, nativeConnect(defaultUrlPolicy))
-      )
+      Layer.mergeAll(Database.layer, credentials, Egress.layer(defaultUrlPolicy, nativeConnect(defaultUrlPolicy)))
     ),
     Layer.provide(temporarySqlLayer)
   )

@@ -85,12 +85,17 @@ const readBody = (
 
 type Discovery =
   | { readonly kind: "auth" }
+  /** A 403 that asks for no sign-in itself; it stands for one only where the endpoint names an authority. */
+  | { readonly kind: "denied"; readonly failure: McpError }
   | {
       readonly kind: "described"
       readonly era: McpEra
       readonly serverName: string | null
       readonly instructions: string | null
     }
+
+const denied = (failed: Effect.Effect<never, McpError>): Effect.Effect<Discovery> =>
+  Effect.map(Effect.flip(failed), (failure) => ({ kind: "denied", failure }))
 
 /** Undefined when the server has no answer in the current protocol. */
 type ModernDiscovery = Discovery | undefined
@@ -123,10 +128,16 @@ const probeDiscovery = (client: HttpClient.HttpClient, endpoint: string): Effect
     .pipe(
       Effect.catch((cause) => unreachable(endpoint, cause)),
       Effect.flatMap((response): Effect.Effect<ModernDiscovery, McpError> => {
-        if (response.status === 401 || response.status === 403) return Effect.succeed({ kind: "auth" })
-        if (response.status === 429 || response.status >= 500) {
-          const failed = httpFailure(response.status, new globalThis.Headers(response.headers), Option.none())
-          return asMcpError(endpoint, Option.some("server/discover"))(failed)
+        const challenged = /\bBearer\b/i.test(response.headers["www-authenticate"] ?? "")
+        if (response.status === 401 || (response.status === 403 && challenged)) {
+          return Effect.succeed({ kind: "auth" })
+        }
+        if (response.status === 403 || response.status === 429 || response.status >= 500) {
+          const failed = asMcpError(
+            endpoint,
+            Option.some("server/discover")
+          )(httpFailure(response.status, new globalThis.Headers(response.headers), Option.none()))
+          return response.status === 403 ? denied(failed) : failed
         }
         if (response.status >= 400) {
           return Effect.map(readBody(endpoint, response), (body) =>
@@ -178,10 +189,10 @@ const describeLegacySession = (sessions: SessionPool, endpoint: string): Effect.
       }))
     )
     .pipe(
-      Effect.catchIf(
-        ({ status }) => status === 401 || status === 403,
-        () => Effect.succeed<Discovery>({ kind: "auth" })
-      )
+      Effect.catch((failed): Effect.Effect<Discovery, McpError> => {
+        if (failed.status === 401 || failed.reason === "forbidden") return Effect.succeed({ kind: "auth" })
+        return failed.status === 403 ? denied(Effect.fail(failed)) : Effect.fail(failed)
+      })
     )
 
 /** Failures that leave open whether a protected server offers OAuth, so it is not added as one that does not. */
@@ -199,10 +210,11 @@ export const probeServer = (client: HttpClient.HttpClient, protocol: Protocol, s
     const ambientAuthority = Result.getSuccess(inspected)
 
     const discovery = modern ?? (yield* describeLegacySession(sessions, endpoint))
-    if (discovery.kind === "auth") {
+    if (discovery.kind !== "described") {
       if (Result.isFailure(inspected) && unansweredForNow.has(inspected.failure.reason)) {
         return yield* new McpError({ endpoint, reason: "unavailable", detail: inspected.failure.detail })
       }
+      if (discovery.kind === "denied" && Option.isNone(ambientAuthority)) return yield* discovery.failure
       return {
         connected: false,
         requiresAuthentication: true,
