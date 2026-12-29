@@ -46,10 +46,10 @@ const kept = ["content-type", "www-authenticate", "location"]
 interface Exchange {
   readonly method: string
   readonly url: string
-  readonly rpc?: string
+  readonly rpc: string | undefined
   readonly status: number
   readonly headers: Record<string, string>
-  readonly body?: Json
+  readonly body: Json | undefined
 }
 
 const exchange = async (
@@ -57,18 +57,19 @@ const exchange = async (
   url: string,
   message?: { readonly rpc: string; readonly params: Json; readonly headers?: Record<string, string> }
 ): Promise<Exchange> => {
+  const headers = new Headers(message?.headers)
+  headers.set("user-agent", clientInfo.name)
+  headers.set("accept", "application/json, text/event-stream")
+  if (message !== undefined) headers.set("content-type", "application/json")
   const response = await fetch(url, {
     method,
+    headers,
     redirect: "manual",
     signal: AbortSignal.timeout(20_000),
-    headers: {
-      "user-agent": clientInfo.name,
-      accept: "application/json, text/event-stream",
-      ...(message === undefined ? {} : { "content-type": "application/json", ...message.headers })
-    },
-    ...(message === undefined
-      ? {}
-      : { body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: message.rpc, params: message.params }) })
+    body:
+      message === undefined
+        ? null
+        : JSON.stringify({ jsonrpc: "2.0", id: 1, method: message.rpc, params: message.params })
   })
   // An answer to someone signed out is only kept as far as connecting depends on it.
   const describes = method === "GET" || response.status >= 400
@@ -78,10 +79,10 @@ const exchange = async (
   return {
     method,
     url,
-    ...(message === undefined ? {} : { rpc: message.rpc }),
+    rpc: message?.rpc,
     status: response.status,
     headers: Object.fromEntries([...response.headers].filter(([name]) => kept.includes(name))),
-    ...(body === undefined ? {} : { body })
+    body
   }
 }
 

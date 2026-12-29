@@ -6,7 +6,7 @@ const ownApp = { clientId: "app-made-by-hand", clientSecret: "secret:with/odd+ch
  * What cannot be recorded without an account: how each service treats a client that signs in, from its documentation.
  * Which protocol it speaks behind the sign-in is not documented, so the dialects are spread over the services.
  */
-export const oauthServices: Readonly<Record<string, ServiceBehavior>> = {
+export const oauthServices = {
   airtable: { speaks: "sessions" },
   asana: { speaks: "sessions", ownApp },
   atlassian: { speaks: "sessions" },
@@ -34,10 +34,10 @@ export const oauthServices: Readonly<Record<string, ServiceBehavior>> = {
   stripe: { speaks: "sessions" },
   supabase: { speaks: "modern", registersAs: "client_secret_post" },
   vercel: { speaks: "sessions" }
-}
+} satisfies Readonly<Record<string, ServiceBehavior>>
 
 /** Services that ask for no account at all. */
-export const openServices: Readonly<Record<string, ServiceBehavior>> = {
+export const openServices = {
   deepwiki: { speaks: "modern", signedOut: "everything" },
   "microsoft-learn": { speaks: "modern", signedOut: "everything" }
-}
+} satisfies Readonly<Record<string, ServiceBehavior>>
