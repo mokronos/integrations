@@ -692,6 +692,24 @@ const allowedOrigins = ({ mcpUrl, dashboardUrl }: GatewaySettings): Array<string
   ...[mcpUrl?.(), dashboardUrl?.()].flatMap((url) => URL.parse(url ?? "")?.hostname ?? [])
 ]
 
+const preflight = (request: Request): Response =>
+  new Response(null, {
+    status: 204,
+    headers: {
+      "access-control-allow-methods": "POST, GET, DELETE",
+      "access-control-allow-headers": request.headers.get("access-control-request-headers") ?? ""
+    }
+  })
+
+/** Lets the page that asked read the answer, and in it where to sign in. */
+const readableBy = (origin: string, response: Response): Response => {
+  const headers = new globalThis.Headers(response.headers)
+  headers.set("access-control-allow-origin", origin)
+  headers.set("access-control-expose-headers", "WWW-Authenticate")
+  headers.append("vary", "Origin")
+  return new Response(response.body, { status: response.status, headers })
+}
+
 export const createMcpGatewayHandler = (options: McpGatewayOptions): McpGatewayHandle => {
   const runtime: McpRuntime = ManagedRuntime.make(
     Layer.mergeAll(
@@ -741,25 +759,31 @@ export const createMcpGatewayHandler = (options: McpGatewayOptions): McpGatewayH
     return created
   }
 
+  const answer = async (request: Request): Promise<Response> => {
+    const presented = presentedSecret(Object.fromEntries(request.headers))
+    if (Option.isNone(presented)) {
+      return errorResponse(new Unauthorized({ code: "missing-credential" }), options.oauth.challenge())
+    }
+    const secret = presented.value
+    const principal = await resolve(secret, request)
+    if (principal === undefined) {
+      return errorResponse(new Unauthorized({ code: "invalid-token" }), options.oauth.challenge("invalid_token"))
+    }
+    if ("status" in principal) {
+      return errorResponse(refusedKey(principal.status), "Bearer")
+    }
+    const authInfo: AuthInfo = { token: secret, clientId: principal.profile.id, scopes: [] }
+    authenticatedAs.set(authInfo, { principal, asked: await askedBy(request) })
+    return handlerFor(principal.profile.tenantId).fetch(request, { authInfo })
+  }
+
   return {
     handle: async (request) => {
       const foreign = originValidationResponse(request, allowedOrigins(options.settings))
       if (foreign !== undefined) return foreign
-      const presented = presentedSecret(Object.fromEntries(request.headers))
-      if (Option.isNone(presented)) {
-        return errorResponse(new Unauthorized({ code: "missing-credential" }), options.oauth.challenge())
-      }
-      const secret = presented.value
-      const principal = await resolve(secret, request)
-      if (principal === undefined) {
-        return errorResponse(new Unauthorized({ code: "invalid-token" }), options.oauth.challenge("invalid_token"))
-      }
-      if ("status" in principal) {
-        return errorResponse(refusedKey(principal.status), "Bearer")
-      }
-      const authInfo: AuthInfo = { token: secret, clientId: principal.profile.id, scopes: [] }
-      authenticatedAs.set(authInfo, { principal, asked: await askedBy(request) })
-      return handlerFor(principal.profile.tenantId).fetch(request, { authInfo })
+      const origin = request.headers.get("origin")
+      if (origin === null) return answer(request)
+      return readableBy(origin, request.method === "OPTIONS" ? preflight(request) : await answer(request))
     },
     dispose: async () => {
       await Effect.runPromise(Fiber.interruptAll(listeners))

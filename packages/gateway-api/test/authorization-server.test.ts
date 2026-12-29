@@ -226,6 +226,33 @@ describe("MCP OAuth authorization server", () => {
     }).pipe(Effect.provide(testServices))
   )
 
+  it.effect("lets a page on the person's own machine sign in and connect, and no page from elsewhere", () =>
+    Effect.gen(function* () {
+      const gateway = yield* setup()
+      const from = (origin: string, path: string, method: string, headers: Record<string, string>) =>
+        request(gateway.handle, path, { method, headers: { origin, ...headers } })
+      const asksToSend = {
+        "access-control-request-method": "POST",
+        "access-control-request-headers": "authorization,mcp-protocol-version,mcp-method"
+      }
+      const page = "http://localhost:6274"
+
+      const metadata = yield* from(page, "/.well-known/oauth-authorization-server", "OPTIONS", asksToSend)
+      const preflight = yield* from(page, "/mcp", "OPTIONS", asksToSend)
+      const challenged = yield* from(page, "/mcp", "POST", {})
+      const foreign = yield* from("https://evil.example", "/mcp", "OPTIONS", asksToSend)
+
+      expect(metadata.headers.get("access-control-allow-headers")).toContain("mcp-protocol-version")
+      expect(preflight.status).toBe(204)
+      expect(preflight.headers.get("access-control-allow-origin")).toBe(page)
+      expect(preflight.headers.get("access-control-allow-headers")).toBe(asksToSend["access-control-request-headers"])
+      expect(challenged.status).toBe(401)
+      expect(challenged.headers.get("access-control-allow-origin")).toBe(page)
+      expect(challenged.headers.get("access-control-expose-headers")?.toLowerCase()).toContain("www-authenticate")
+      expect([foreign.status, foreign.headers.get("access-control-allow-origin")]).toEqual([403, null])
+    }).pipe(Effect.provide(testServices))
+  )
+
   it.effect("tells a client it does not know to register again, rather than to sign in again", () =>
     Effect.gen(function* () {
       const gateway = yield* setup()
