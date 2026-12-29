@@ -29,7 +29,7 @@ export function Hero() {
           className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-4 py-1.5 text-[13px] text-neutral-300 transition hover:border-orange-500/40 hover:text-white"
         >
           <span className="size-1.5 rounded-full bg-emerald-400" style={{ animation: "pulse-glow 2s infinite" }} />
-          OpenAPI · MCP · OAuth — one catalog for every agent
+          Every MCP server behind one, for every agent
         </a>
         <h1 className="mx-auto mt-7 max-w-3xl text-5xl font-semibold tracking-tighter text-balance sm:text-6xl">
           Give your agent every API. <span className="text-orange-400">Just ask.</span>
@@ -80,7 +80,7 @@ export function Hero() {
         </div>
         <dl className="mx-auto mt-12 grid max-w-3xl grid-cols-1 gap-3 sm:grid-cols-3">
           {[
-            { icon: Globe, k: "Any API", v: "OpenAPI specs + MCP servers" },
+            { icon: Globe, k: "Any MCP server", v: "OAuth, tokens and API keys" },
             { icon: Lock, k: "Zero key sprawl", v: "Gateway holds all credentials" },
             { icon: ShieldCheck, k: "Governed tools", v: "Off, Ask, or Allow per tool" }
           ].map((stat) => (

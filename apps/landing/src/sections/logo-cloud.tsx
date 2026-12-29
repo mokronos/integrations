@@ -10,11 +10,11 @@ export function LogoCloud() {
           Connects to the tools your team already uses
         </p>
         <h2 className="mx-auto mt-4 max-w-xl text-center text-3xl font-semibold tracking-tight text-balance">
-          If it has an API, it can be an integration
+          If it has an MCP server, it connects
         </h2>
         <p className="mx-auto mt-3 max-w-xl text-center text-neutral-400">
-          First-class support for OAuth, bearer tokens, and API keys — plus anything describable by an OpenAPI document
-          or an MCP server.
+          Add a server by its URL. The gateway finds out how it signs in: OAuth, a bearer token, or an API key in any
+          header.
         </p>
         <div className="mt-10 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {INTEGRATIONS.map((integration) => (
@@ -35,8 +35,8 @@ export function LogoCloud() {
               +
             </span>
             <div>
-              <p className="text-[15px] font-semibold">Your API here</p>
-              <p className="text-[13px] text-neutral-500">Any OpenAPI document or MCP server</p>
+              <p className="text-[15px] font-semibold">Your server here</p>
+              <p className="text-[13px] text-neutral-500">Any remote MCP server</p>
             </div>
           </div>
         </div>

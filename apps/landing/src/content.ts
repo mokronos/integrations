@@ -31,20 +31,19 @@ export interface Integration {
 
 export const INTEGRATIONS: ReadonlyArray<Integration> = [
   { name: "GitHub", slug: "github", hex: "181717", kind: "MCP · OAuth" },
-  { name: "Gmail", slug: "gmail", hex: "EA4335", kind: "OpenAPI · OAuth" },
-  { name: "Google Calendar", slug: "googlecalendar", hex: "4285F4", kind: "OpenAPI · OAuth" },
-  { name: "Slack", slug: "slack", hex: "4A154B", kind: "OpenAPI · Token" },
-  { name: "Discord", slug: "discord", hex: "5865F2", kind: "OpenAPI · Token" },
-  { name: "Notion", slug: "notion", hex: "000000", kind: "OpenAPI · Token" },
-  { name: "Linear", slug: "linear", hex: "5E6AD2", kind: "OpenAPI · Token" },
-  { name: "Jira", slug: "jira", hex: "0052CC", kind: "OpenAPI · Token" },
-  { name: "Asana", slug: "asana", hex: "F06A6A", kind: "OpenAPI · Token" },
-  { name: "Trello", slug: "trello", hex: "0052CC", kind: "OpenAPI · Token" },
-  { name: "Stripe", slug: "stripe", hex: "635BFF", kind: "OpenAPI · Token" },
-  { name: "Figma", slug: "figma", hex: "F24E1E", kind: "OpenAPI · OAuth" },
-  { name: "Salesforce", slug: "salesforce", hex: "00A1E0", kind: "OpenAPI · OAuth" },
-  { name: "HubSpot", slug: "hubspot", hex: "FF7A59", kind: "OpenAPI · OAuth" },
-  { name: "Zendesk", slug: "zendesk", hex: "03363D", kind: "OpenAPI · Token" }
+  { name: "Gmail", slug: "gmail", hex: "EA4335", kind: "MCP · OAuth" },
+  { name: "Slack", slug: "slack", hex: "4A154B", kind: "MCP · OAuth" },
+  { name: "Notion", slug: "notion", hex: "000000", kind: "MCP · OAuth" },
+  { name: "Linear", slug: "linear", hex: "5E6AD2", kind: "MCP · OAuth" },
+  { name: "Atlassian", slug: "atlassian", hex: "0052CC", kind: "MCP · OAuth" },
+  { name: "Asana", slug: "asana", hex: "F06A6A", kind: "MCP · OAuth" },
+  { name: "Stripe", slug: "stripe", hex: "635BFF", kind: "MCP · OAuth" },
+  { name: "HubSpot", slug: "hubspot", hex: "FF7A59", kind: "MCP · OAuth" },
+  { name: "Sentry", slug: "sentry", hex: "362D59", kind: "MCP · OAuth" },
+  { name: "Airtable", slug: "airtable", hex: "18BFFF", kind: "MCP · OAuth" },
+  { name: "Cloudflare", slug: "cloudflare", hex: "F38020", kind: "MCP · OAuth" },
+  { name: "Vercel", slug: "vercel", hex: "000000", kind: "MCP · OAuth" },
+  { name: "Supabase", slug: "supabase", hex: "3FCF8E", kind: "MCP · OAuth" }
 ]
 
 export interface Step {
