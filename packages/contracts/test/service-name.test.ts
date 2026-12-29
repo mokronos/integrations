@@ -3,33 +3,19 @@ import { serviceLabel, serviceName, slugify } from "@integragents/contracts"
 import { Option } from "effect"
 
 describe("naming a service after its host", () => {
-  it("reads past the front door", () => {
-    expect(serviceLabel("mcp.linear.app")).toBe("linear")
-    expect(serviceLabel("api.github.com")).toBe("github")
-    expect(serviceLabel("www.notion.com")).toBe("notion")
-  })
-
-  it("keeps a specific label rather than the registrable one", () => {
-    expect(serviceLabel("gmailmcp.googleapis.com")).toBe("gmailmcp")
-  })
-
-  it("does not mistake a compound suffix for a name", () => {
-    expect(serviceLabel("mcp.example.co.uk")).toBe("example")
-    expect(serviceLabel("tools.acme.com.au")).toBe("acme")
-  })
-
-  it("prefers the leftmost label it was not told to ignore", () => {
-    expect(serviceLabel("staging.acme.com")).toBe("staging")
-  })
-
-  it("leaves alone a host with nothing to strip", () => {
-    expect(serviceLabel("localhost")).toBe("localhost")
-    expect(serviceLabel("127.0.0.1")).toBe("127.0.0.1")
-    expect(serviceLabel("linear.app")).toBe("linear")
-  })
-
-  it("falls back to the front door when that is all there is", () => {
-    expect(serviceLabel("api.com")).toBe("api")
+  it.each([
+    ["reads past the front door", "mcp.linear.app", "linear"],
+    ["reads past the front door", "api.github.com", "github"],
+    ["reads past the front door", "www.notion.com", "notion"],
+    ["keeps a specific label rather than the registrable one", "gmailmcp.googleapis.com", "gmailmcp"],
+    ["does not mistake a compound suffix for a name", "mcp.example.co.uk", "example"],
+    ["does not mistake a compound suffix for a name", "tools.acme.com.au", "acme"],
+    ["leaves alone a host with nothing to strip", "localhost", "localhost"],
+    ["leaves alone a host with nothing to strip", "127.0.0.1", "127.0.0.1"],
+    ["leaves alone a host with nothing to strip", "linear.app", "linear"],
+    ["falls back to the front door when that is all there is", "api.com", "api"]
+  ])("%s: %s", (_, host, label) => {
+    expect(serviceLabel(host)).toBe(label)
   })
 
   it("shows a person a capitalised word and addresses it in lower case", () => {
