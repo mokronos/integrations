@@ -35,14 +35,14 @@ const workerNames = new Map([
   ["staging", "integrations-gateway-staging"]
 ])
 
+/** A setting of the deploying environment, which counts as absent when empty. */
+const deployerSetting = (name: string) =>
+  Config.String(name).pipe(Config.option, Effect.map(Option.filter((value) => value !== "")))
+
 /** Settings the deployer may supply; each is bound only when set to something in the deploying environment. */
 const passThrough = <A>(names: ReadonlyArray<string>, bind: (value: string) => A) =>
   Effect.forEach(names, (name) =>
-    Config.String(name).pipe(
-      Config.option,
-      Effect.map(Option.filter((value) => value !== "")),
-      Effect.map(Option.map((value) => [name, bind(value)] as const))
-    )
+    deployerSetting(name).pipe(Effect.map(Option.map((value) => [name, bind(value)] as const)))
   ).pipe(Effect.map((found) => Object.fromEntries(Arr.getSomes(found))))
 
 export class GatewayWorker extends Cloudflare.Worker<GatewayWorker, {}>()("Gateway") {}
@@ -54,6 +54,7 @@ export default GatewayWorker.make(
     return {
       main: import.meta.url,
       ...whenPresent("name", workerNames.get(yield* Stage)),
+      ...whenPresent("domain", Option.getOrUndefined(yield* deployerSetting("INTEGRATIONS_DOMAIN"))),
       compatibility: { date: "2026-09-08", flags: ["global_fetch_strictly_public"] },
       assets: {
         directory: site.outdir,

@@ -38,6 +38,11 @@ development never calls Cloudflare but still needs an account id to plan; any
 Signup is open only until the first account exists, so create yours right after
 the first deploy.
 
+A stage answers at its own domain when `INTEGRATIONS_DOMAIN` names one, such as
+`integrations.example.com`, in a zone that is active in the same Cloudflare
+account. It becomes the gateway's public URL, so OAuth redirects registered
+against the `workers.dev` URL and the MCP clients that use it have to move.
+
 Optional settings are bound when present in the deploying environment:
 `INTEGRATIONS_GOOGLE_CLIENT_ID` and `INTEGRATIONS_GOOGLE_CLIENT_SECRET` for
 Google sign-in, and `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_HEADERS`,
