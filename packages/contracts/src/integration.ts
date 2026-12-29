@@ -28,6 +28,9 @@ export const AuthMethod = Schema.Struct({
 })
 export type AuthMethod = typeof AuthMethod.Type
 
+/** The auth method whose credential is a set of headers, each named by the person connecting. */
+export const customHeadersTemplate = "headers"
+
 export const Integration = Schema.Struct({
   slug: IntegrationSlug,
   name: Schema.String,

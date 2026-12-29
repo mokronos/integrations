@@ -32,15 +32,13 @@ export const requestMeta = {
 export const connectTimeout = Duration.seconds(30)
 const cleanupTimeout = Duration.seconds(1)
 
-export interface McpCredential {
-  readonly headerName: string
-  readonly headerValue: string
-}
+/** The headers that carry the account's credential. */
+export type McpCredential = Readonly<Record<string, string>>
 
 const credentialHeaders = (credential: Option.Option<McpCredential>): Record<string, string> =>
   Option.match(credential, {
     onNone: () => ({}),
-    onSome: (present) => ({ [present.headerName]: present.headerValue })
+    onSome: (headers) => ({ ...headers })
   })
 
 export interface McpServer {
@@ -471,7 +469,7 @@ export const sessionPool = (send: FetchLike): Effect.Effect<SessionPool, never, 
       const key = JSON.stringify([
         server.endpoint,
         Option.getOrNull(server.era),
-        Option.match(credential, { onNone: () => [], onSome: (held) => [held.headerName, held.headerValue] })
+        Option.match(credential, { onNone: () => [], onSome: (held) => Object.entries(held) })
       ])
       const lend = <A, E>(
         session: PooledSession,

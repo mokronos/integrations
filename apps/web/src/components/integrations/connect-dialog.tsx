@@ -1,4 +1,5 @@
 import {
+  customHeadersTemplate,
   onlyAccount,
   privateAccount,
   whenPresent,
@@ -7,7 +8,7 @@ import {
   type ConnectionOwner,
   type IntegrationOverview
 } from "@integragents/contracts"
-import { Check, KeyRound, RotateCw } from "lucide-react"
+import { Check, KeyRound, Plus, RotateCw, X } from "lucide-react"
 import { useEffect, useState } from "react"
 
 import { AuthMethodDetails } from "@/components/integrations/auth-method-details"
@@ -53,6 +54,15 @@ export function ConnectDialog({ integration }: { readonly integration: Integrati
     </Dialog>
   )
 }
+
+interface HeaderEntry {
+  readonly name: string
+  readonly value: string
+}
+
+const noHeaders: ReadonlyArray<HeaderEntry> = [{ name: "", value: "" }]
+
+const namesHeaders = (method: AuthMethod | undefined): boolean => method?.template === customHeadersTemplate
 
 /** An account by its name, and whether everybody shares it. */
 export interface AccountChoice {
@@ -156,6 +166,11 @@ export function ConnectFlow({
 
   const invalidate = useInvalidate()
   const [credential, setCredential] = useState("")
+  const [headers, setHeaders] = useState(noHeaders)
+  const values = namesHeaders(method)
+    ? Object.fromEntries(headers.map((header) => [header.name.trim(), header.value.trim()]))
+    : { token: credential }
+  const credentialComplete = Object.entries(values).every(([name, value]) => name !== "" && value.trim() !== "")
   const connect = useMutation({
     mutationFn: (method: AuthMethod) =>
       gateway.createConnection({
@@ -163,7 +178,7 @@ export function ConnectFlow({
         connection: method.kind === "none" ? onlyAccount : connection,
         shared: method.kind === "none" || shared,
         template: method.template,
-        ...whenPresent("values", method.kind === "none" ? undefined : { token: credential })
+        ...whenPresent("values", method.kind === "none" ? undefined : values)
       })
   })
 
@@ -177,6 +192,7 @@ export function ConnectFlow({
   const selectMethod = (next: string) => {
     setTemplate(next)
     setCredential("")
+    setHeaders(noHeaders)
     connect.reset()
     oauth.reset()
   }
@@ -249,6 +265,8 @@ export function ConnectFlow({
             />
           ) : method.kind === "oauth" ? (
             oauth.fields
+          ) : namesHeaders(method) ? (
+            <HeaderFields headers={headers} onChange={setHeaders} />
           ) : (
             <CredentialField method={method} value={credential} onChange={setCredential} />
           )}
@@ -282,7 +300,7 @@ export function ConnectFlow({
               connect.isPending ||
               method === undefined ||
               (method.kind !== "none" && connection.length === 0) ||
-              (method.kind !== "none" && credential.trim().length === 0)
+              (method.kind !== "none" && !credentialComplete)
             }
           >
             {connect.isPending ? "Saving and verifying…" : "Connect and verify"}
@@ -322,6 +340,57 @@ function CredentialField({
         onChange={(event) => onChange(event.target.value)}
         placeholder={`Paste ${label.toLowerCase()}`}
       />
+    </div>
+  )
+}
+
+function HeaderFields({
+  headers,
+  onChange
+}: {
+  readonly headers: ReadonlyArray<HeaderEntry>
+  readonly onChange: (headers: ReadonlyArray<HeaderEntry>) => void
+}) {
+  const change = (position: number, changed: Partial<HeaderEntry>) =>
+    onChange(headers.map((header, index) => (index === position ? { ...header, ...changed } : header)))
+  return (
+    <div className="space-y-2 rounded-lg border p-3">
+      <Label>Headers</Label>
+      {headers.map((header, index) => (
+        <div key={index} className="flex gap-2">
+          <Input
+            aria-label={`Header ${index + 1} name`}
+            value={header.name}
+            onChange={(event) => change(index, { name: event.target.value })}
+            placeholder="X-API-Key"
+            className="font-mono"
+          />
+          <Input
+            aria-label={`Header ${index + 1} value`}
+            type="password"
+            value={header.value}
+            onChange={(event) => change(index, { value: event.target.value })}
+            placeholder="Value"
+          />
+          {headers.length === 1 ? null : (
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={`Remove header ${index + 1}`}
+              onClick={() => onChange(headers.filter((_, position) => position !== index))}
+            >
+              <X />
+            </Button>
+          )}
+        </div>
+      ))}
+      <Button variant="outline" size="sm" onClick={() => onChange([...headers, { name: "", value: "" }])}>
+        <Plus />
+        Add header
+      </Button>
+      <p className="text-muted-foreground text-xs">
+        Sent with every request, exactly as entered. The provider&apos;s documentation names them.
+      </p>
     </div>
   )
 }

@@ -36,6 +36,47 @@ export const oauthServices = {
   vercel: { speaks: "sessions" }
 } satisfies Readonly<Record<string, ServiceBehavior>>
 
+/** API keys the services document as an alternative to signing in, and the headers each has to arrive in. */
+export const keyedServices = {
+  atlassian: {
+    template: "headers",
+    values: { Authorization: `Basic ${btoa("someone@example.com:api-token")}` },
+    behavior: { speaks: "sessions", key: { authorization: `Basic ${btoa("someone@example.com:api-token")}` } }
+  },
+  context7: {
+    template: "headers",
+    values: { CONTEXT7_API_KEY: "ctx7sk-key" },
+    behavior: { speaks: "modern", key: { context7_api_key: "ctx7sk-key" } }
+  },
+  github: {
+    template: "headers",
+    values: { Authorization: "Bearer github_pat_key", "X-MCP-Toolsets": "repos,issues" },
+    behavior: {
+      speaks: "sessions",
+      key: { authorization: "Bearer github_pat_key", "x-mcp-toolsets": "repos,issues" }
+    }
+  },
+  linear: {
+    template: "bearer",
+    values: { token: "lin_api_key" },
+    behavior: { speaks: "sessions", key: { authorization: "Bearer lin_api_key" } }
+  },
+  stripe: {
+    template: "bearer",
+    values: { token: "rk_test_key" },
+    behavior: { speaks: "sessions", key: { authorization: "Bearer rk_test_key" } }
+  }
+} satisfies Readonly<
+  Record<
+    string,
+    {
+      readonly template: string
+      readonly values: Readonly<Record<string, string>>
+      readonly behavior: ServiceBehavior
+    }
+  >
+>
+
 /** Services that ask for no account at all. */
 export const openServices = {
   deepwiki: { speaks: "modern", signedOut: "everything" },

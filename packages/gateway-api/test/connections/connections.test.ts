@@ -5,12 +5,12 @@
  */
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { IntegrationDiscovery, OAuthSessionView } from "@integragents/contracts"
+import { Connection, IntegrationDiscovery, OAuthSessionView } from "@integragents/contracts"
 import { defaultLocalSubjectId } from "@integragents/gateway-core"
 import { createGatewayService } from "../../src/index.ts"
 import { temporaryDirectory, testEncryption, testServices } from "../fixtures.ts"
 import { mcpClient, mcpText, profileWithKey } from "../http-support.ts"
-import { oauthServices, openServices } from "./services.ts"
+import { keyedServices, oauthServices, openServices } from "./services.ts"
 import { simulateService } from "./simulator.ts"
 import type { ServiceBehavior, SimulatedService } from "./simulator.ts"
 
@@ -18,10 +18,18 @@ import type { ServiceBehavior, SimulatedService } from "./simulator.ts"
 const hosted = "https://gateway.example.com"
 const local = "http://127.0.0.1:4788"
 
-const gatewayFor = Effect.fnUntraced(function* (service: string, behavior: ServiceBehavior, address: string) {
+const gatewayFor = Effect.fnUntraced(function* (services: Readonly<Record<string, ServiceBehavior>>, address: string) {
   const home = yield* temporaryDirectory("gateway-connections-")
   let documents = (_url: string): Promise<Response> => Promise.reject(new Error("The gateway is not up yet"))
-  const simulated = simulateService(service, behavior, (url) => documents(url))
+  const simulated = Object.entries(services).map(([service, behavior]) =>
+    simulateService(service, behavior, (url) => documents(url))
+  )
+  const reach = (url: URL, init: RequestInit): Promise<Response> => {
+    const service = simulated.find(({ owns }) => owns(url))
+    return service === undefined
+      ? Promise.reject(new Error(`The gateway reached for ${url.href}, which no service here has to do with`))
+      : service.connect(url, init)
+  }
   const gateway = yield* Effect.acquireRelease(
     Effect.promise(() =>
       createGatewayService({
@@ -29,13 +37,13 @@ const gatewayFor = Effect.fnUntraced(function* (service: string, behavior: Servi
         encryption: testEncryption,
         maintenance: false,
         localCallbackOrigin: address,
-        connect: () => simulated.connect
+        connect: () => reach
       })
     ),
     (running) => Effect.promise(() => running.close())
   )
   documents = (url) => gateway.handle(new Request(url))
-  const { key } = yield* profileWithKey(gateway.store, "assistant", [], defaultLocalSubjectId)
+  const { key, profile } = yield* profileWithKey(gateway.store, "assistant", [], defaultLocalSubjectId)
 
   const post = <A, I>(path: string, body: Schema.Json, answers: Schema.Codec<A, I, never, never>) =>
     Effect.promise(async () => {
@@ -52,17 +60,26 @@ const gatewayFor = Effect.fnUntraced(function* (service: string, behavior: Servi
         : expect.fail(`${path} answered ${response.status}: ${JSON.stringify(answered)}`)
     })
 
-  /** What the app sees and gets through the gateway's MCP server. */
-  const ask = (tool: string) =>
+  /** What an app sees and gets through the gateway's MCP server. */
+  const ask = (tool: string, secret = key.secret) =>
     Effect.scoped(
       Effect.gen(function* () {
-        const app = yield* mcpClient(gateway.handle, key.secret)
+        const app = yield* mcpClient(gateway.handle, secret)
         const listed = yield* Effect.promise(() => app.listTools())
         expect(listed.tools.map(({ name }) => name)).toContain(tool)
         return mcpText(yield* Effect.promise(() => app.callTool({ name: tool, arguments: { greeting: "hello" } })))
       })
     )
-  return { simulated, post, ask, handle: gateway.handle }
+  /** The tools of the services an app is offered, by name. */
+  const offered = (secret: string) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const app = yield* mcpClient(gateway.handle, secret)
+        const { tools } = yield* Effect.promise(() => app.listTools())
+        return tools.map(({ name }) => name).filter((name) => name.includes("__"))
+      })
+    )
+  return { simulated, post, ask, offered, handle: gateway.handle, store: gateway.store, secret: key.secret, profile }
 })
 
 /** Follows the sign-in link as a browser does: to the provider, and from there back to the gateway. */
@@ -76,7 +93,8 @@ const signIn = (simulated: SimulatedService, handle: (request: Request) => Promi
   })
 
 const connect = Effect.fnUntraced(function* (
-  { simulated, post, handle }: Effect.Success<ReturnType<typeof gatewayFor>>,
+  { post, handle }: Pick<Effect.Success<ReturnType<typeof gatewayFor>>, "post" | "handle">,
+  simulated: SimulatedService,
   behavior: ServiceBehavior
 ) {
   const added = yield* post("/v1/integrations/discover", { url: simulated.endpoint }, IntegrationDiscovery)
@@ -100,11 +118,13 @@ describe.each([
 ])("signing in to a popular MCP server from $where", { concurrent: true }, ({ address }) => {
   it.live.each(Object.entries(oauthServices))("%s", ([service, behavior]) =>
     Effect.gen(function* () {
-      const gateway = yield* gatewayFor(service, behavior, address)
-      const tool = yield* connect(gateway, behavior)
+      const gateway = yield* gatewayFor({ [service]: behavior }, address)
+      const [simulated] = gateway.simulated
+      if (simulated === undefined) return expect.fail("No service is simulated")
+      const tool = yield* connect(gateway, simulated, behavior)
       expect(yield* gateway.ask(tool)).toBe("hello the signed-in account")
 
-      const authorization = gateway.simulated.authorization
+      const authorization = simulated.authorization
       if (authorization === undefined) return expect.fail(`${service} has no authorization server`)
       authorization.expireAccessTokens()
       expect(yield* gateway.ask(tool)).toBe("hello the signed-in account")
@@ -117,17 +137,68 @@ describe.each([
   )
 })
 
+const Connected = Schema.Struct({ connection: Connection })
+
+describe("connecting to a popular MCP server with an API key", { concurrent: true }, () => {
+  it.live.each(Object.entries(keyedServices))("%s", ([service, { behavior, template, values }]) =>
+    Effect.gen(function* () {
+      const gateway = yield* gatewayFor({ [service]: behavior }, hosted)
+      const added = yield* gateway.post(
+        "/v1/integrations/discover",
+        { url: gateway.simulated[0]?.endpoint ?? "" },
+        IntegrationDiscovery
+      )
+      const slug = added.integration.slug
+      yield* gateway.post("/v1/connections", { integration: slug, template, values: { ...values } }, Connected)
+      expect(yield* gateway.ask(`${slug}__private__whoami`)).toBe("hello the API key")
+    }).pipe(Effect.provide(testServices))
+  )
+})
+
 describe("MCP servers that ask for no account", { concurrent: true }, () => {
   it.live.each(Object.entries(openServices))("%s", ([service, behavior]) =>
     Effect.gen(function* () {
-      const gateway = yield* gatewayFor(service, behavior, hosted)
+      const gateway = yield* gatewayFor({ [service]: behavior }, hosted)
       const added = yield* gateway.post(
         "/v1/integrations/discover",
-        { url: gateway.simulated.endpoint },
+        { url: gateway.simulated[0]?.endpoint ?? "" },
         IntegrationDiscovery
       )
       expect(added.requiresAuthentication).toBe(false)
       expect(yield* gateway.ask(`${added.integration.slug}__whoami`)).toBe("hello someone signed out")
+    }).pipe(Effect.provide(testServices))
+  )
+})
+
+describe("one MCP server for every service", () => {
+  it.live("offers each profile the accounts and tools it was given, and keeps the others from it", () =>
+    Effect.gen(function* () {
+      const { linear, notion } = oauthServices
+      const gateway = yield* gatewayFor({ linear, notion, deepwiki: openServices.deepwiki }, hosted)
+      const [toLinear, toNotion, toDeepwiki] = gateway.simulated
+      if (toLinear === undefined || toNotion === undefined || toDeepwiki === undefined) {
+        return expect.fail("A service is missing")
+      }
+      const linearTool = yield* connect(gateway, toLinear, linear)
+      const notionTool = yield* connect(gateway, toNotion, notion)
+      yield* gateway.post("/v1/integrations/discover", { url: toDeepwiki.endpoint }, IntegrationDiscovery)
+      expect((yield* gateway.offered(gateway.secret)).toSorted()).toEqual(
+        ["deepwiki__whoami", linearTool, notionTool].toSorted()
+      )
+
+      const everything = yield* gateway.store.listProfileTools(gateway.profile.id)
+      const reader = yield* profileWithKey(
+        gateway.store,
+        "reader",
+        everything.filter(({ connection }) => connection.integration === "notion"),
+        defaultLocalSubjectId
+      )
+      expect(yield* gateway.offered(reader.key.secret)).toEqual([notionTool])
+      expect(yield* gateway.ask(notionTool, reader.key.secret)).toBe("hello the signed-in account")
+
+      toLinear.authorization?.revokeGrants()
+      expect(yield* gateway.ask(notionTool)).toBe("hello the signed-in account")
+      expect(yield* gateway.ask(linearTool)).toMatch(/sign in|authoriz|reconnect/i)
     }).pipe(Effect.provide(testServices))
   )
 })

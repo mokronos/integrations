@@ -13,7 +13,7 @@ import { OAuthFlows } from "../oauth/flows.ts"
 import { SpecCache } from "../openapi/cache.ts"
 import type { ResolvedCredential } from "../openapi/invoke.ts"
 import { connectionCredentialKey, CredentialStore } from "../storage/credentials.ts"
-import { mcpCredential, requireMcpServer } from "./access.ts"
+import { mcpCredential, requireMcpServer, resolveSecret } from "./access.ts"
 import type { ConnectionAccess } from "./access.ts"
 import type { ToolLists } from "./tool-lists.ts"
 import { toConnection, toTool } from "./views.ts"
@@ -150,7 +150,7 @@ export const connectionMethods = (access: ConnectionAccess, toolLists: ToolLists
       }
       const credential =
         secret.length > 0 && method.value.kind !== "none"
-          ? Option.some({ value: secret, placements: method.value.placements ?? [] })
+          ? Option.some(yield* resolveSecret(method.value, secret))
           : yield* resolveCredential(integration, record)
       const captured = yield* captureConnection(integration, record, credential)
       if (secret.length > 0) yield* credentials.set(connectionCredentialKey(address), secret)

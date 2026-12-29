@@ -23,6 +23,8 @@ import { BlobStore } from "../storage/blobs.ts"
 export interface ResolvedCredential {
   readonly value: string
   readonly placements: ReadonlyArray<AuthPlacement>
+  /** Sent as they are, in place of `value`. */
+  readonly headers?: Readonly<Record<string, string>>
 }
 
 const bearerPlacement: AuthPlacement = {

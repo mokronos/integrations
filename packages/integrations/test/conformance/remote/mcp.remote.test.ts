@@ -14,8 +14,7 @@ remoteDescribe("remote MCP conformance", () => {
     verifyMcpConformance({
       endpoint: "https://api.githubcopilot.com/mcp/",
       credential: Option.some({
-        headerName: "Authorization",
-        headerValue: `Bearer ${githubToken ?? ""}`
+        Authorization: `Bearer ${githubToken ?? ""}`
       }),
       expectedTool: "get_me",
       assertResult: (result) => expect(Array.isArray(property(result, "content"))).toBe(true)

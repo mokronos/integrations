@@ -86,7 +86,7 @@ const stubMcp = (
     callTool: (_endpoint, credential, { name: tool }) => {
       options.onCall?.(
         tool,
-        Option.map(credential, (value) => value.headerValue)
+        Option.flatMapNullishOr(credential, (headers) => headers["Authorization"])
       )
       return Effect.succeed({
         kind: "complete",
@@ -115,7 +115,7 @@ const mcpAccepting = (token: string): Layer.Layer<McpClient> =>
     Effect.map(Effect.service(McpClient).pipe(Effect.provide(stubMcp())), (stub) => ({
       ...stub,
       listTools: (server: McpServer, credential: Option.Option<McpCredential>) =>
-        Option.exists(credential, ({ headerValue }) => headerValue === `Bearer ${token}`)
+        Option.exists(credential, (headers) => headers["Authorization"] === `Bearer ${token}`)
           ? stub.listTools(server, credential)
           : Effect.fail(new McpError({ endpoint: server.endpoint, reason: "unauthorized", detail: "401" }))
     }))

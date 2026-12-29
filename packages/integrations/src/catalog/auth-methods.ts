@@ -1,6 +1,6 @@
 import { Option } from "effect"
 import type { CompiledSecurityScheme } from "../openapi/compile.ts"
-import { whenPresent } from "@integragents/contracts"
+import { customHeadersTemplate, whenPresent } from "@integragents/contracts"
 import type { AuthMethod, AuthPlacement, McpProbe } from "@integragents/contracts"
 
 const bearerPlacements: ReadonlyArray<AuthPlacement> = [
@@ -34,9 +34,17 @@ const bearerMethod: AuthMethod = {
   placements: bearerPlacements
 }
 
+/** For servers that want an API key in a header of their own, or more than one header. */
+const headersMethod: AuthMethod = {
+  id: "headers",
+  label: "Custom headers",
+  kind: "header",
+  template: customHeadersTemplate
+}
+
 export const mcpAuthMethods = (probe: McpProbe, endpoint: string): ReadonlyArray<AuthMethod> => {
   if (!probe.requiresAuthentication) return [noAuthMethod]
-  if (!probe.requiresOAuth) return [bearerMethod]
+  if (!probe.requiresOAuth) return [bearerMethod, headersMethod]
   return [
     {
       id: "oauth2",
@@ -49,7 +57,8 @@ export const mcpAuthMethods = (probe: McpProbe, endpoint: string): ReadonlyArray
         ...whenPresent("scopes", probe.scopes.length === 0 ? undefined : probe.scopes)
       }
     },
-    bearerMethod
+    bearerMethod,
+    headersMethod
   ]
 }
 

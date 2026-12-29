@@ -2,6 +2,7 @@ import { Duration, Effect, Option, Schema, Stream } from "effect"
 import type { HttpClient } from "effect/http"
 import {
   connectionRefOf,
+  customHeadersTemplate,
   IntegrationSlug,
   InvalidInput,
   NotFound,
@@ -225,7 +226,10 @@ export const connectWithCredentials = Effect.fn("Gateway.connect")(function* (
   if (method.kind !== "none" && Object.values(values).every((value) => value.trim().length === 0)) {
     return yield* new InvalidInput({
       field: "values",
-      problem: `${integration.slug} needs a credential for ${method.template}; pass it as values.token`
+      problem:
+        method.template === customHeadersTemplate
+          ? `${integration.slug} needs at least one header; pass each as values.<header name>`
+          : `${integration.slug} needs a credential for ${method.template}; pass it as values.token`
     })
   }
   const account: Account =
@@ -240,7 +244,7 @@ export const connectWithCredentials = Effect.fn("Gateway.connect")(function* (
       template: AuthTemplateSlug.make(method.template),
       ...(names.length === 0
         ? { value: "" }
-        : names.length === 1 && values["token"] !== undefined
+        : method.template !== customHeadersTemplate && names.length === 1 && values["token"] !== undefined
           ? { value: values["token"] }
           : { values })
     })

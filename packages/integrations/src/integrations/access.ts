@@ -1,8 +1,8 @@
-import { Effect, Option } from "effect"
-import { connectionAddress, InvalidInput, NotFound } from "@integragents/contracts"
+import { Effect, Option, Schema } from "effect"
+import { connectionAddress, customHeadersTemplate, InvalidInput, NotFound } from "@integragents/contracts"
 import { OAuthReconnectRequired } from "@integragents/contracts"
 import type { OAuthScopeRequired, ToolCallFailed, ToolGone } from "@integragents/contracts"
-import type { IntegrationSlug } from "@integragents/contracts"
+import type { AuthMethod, IntegrationSlug } from "@integragents/contracts"
 import { findAuthMethod } from "../catalog/auth-methods.ts"
 import { OAuthClientSlug } from "../catalog/ids.ts"
 import { CatalogStore } from "../catalog/store.ts"
@@ -41,14 +41,43 @@ export const requireMcpServer = Effect.fn("Integrations.requireMcpServer")(funct
 
 export const mcpCredential = (credential: Option.Option<ResolvedCredential>): Option.Option<McpCredential> =>
   Option.map(credential, (resolved) => {
+    if (resolved.headers !== undefined) return resolved.headers
     const header = resolved.placements.find((placement) => placement.carrier === "header")
     return header === undefined
-      ? { headerName: "Authorization", headerValue: `Bearer ${resolved.value}` }
-      : {
-          headerName: header.name,
-          headerValue: `${header.prefix}${resolved.value}`
-        }
+      ? { Authorization: `Bearer ${resolved.value}` }
+      : { [header.name]: `${header.prefix}${resolved.value}` }
   })
+
+const decodeHeaders = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)))
+
+/** The headers the transport sets itself; another value would break the protocol or reach another server. */
+const reservedHeader =
+  /^(?:accept|connection|content-.*|host|keep-alive|last-event-id|mcp-.*|te|trailer|transfer-encoding|upgrade)$/i
+
+const isHeader = ([name, value]: readonly [string, string]): boolean =>
+  /^[!#$%&'*+.^_`|~\w-]+$/.test(name) &&
+  !reservedHeader.test(name) &&
+  value.trim().length > 0 &&
+  /^[\t\x20-\x7e\x80-\xff]+$/.test(value)
+
+/** What a stored secret is sent as under the method it was entered for. */
+export const resolveSecret = (method: AuthMethod, secret: string): Effect.Effect<ResolvedCredential, InvalidInput> => {
+  const placements = method.placements ?? []
+  if (method.template !== customHeadersTemplate || method.kind !== "header") {
+    return Effect.succeed({ value: secret, placements })
+  }
+  const headers = Option.getOrElse(decodeHeaders(secret), (): Record<string, string> => ({}))
+  const entries = Object.entries(headers)
+  const wrong = entries.find((entry) => !isHeader(entry))
+  if (entries.length === 0) {
+    return Effect.fail(new InvalidInput({ field: "values", problem: "pass each header by its name, with its value" }))
+  }
+  return wrong === undefined
+    ? Effect.succeed({ value: secret, placements, headers })
+    : Effect.fail(
+        new InvalidInput({ field: "values", problem: `${wrong[0]} cannot be sent as a header, or has no usable value` })
+      )
+}
 
 export const connectionAccess = Effect.gen(function* () {
   const store = yield* CatalogStore
@@ -127,7 +156,9 @@ export const connectionAccess = Effect.gen(function* () {
       connection: connection.name
     })
     const held = yield* credentials.get(connectionCredentialKey(address))
-    return Option.map(held, (value) => ({ value, placements }))
+    return Option.isNone(held)
+      ? Option.none<ResolvedCredential>()
+      : Option.some(yield* resolveSecret(method.value, held.value))
   })
 
   /**

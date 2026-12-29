@@ -2,7 +2,7 @@ import { simulateAuthorizationServer } from "./authorization-server.ts"
 import type { AuthorizationBehavior, SimulatedAuthorizationServer } from "./authorization-server.ts"
 import { mcpEndpoint } from "./mcp-endpoint.ts"
 import type { Dialect } from "./mcp-endpoint.ts"
-import { answer, readRecording } from "./recording.ts"
+import { answer, readRecording, recordedAuthorizationServer } from "./recording.ts"
 
 export interface ServiceBehavior extends AuthorizationBehavior {
   readonly speaks: Dialect
@@ -16,6 +16,8 @@ export interface SimulatedService {
   readonly endpoint: string
   /** The gateway's way out: the real service's addresses, answered here. Anything else it asks for fails the test. */
   readonly connect: (url: URL, init: RequestInit) => Promise<Response>
+  /** Whether a request to `url` is this service's to answer. */
+  readonly owns: (url: URL) => boolean
   readonly authorization: SimulatedAuthorizationServer | undefined
 }
 
@@ -47,6 +49,16 @@ export const simulateService = (
     return behavior.signedOut === "listing" && rpc !== "tools/call" ? anonymous : undefined
   }
 
+  const server = recordedAuthorizationServer(recording)
+  const addresses = [
+    ...recording.exchanges.map((exchange) => exchange.url),
+    server?.authorization_endpoint,
+    server?.token_endpoint,
+    server?.registration_endpoint
+  ].filter((address) => address !== undefined)
+  const hosts = new Set(addresses.map((address) => new URL(address).host))
+  const owns = (url: URL) => hosts.has(url.host)
+
   const connect = async (url: URL, init: RequestInit): Promise<Response> => {
     const request = new Request(url, init)
     if (underEndpoint(url)) {
@@ -72,10 +84,9 @@ export const simulateService = (
       (exchange) => exchange.method === request.method && new URL(exchange.url).href === url.href
     )
     if (document !== undefined) return answer(document)
-    const hosts = new Set(recording.exchanges.map((exchange) => new URL(exchange.url).host))
-    if (hosts.has(url.host)) return new Response("Not found", { status: 404 })
+    if (owns(url)) return new Response("Not found", { status: 404 })
     throw new Error(`The gateway reached for ${request.method} ${url.href}, which ${name} has nothing to do with`)
   }
 
-  return { endpoint: recording.endpoint, connect, authorization }
+  return { endpoint: recording.endpoint, connect, owns, authorization }
 }

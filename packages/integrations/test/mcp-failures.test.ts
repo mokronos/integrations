@@ -232,7 +232,7 @@ describe("MCP upstream failures", () => {
         mcp
           .callTool(
             { endpoint: running.endpoint, era: Option.some("legacy") },
-            Option.some({ headerName: "authorization", headerValue: token }),
+            Option.some({ authorization: token }),
             tool,
             {}
           )

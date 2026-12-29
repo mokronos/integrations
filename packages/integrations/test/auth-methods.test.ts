@@ -53,7 +53,7 @@ describe("MCP auth methods", () => {
     expect(methods[0]?.oauth?.discoveryUrl).toBe("https://mcp.linear.app/mcp")
     expect(methods[0]?.oauth?.supportsDynamicRegistration).toBe(true)
     expect(methods[0]?.oauth?.scopes).toEqual(["read"])
-    expect(methods.map((method) => method.template)).toEqual(["oauth2", "bearer"])
+    expect(methods.map((method) => method.template)).toEqual(["oauth2", "bearer", "headers"])
     expect(requiresAuthentication(methods)).toBe(true)
   })
 
@@ -62,7 +62,7 @@ describe("MCP auth methods", () => {
       probe({ connected: false, requiresAuthentication: true }),
       "https://mcp.example.com/mcp"
     )
-    expect(methods).toHaveLength(1)
+    expect(methods.map((method) => method.template)).toEqual(["bearer", "headers"])
     expect(methods[0]?.kind).toBe("header")
     expect(methods[0]?.placements?.[0]).toEqual({
       carrier: "header",
