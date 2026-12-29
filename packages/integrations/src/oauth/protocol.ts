@@ -223,12 +223,21 @@ const clientOf = (credentials: ClientCredentials): oauth.Client => ({
 })
 
 const clientAuthOf = (credentials: ClientCredentials): oauth.ClientAuth => {
+const formEncoded = (value: string): string => new URLSearchParams([["", value]]).toString().slice(1)
+
+/** Encoded as RFC 6749 asks, and no further: many servers read an id with a dash in it without decoding. */
+const basicAuth =
+  (secret: string): oauth.ClientAuth =>
+  (_server, client, _body, headers) => {
+    headers.set("authorization", `Basic ${btoa(`${formEncoded(client.client_id)}:${formEncoded(secret)}`)}`)
+  }
+
   const secret = credentials.clientSecret ?? ""
   switch (credentials.tokenAuthMethod) {
     case "none":
       return oauth.None()
     case "client_secret_basic":
-      return oauth.ClientSecretBasic(secret)
+      return basicAuth(secret)
     case "client_secret_post":
       return oauth.ClientSecretPost(secret)
   }

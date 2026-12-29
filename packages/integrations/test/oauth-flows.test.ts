@@ -289,6 +289,16 @@ describe("refresh", () => {
         yield* connect(fake)
         const tokens = yield* Effect.all(
           [
+  it.effect("names a client over HTTP Basic the way a server that does not decode it can read", () =>
+    withServer({ authMethods: ["client_secret_basic"] }, (fake) =>
+      Effect.gen(function* () {
+        const { authorization } = yield* startWith({ discoveryUrl: fake.endpoint }, true)
+        yield* (yield* OAuthFlows).complete(callbackFor(authorization))
+        expect(fake.tokenRequests[0]?.authorization).toBe(`Basic ${btoa("client-1:secret-1")}`)
+      })
+    )
+  )
+
             oauth.accessToken(grant, { renew: true }),
             oauth.accessToken(grant, { renew: true }),
             oauth.accessToken(grant, { renew: true })
