@@ -415,6 +415,12 @@ describe("MCP OAuth authorization server", () => {
       const bearer = { headers: { authorization: `Bearer ${tokens.access_token}` } }
       expect((yield* request(gateway.handle, "/v1/tools", bearer)).status).toBe(200)
       expect((yield* request(gateway.handle, "/v1/profiles", bearer)).status).toBe(403)
+      const me = yield* request(gateway.handle, "/v1/auth/me", bearer)
+      expect(yield* Effect.promise(() => me.json())).toMatchObject({
+        authenticated: true,
+        kind: "profile",
+        profileId: gateway.profile.id
+      })
       expect((yield* request(gateway.handle, "/mcp", { method: "GET", ...bearer })).status).toBe(401)
 
       const listed = yield* request(gateway.handle, "/v1/oauth/grants", undefined, gateway.key.secret)

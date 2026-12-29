@@ -324,7 +324,7 @@ export const AuthLayer = HttpApiBuilder.group(GatewayApi, "auth", (handlers) =>
               identityProviders: identities.map((identity) => identity.provider)
             }
           }
-          if (caller.kind === "key") {
+          if (caller.kind === "key" || caller.kind === "grant") {
             return {
               authenticated: true as const,
               kind: "profile" as const,
