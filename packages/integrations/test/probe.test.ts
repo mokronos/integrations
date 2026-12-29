@@ -63,4 +63,16 @@ describe("probing an MCP endpoint", () => {
       expect(found.scopes).toEqual([])
     }).pipe(Effect.provide(services))
   )
+
+  it.live("speaks 2026-07-28 to a server that refused the request's version and lists that one", () =>
+    Effect.gen(function* () {
+      const origin = yield* loopbackServer(() =>
+        Response.json(
+          { jsonrpc: "2.0", id: 1, error: { code: -32022, message: "", data: { supported: ["2026-07-28"] } } },
+          { status: 400 }
+        )
+      )
+      expect((yield* probe(`${origin}/mcp`)).era).toBe("modern")
+    }).pipe(Effect.provide(services))
+  )
 })

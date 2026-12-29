@@ -1,4 +1,5 @@
 import { Effect, Option, Result, Schema } from "effect"
+import { ProtocolErrorCode } from "@modelcontextprotocol/client"
 import { HttpBody, HttpClient, HttpClientResponse } from "effect/http"
 import { McpError } from "../errors.ts"
 import type { OAuthError } from "../errors.ts"
@@ -36,6 +37,16 @@ const DiscoverResult = Schema.Struct({
 })
 
 const decodeDiscoverResponse = Schema.decodeUnknownOption(Schema.Struct({ result: DiscoverResult }))
+
+/** A server that turned the request's version down and says which it speaks. */
+const decodeSupportedVersions = Schema.decodeUnknownOption(
+  Schema.Struct({
+    error: Schema.Struct({
+      code: Schema.Literal(ProtocolErrorCode.UnsupportedProtocolVersion),
+      data: Schema.Struct({ supported: Schema.Array(Schema.String) })
+    })
+  })
+)
 
 const lastEventData = (body: string): Option.Option<string> =>
   Option.fromNullishOr(
@@ -117,7 +128,14 @@ const probeDiscovery = (client: HttpClient.HttpClient, endpoint: string): Effect
           const failed = httpFailure(response.status, new globalThis.Headers(response.headers), Option.none())
           return asMcpError(endpoint, Option.some("server/discover"))(failed)
         }
-        if (response.status >= 400) return Effect.succeed(undefined)
+        if (response.status >= 400) {
+          return Effect.map(readBody(endpoint, response), (body) =>
+            Option.match(Option.flatMap(body, decodeSupportedVersions), {
+              onNone: () => undefined,
+              onSome: ({ error }) => modernDiscovery({ supportedVersions: error.data.supported })
+            })
+          )
+        }
         return Effect.map(readBody(endpoint, response), (body) =>
           Option.match(Option.flatMap(body, decodeDiscoverResponse), {
             onNone: () => undefined,
