@@ -4,7 +4,7 @@ import type { Server as HttpServer } from "node:http"
 import { createServer as createTcpServer } from "node:net"
 import type { Server as TcpServer } from "node:net"
 import { gzipSync } from "node:zlib"
-import { describe, expect, it } from "@effect/vitest"
+import { describe, expect, it, vi } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { checkedFetch, DestinationRefused } from "../src/egress/egress.ts"
 import type { Connect } from "../src/egress/egress.ts"
@@ -104,6 +104,34 @@ describe("checked fetch", () => {
         })
       )
       expect([...(seen[1]?.headers.keys() ?? [])]).toEqual(["accept"])
+    })
+  )
+
+  it.effect("fails on a redirect the caller refuses, on Workers too, whose Request takes no such mode", () =>
+    Effect.gen(function* () {
+      const PlatformRequest = globalThis.Request
+      yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          vi.stubGlobal(
+            "Request",
+            class extends PlatformRequest {
+              constructor(input: string | URL | Request, init?: RequestInit) {
+                if (init?.redirect === "error") throw new TypeError("Invalid redirect value")
+                super(input, init)
+              }
+            }
+          )
+        ),
+        () => Effect.sync(() => vi.unstubAllGlobals())
+      )
+      const { seen, connect } = recordingConnect(redirect("https://api.example.com/other"))
+      const failure = yield* Effect.flip(
+        Effect.tryPromise(() =>
+          checkedFetch(defaultUrlPolicy, connect)("https://api.example.com/start", { redirect: "error" })
+        )
+      )
+      expect(failure.cause).toEqual(new TypeError("Redirected to https://api.example.com/other"))
+      expect(seen).toHaveLength(1)
     })
   )
 

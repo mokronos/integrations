@@ -44,8 +44,9 @@ const destination = (url: string, policy: UrlPolicy): URL => {
 export const checkedFetch =
   (policy: UrlPolicy, connect: Connect): FetchLike =>
   async (input, init) => {
-    const request = new Request(input, init)
-    const mode = init?.redirect ?? request.redirect
+    const { redirect, ...rest } = init ?? {}
+    const request = new Request(input, rest)
+    const mode = redirect ?? request.redirect
     let url = destination(request.url, policy)
     let method = request.method
     let body: BodyInit | null = request.body
