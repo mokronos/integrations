@@ -362,7 +362,7 @@ const refreshed = Effect.fnUntraced(function* (login: AgentLogin, tokens: Tokens
     Effect.catchIf(
       (cause) => cause instanceof oauth.ResponseBodyError,
       (cause) =>
-        cause.error === "invalid_grant"
+        cause.error === "invalid_grant" || cause.error === "invalid_client"
           ? Effect.flatMap(
               writeLogin({
                 url: login.url,

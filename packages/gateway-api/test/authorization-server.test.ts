@@ -97,6 +97,22 @@ const authorizeCimd = Effect.fnUntraced(function* (
   return yield* Effect.promise(() => handle(new Request(authorize)))
 })
 
+const registeredClient = Effect.fnUntraced(function* (handle: (request: Request) => Promise<Response>) {
+  const registered = yield* request(handle, "/oauth/register", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ client_name: "Client", redirect_uris: ["http://127.0.0.1:4567/callback"] })
+  })
+  return Schema.decodeUnknownSync(Registration)(yield* Effect.promise(() => registered.json())).client_id
+})
+
+const tokenRequest = (handle: (request: Request) => Promise<Response>, form: Record<string, string>) =>
+  request(handle, "/oauth/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams(form).toString()
+  })
+
 describe("MCP OAuth authorization server", () => {
   it.effect(
     "takes a client document written for every authorization server, on whichever loopback port it listens",
@@ -132,6 +148,99 @@ describe("MCP OAuth authorization server", () => {
 
         expect(authorization.status).toBe(302)
       }).pipe(Effect.provide(testServices))
+  )
+
+  it.effect("serves a client that asks for no resource, as those before 2025-06-18 do", () =>
+    Effect.gen(function* () {
+      const gateway = yield* setup()
+      const client = yield* registeredClient(gateway.handle)
+      const verifier = "correct-horse-battery-staple-verifier-0123456789"
+      const authorization = yield* request(
+        gateway.handle,
+        `/oauth/authorize?${new URLSearchParams({
+          response_type: "code",
+          client_id: client,
+          redirect_uri: "http://127.0.0.1:4567/callback",
+          code_challenge: yield* sha256Base64Url(verifier),
+          code_challenge_method: "S256"
+        })}`
+      )
+      const pending = new URL(authorization.headers.get("location") ?? "").searchParams.get("request") ?? ""
+      const approved = yield* request(
+        gateway.handle,
+        `/v1/oauth/authorization-request?id=${encodeURIComponent(pending)}`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json", origin: "http://127.0.0.1:3210" },
+          body: JSON.stringify({ decision: "approve", profileId: gateway.profile.id })
+        },
+        gateway.key.secret
+      )
+      const { redirect } = Schema.decodeUnknownSync(Redirect)(yield* Effect.promise(() => approved.json()))
+
+      const issued = yield* tokenRequest(gateway.handle, {
+        grant_type: "authorization_code",
+        client_id: client,
+        code: new URL(redirect).searchParams.get("code") ?? "",
+        code_verifier: verifier,
+        redirect_uri: "http://127.0.0.1:4567/callback"
+      })
+
+      expect(issued.status).toBe(200)
+      const tokens = Schema.decodeUnknownSync(Tokens)(yield* Effect.promise(() => issued.json()))
+      const served = yield* request(gateway.handle, "/mcp", {
+        method: "GET",
+        headers: { authorization: `Bearer ${tokens.access_token}` }
+      })
+      expect(served.status).not.toBe(401)
+    }).pipe(Effect.provide(testServices))
+  )
+
+  it.effect("sends a refused authorization back to the client once its redirect is known to be its own", () =>
+    Effect.gen(function* () {
+      const gateway = yield* setup()
+      const query = {
+        response_type: "code",
+        client_id: yield* registeredClient(gateway.handle),
+        redirect_uri: "http://127.0.0.1:4567/callback",
+        state: "abc",
+        scope: "admin",
+        code_challenge: yield* sha256Base64Url("redirect-verifier-0123456789-0123456789-0123"),
+        code_challenge_method: "S256"
+      }
+
+      const refused = yield* request(gateway.handle, `/oauth/authorize?${new URLSearchParams(query)}`)
+      const unknown = yield* request(
+        gateway.handle,
+        `/oauth/authorize?${new URLSearchParams({ ...query, redirect_uri: "https://evil.example/callback" })}`
+      )
+
+      const location = new URL(refused.headers.get("location") ?? "")
+      expect(location.origin + location.pathname).toBe("http://127.0.0.1:4567/callback")
+      expect(Object.fromEntries(location.searchParams)).toMatchObject({
+        error: "invalid_scope",
+        state: "abc",
+        iss: "http://127.0.0.1:3210"
+      })
+      expect([unknown.status, unknown.headers.get("location")]).toEqual([400, null])
+    }).pipe(Effect.provide(testServices))
+  )
+
+  it.effect("tells a client it does not know to register again, rather than to sign in again", () =>
+    Effect.gen(function* () {
+      const gateway = yield* setup()
+
+      const refused = yield* tokenRequest(gateway.handle, {
+        grant_type: "refresh_token",
+        client_id: "igo_client_forgotten",
+        refresh_token: "igo_refresh_forgotten",
+        resource: "http://127.0.0.1:3210/mcp"
+      })
+
+      expect(Schema.decodeUnknownSync(OAuthFailure)(yield* Effect.promise(() => refused.json()))).toEqual({
+        error: "invalid_client"
+      })
+    }).pipe(Effect.provide(testServices))
   )
 
   it.effect("registers a client by what it supports of what the client asks for", () =>

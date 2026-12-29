@@ -184,6 +184,8 @@ const oauthResourceUrl = (settings: GatewaySettings): URL | undefined => {
   return resource === undefined ? undefined : parseEndpoint(resource, defaultUrlPolicy)
 }
 
+const sameUrl = (left: string, right: string): boolean => URL.parse(left)?.href === URL.parse(right)?.href
+
 export const mcpOAuthIssuer = (settings: GatewaySettings): string | undefined => oauthResourceUrl(settings)?.origin
 
 /**
@@ -232,8 +234,11 @@ export const createMcpOAuthHandler = (options: {
   const enabled = resourceUrl !== undefined
   const issuer = mcpOAuthIssuer(options.settings)
   const apiResource = gatewayApiResource(options.settings)
-  const servedResource = (value: string | null): value is string =>
-    value !== null && (value === resource || value === apiResource)
+  /** The resource a request is for, as this gateway spells it; one that names none is an MCP client's. */
+  const servedResource = (requested: string | null): string | undefined =>
+    requested === null
+      ? resource
+      : [resource, apiResource].find((served) => served !== undefined && sameUrl(served, requested))
   const metadataUrl =
     resourceUrl !== undefined
       ? `${resourceUrl.origin}${mcpOAuthPaths.protectedResource}${resourceUrl.pathname === "/" ? "" : resourceUrl.pathname}`
@@ -322,12 +327,12 @@ export const createMcpOAuthHandler = (options: {
         "A client needs the authorization_code grant with HTTPS or loopback redirect_uris, or the device code grant"
       )
     }
+    const metadata = { ...supported, client_name: supported.client_name ?? unnamedClient(supported.redirect_uris) }
     const id = yield* newOAuthApplicationId
     const clientIdentifier = `igo_client_${id}`
     const application = yield* store.upsertOAuthApplication({
       id,
       kind: "dcr",
-    const metadata = { ...supported, client_name: supported.client_name ?? unnamedClient(supported.redirect_uris) }
       clientIdentifier,
       name: metadata.client_name,
       redirectUris: metadata.redirect_uris,
@@ -347,21 +352,8 @@ export const createMcpOAuthHandler = (options: {
     const query = new URL(request.url).searchParams
     const clientIdentifier = query.get("client_id")
     const redirectUri = query.get("redirect_uri")
-    const requestedResource = query.get("resource")
-    const challenge = query.get("code_challenge")
-    const state = query.get("state")
-    const scope = query.get("scope") ?? ""
-    if (query.get("response_type") !== "code")
-      return oauthError("unsupported_response_type", "Only response_type=code is supported")
-    if (clientIdentifier === null || redirectUri === null || challenge === null)
-      return oauthError("invalid_request", "client_id, redirect_uri, and code_challenge are required")
-    if (query.get("code_challenge_method") !== "S256")
-      return oauthError("invalid_request", "PKCE with S256 is required")
-    if (!validPkceValue(challenge)) return oauthError("invalid_request", "code_challenge is not valid")
-    if (!servedResource(requestedResource))
-      return oauthError("invalid_target", "The resource must identify this gateway's MCP server or API")
-    if (!supportedScopeRequest(scope))
-      return oauthError("invalid_scope", `Only the ${supportedScopes.join(" and ")} scopes are supported`)
+    if (clientIdentifier === null || redirectUri === null)
+      return oauthError("invalid_request", "client_id and redirect_uri are required")
     const applicationResult = yield* Effect.exit(applicationFor(clientIdentifier))
     if (Exit.isFailure(applicationResult) || applicationResult.value === undefined) {
       return oauthError("invalid_client", "The OAuth application could not be verified")
@@ -369,6 +361,25 @@ export const createMcpOAuthHandler = (options: {
     const application = applicationResult.value
     if (!redirectUriRegistered(application.redirectUris, redirectUri))
       return oauthError("invalid_request", "redirect_uri is not registered")
+    const state = query.get("state")
+    const refused = (error: string, description: string): Response => {
+      const redirect = new URL(redirectUri)
+      redirect.searchParams.set("error", error)
+      redirect.searchParams.set("error_description", description)
+      if (state !== null) redirect.searchParams.set("state", state)
+      if (issuer !== undefined) redirect.searchParams.set("iss", issuer)
+      return Response.redirect(redirect.href, 302)
+    }
+    const challenge = query.get("code_challenge")
+    const requestedResource = servedResource(query.get("resource"))
+    if (query.get("response_type") !== "code")
+      return refused("unsupported_response_type", "Only response_type=code is supported")
+    if (challenge === null || query.get("code_challenge_method") !== "S256" || !validPkceValue(challenge))
+      return refused("invalid_request", "PKCE with a valid S256 code_challenge is required")
+    if (requestedResource === undefined)
+      return refused("invalid_target", "The resource must identify this gateway's MCP server or API")
+    if (!supportedScopeRequest(query.get("scope") ?? ""))
+      return refused("invalid_scope", `Only the ${supportedScopes.join(" and ")} scopes are supported`)
     const id = yield* newOAuthRequestId
     yield* store.createOAuthAuthorizationRequest({
       id,
@@ -386,8 +397,8 @@ export const createMcpOAuthHandler = (options: {
   const deviceAuthorization = Effect.fnUntraced(function* (request: Request) {
     if (issuer === undefined) return oauthError("server_error", "OAuth is unavailable", 503)
     const form = new URLSearchParams(yield* requestText(request))
-    const requestedResource = form.get("resource")
-    if (!servedResource(requestedResource))
+    const requestedResource = servedResource(form.get("resource"))
+    if (requestedResource === undefined)
       return oauthError("invalid_target", "The resource must identify this gateway's MCP server or API")
     if (!supportedScopeRequest(form.get("scope") ?? ""))
       return oauthError("invalid_scope", `Only the ${supportedScopes.join(" and ")} scopes are supported`)
@@ -452,17 +463,11 @@ export const createMcpOAuthHandler = (options: {
   /** What the device's poll answers: an RFC 8628 error while the person has not approved, tokens once they have. */
   const exchangeDeviceCode = Effect.fnUntraced(function* (
     deviceCode: string,
-    clientIdentifier: string,
+    application: OAuthApplication,
     requestedResource: string
   ) {
-    const application = yield* store.findOAuthApplication(clientIdentifier)
     const request = yield* store.takeOAuthDeviceRequest(OAuthSecretHash.make(yield* sha256Hex(deviceCode)))
-    if (
-      application === undefined ||
-      request === undefined ||
-      request.applicationId !== application.id ||
-      request.resource !== requestedResource
-    )
+    if (request === undefined || request.applicationId !== application.id || request.resource !== requestedResource)
       return { error: "invalid_grant" } as const
     if (request.deniedAt !== null) return { error: "access_denied" } as const
     if (request.grantId !== null) {
@@ -480,13 +485,11 @@ export const createMcpOAuthHandler = (options: {
   const issueInitialTokens = Effect.fnUntraced(function* (
     code: string,
     verifier: string,
-    clientIdentifier: string,
+    application: OAuthApplication,
     redirectUri: string,
     requestedResource: string
   ) {
     if (!validPkceValue(verifier)) return undefined
-    const application = yield* store.findOAuthApplication(clientIdentifier)
-    if (application === undefined) return undefined
     const authorization = yield* store.consumeOAuthAuthorizationCode(OAuthSecretHash.make(yield* sha256Hex(code)))
     if (
       authorization === undefined ||
@@ -501,11 +504,9 @@ export const createMcpOAuthHandler = (options: {
 
   const refreshTokens = Effect.fnUntraced(function* (
     refreshToken: string,
-    clientIdentifier: string,
+    application: OAuthApplication,
     requestedResource: string
   ) {
-    const application = yield* store.findOAuthApplication(clientIdentifier)
-    if (application === undefined) return undefined
     const access = yield* newOAuthAccessToken
     const refresh = yield* newOAuthRefreshToken
     const at = yield* DateTime.now
@@ -533,12 +534,15 @@ export const createMcpOAuthHandler = (options: {
   const token = Effect.fnUntraced(function* (request: Request) {
     const form = new URLSearchParams(yield* requestText(request))
     const clientIdentifier = form.get("client_id")
-    const requestedResource = form.get("resource")
-    if (clientIdentifier === null || !servedResource(requestedResource))
-      return oauthError("invalid_request", "client_id and a resource this gateway serves are required")
+    if (clientIdentifier === null) return oauthError("invalid_request", "client_id is required")
+    const application = yield* store.findOAuthApplication(clientIdentifier)
+    if (application === undefined) return oauthError("invalid_client", "The client is not registered here", 401)
+    const requestedResource = servedResource(form.get("resource"))
+    if (requestedResource === undefined)
+      return oauthError("invalid_target", "The resource must identify this gateway's MCP server or API")
     const grantType = form.get("grant_type")
     if (grantType === deviceCodeGrantType) {
-      const exchanged = yield* exchangeDeviceCode(form.get("device_code") ?? "", clientIdentifier, requestedResource)
+      const exchanged = yield* exchangeDeviceCode(form.get("device_code") ?? "", application, requestedResource)
       return "error" in exchanged
         ? oauthError(exchanged.error, deviceErrorDescriptions[exchanged.error])
         : tokenResponse(exchanged)
@@ -554,11 +558,11 @@ export const createMcpOAuthHandler = (options: {
         ? yield* issueInitialTokens(
             form.get("code") ?? "",
             form.get("code_verifier") ?? "",
-            clientIdentifier,
+            application,
             form.get("redirect_uri") ?? "",
             requestedResource
           )
-        : yield* refreshTokens(form.get("refresh_token") ?? "", clientIdentifier, requestedResource)
+        : yield* refreshTokens(form.get("refresh_token") ?? "", application, requestedResource)
     if (issued === undefined) return oauthError("invalid_grant", "The authorization grant is invalid or expired")
     return tokenResponse(issued)
   })
