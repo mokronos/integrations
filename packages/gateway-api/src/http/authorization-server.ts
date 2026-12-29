@@ -16,6 +16,7 @@ import type { GatewayStore, OAuthActor, OAuthApplication } from "@integragents/g
 import { defaultUrlPolicy, httpsOnlyUrlPolicy, parseDestination, parseEndpoint } from "@integragents/integrations"
 import { DateTime, Duration, Effect, Exit, Layer, ManagedRuntime, Option, Schema, Stream } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http"
+import { callsPerMinute } from "./rate-limit.ts"
 import type { GatewaySettings } from "./services.ts"
 
 const ClientName = Schema.String.check(Schema.isMinLength(1))
@@ -247,22 +248,7 @@ export const createMcpOAuthHandler = (options: {
     Layer.mergeAll(options.httpClient, webCryptoLayer, options.telemetry)
   )
   const store = options.store
-  const registrationWindows = new Map<string, number>()
-  let registrationMinute = -1
-
-  const registrationAllowed = (remoteAddress: string | undefined): boolean => {
-    const limit = options.registrationLimitPerMinute
-    if (limit === undefined) return true
-    const key = remoteAddress ?? "unidentified"
-    const minute = Math.floor(Date.now() / 60_000)
-    if (registrationMinute !== minute) {
-      registrationWindows.clear()
-      registrationMinute = minute
-    }
-    const count = (registrationWindows.get(key) ?? 0) + 1
-    registrationWindows.set(key, count)
-    return count <= limit
-  }
+  const registrations = callsPerMinute()
 
   const applicationFor = Effect.fnUntraced(function* (clientIdentifier: string) {
     const cimdUrl = validCimdIdentifier(clientIdentifier)
@@ -621,9 +607,13 @@ export const createMcpOAuthHandler = (options: {
       if (request.method === "GET" && url.pathname === mcpOAuthPaths.authorizationServer)
         return authorizationServerMetadata()
       if (request.method === "POST" && url.pathname === mcpOAuthPaths.register) {
-        if (!registrationAllowed(context?.remoteAddress)) {
+        const wait = registrations(
+          context?.remoteAddress ?? "unidentified",
+          options.registrationLimitPerMinute ?? Number.POSITIVE_INFINITY
+        )
+        if (Option.isSome(wait)) {
           return json({ error: "rate_limited", error_description: "Too many client registrations" }, 429, {
-            "retry-after": "60"
+            "retry-after": String(wait.value)
           })
         }
         return run("register", register(request))

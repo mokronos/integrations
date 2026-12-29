@@ -1,5 +1,4 @@
 import { Context, Duration, Effect, Layer, Option, Result } from "effect"
-import { RateLimiter } from "effect/persistence"
 import { Cookies, HttpEffect, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { Authority } from "./middleware.ts"
 import { authenticateKey, GatewayStoreService, OAuthSecretHash, sha256Hex } from "@integragents/gateway-core"
@@ -15,6 +14,7 @@ import {
   type CryptoServices
 } from "@integragents/contracts"
 import type { GatewayStore } from "@integragents/gateway-core"
+import { callsPerMinute } from "./rate-limit.ts"
 import { Identity, RequiredAccess, Unmetered, rateLimitedResponse, refusedKey, requiredCapability } from "./identity.ts"
 import type { Access, Principal } from "./identity.ts"
 
@@ -240,17 +240,6 @@ const principalKey = (caller: Principal): Option.Option<string> => {
   }
 }
 
-const rateLimitWindow = Duration.minutes(1)
-
-const refusalOf = (
-  error: RateLimiter.RateLimiterError
-): Effect.Effect<Option.Option<HttpServerResponse.HttpServerResponse>> =>
-  error.reason._tag === "RateLimitExceeded"
-    ? Effect.succeed(
-        Option.some(rateLimitedResponse(Math.max(1, Math.ceil(Duration.toMillis(error.reason.retryAfter) / 1_000))))
-      )
-    : Effect.die(error)
-
 /**
  * The gateway's own notion of who is calling: its API keys, its dashboard
  * session cookie, or the local host's borrowed credential. A host with its
@@ -266,11 +255,9 @@ export const authorityLayer = (
       const resolved: ResolvedAuthority = { store, apiResource: gatewayApiResource(yield* GatewayConfig) }
       const limits = options.rateLimits
       const crypto = yield* Effect.context<CryptoServices>()
-      const limiter = yield* RateLimiter.RateLimiter
+      const limiter = callsPerMinute()
       const meter = (key: string, limit: number) =>
-        limiter
-          .consume({ key, limit, window: rateLimitWindow })
-          .pipe(Effect.as(Option.none<HttpServerResponse.HttpServerResponse>()), Effect.catch(refusalOf))
+        Effect.sync(() => Option.map(limiter(key, limit), rateLimitedResponse))
 
       return (httpEffect, { endpoint }) =>
         Effect.gen(function* () {
@@ -314,7 +301,4 @@ export const authorityLayer = (
           return yield* Effect.provideService(httpEffect, Identity, caller)
         }).pipe(Effect.provideContext(crypto))
     })
-  ).pipe(
-    Layer.provide(RateLimiter.layer.pipe(Layer.provide(RateLimiter.layerStoreMemory))),
-    Layer.provide(webCryptoLayer)
-  )
+  ).pipe(Layer.provide(webCryptoLayer))

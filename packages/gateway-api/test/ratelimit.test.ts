@@ -1,5 +1,5 @@
 import { makeGatewayEvents } from "@integragents/gateway-core"
-import { describe, expect, it } from "@effect/vitest"
+import { describe, expect, it, vi } from "@effect/vitest"
 import { Effect } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { whenPresent } from "@integragents/contracts"
@@ -55,6 +55,27 @@ describe("gateway traffic shaping", () => {
       expect(refused.status).toBe(429)
       expect(refused.headers.get("retry-after")).toBe("60")
       expect(yield* bodyOf(refused)).toMatchObject({ _tag: "RateLimited", retryAfterSeconds: 60 })
+    }).pipe(Effect.provide(testServices))
+  )
+
+  it.effect("a refused caller is told the seconds left in its minute, and is served again once they are over", () =>
+    Effect.gen(function* () {
+      yield* Effect.acquireRelease(
+        Effect.sync(() => vi.useFakeTimers({ toFake: ["Date"] })),
+        () => Effect.sync(() => vi.useRealTimers())
+      )
+      const { get, key } = yield* setup({ principalLimit: 1 })
+      const start = Date.now()
+
+      expect((yield* get("/v1/tools", key.secret)).status).toBe(200)
+      vi.setSystemTime(start + 45_000)
+      const refused = yield* get("/v1/tools", key.secret)
+      expect(refused.status).toBe(429)
+      expect(refused.headers.get("retry-after")).toBe("15")
+
+      vi.setSystemTime(start + 60_000)
+      expect((yield* get("/v1/tools", key.secret)).status).toBe(200)
+      expect((yield* get("/v1/tools", key.secret)).status).toBe(429)
     }).pipe(Effect.provide(testServices))
   )
 
