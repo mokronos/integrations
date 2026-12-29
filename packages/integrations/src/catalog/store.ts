@@ -352,8 +352,11 @@ export class CatalogStore extends Context.Service<
     readonly connectionsFromOtherBuilds: () => Effect.Effect<ReadonlyArray<ConnectionReference>, StorageError>
     /** When the connection's tool list is due to be asked for again. */
     readonly scheduleToolRefresh: (reference: ConnectionReference, at: number) => Effect.Effect<void, StorageError>
-    /** MCP connections whose tool list is due, that still work. */
-    readonly connectionsDueForRefresh: (now: number) => Effect.Effect<ReadonlyArray<ConnectionReference>, StorageError>
+    /** Those of these connections that are MCP, still work, and whose tool list is due. */
+    readonly connectionsDueForRefresh: (
+      references: ReadonlyArray<ConnectionReference>,
+      now: number
+    ) => Effect.Effect<ReadonlyArray<ConnectionReference>, StorageError>
 
     readonly listOAuthClients: (
       integration: IntegrationSlug
@@ -578,13 +581,18 @@ export class CatalogStore extends Context.Service<
           })
       )
 
-      const connectionsDueForRefresh = Effect.fn("CatalogStore.connectionsDueForRefresh")(function* (now: number) {
+      const connectionsDueForRefresh = Effect.fn("CatalogStore.connectionsDueForRefresh")(function* (
+        references: ReadonlyArray<ConnectionReference>,
+        now: number
+      ) {
         const rows = yield* database.query({
-          sql: `SELECT connection.owner, connection.integration, connection.name FROM connection
+          sql: `SELECT connection.owner, connection.integration, connection.name FROM json_each(?) AS asked
+                  JOIN connection ON connection.owner = asked.value ->> 0
+                   AND connection.integration = asked.value ->> 1 AND connection.name = asked.value ->> 2
                   JOIN integration ON integration.slug = connection.integration
                  WHERE integration.kind = 'mcp' AND connection.reconnect_reason IS NULL
                    AND (connection.tools_refresh_at IS NULL OR connection.tools_refresh_at <= ?)`,
-          params: [now]
+          params: [JSON.stringify(references.map(connectionKey)), now]
         })
         return yield* Effect.forEach(rows, decodeConnectionReference)
       })

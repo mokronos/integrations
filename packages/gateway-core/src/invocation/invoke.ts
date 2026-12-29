@@ -186,6 +186,22 @@ const freezeOrCollect = Effect.fn("Invocation.freezeOrCollect")(function* (
     })
   }
 
+  const gone = yield* dependencies.integrations
+    .describeTool(boundToolAddress(authorization.connection, authorization.profileTool.tool))
+    .pipe(
+      Effect.as(undefined),
+      Effect.catchTag("NotFound", () => Effect.undefined),
+      Effect.catchTag("ToolGone", (error) => Effect.succeed(error))
+    )
+  if (gone !== undefined) {
+    // Nobody is asked to approve a call that cannot run.
+    const failed: InvocationOutcome = { status: "failed", message: gone.message, error: gone }
+    yield* store
+      .recordAudit(yield* auditFor(authorization, "failed", gone.message, argumentsValue, retentionDays, origin))
+      .pipe(savingOutcome(authorization.profileTool.tool, failed))
+    return failed
+  }
+
   const id = yield* newApprovalId
   const approval = yield* store.createApproval({
     id,

@@ -142,10 +142,6 @@ export const publishingIntegrations = (
         failure._tag === "OAuthReconnectRequired"
           ? events.publish({ tenantId: undefined, resource: "integrations" })
           : Effect.void
-      ),
-    refreshDueConnections: () =>
-      Effect.tap(integrations.refreshDueConnections(), (changed) =>
-        changed.length === 0 ? Effect.void : events.publish({ tenantId: undefined, resource: "integrations" })
       )
   }
 }

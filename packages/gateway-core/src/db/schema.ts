@@ -99,6 +99,31 @@ export const gatewayProfileTool = sqliteTable(
   ]
 )
 
+/** A tool the profile has decided against, which therefore never joins it as a new one. */
+export const gatewayProfileDeclinedTool = sqliteTable(
+  "gateway_profile_declined_tool",
+  {
+    profileId: text("profile_id")
+      .notNull()
+      .references(() => gatewayProfile.id, { onDelete: "cascade" }),
+    owner: text("owner").notNull(),
+    subject: text("subject"),
+    integration: text("integration").notNull(),
+    connectionName: text("connection_name").notNull(),
+    tool: text("tool").notNull()
+  },
+  (table) => [
+    uniqueIndex("gateway_profile_declined_tool_route").on(
+      table.profileId,
+      table.owner,
+      unscopedSubject,
+      table.integration,
+      table.connectionName,
+      table.tool
+    )
+  ]
+)
+
 /** A saved "always approve": calls to one profile tool whose arguments fit the sealed pattern skip approval. */
 export const gatewayApprovalRule = sqliteTable(
   "gateway_approval_rule",

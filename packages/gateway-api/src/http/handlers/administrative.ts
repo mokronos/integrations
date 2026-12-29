@@ -32,7 +32,8 @@ import {
   decideApprovals,
   defaultTenantId,
   denyApproval,
-  listEffectiveTools
+  listEffectiveTools,
+  refreshProfileTools
 } from "@integragents/gateway-core"
 import {
   generateApiKey,
@@ -71,6 +72,9 @@ const coalesce = (burst: Iterable<GatewayResourceChange>): ReadonlyArray<Gateway
   }
   return [...merged].map(([resource, ids]) => ({ resource, ...whenPresentMap("ids", ids, (set) => [...set]) }))
 }
+
+const toolRouteKey = ({ connection, tool }: Pick<ProfileToolInput, "connection" | "tool">): string =>
+  `${connectionRefKey(connection)}\u0000${tool}`
 
 export const AdministrativeLayer = HttpApiBuilder.group(GatewayApi, "administrative", (handlers) =>
   Effect.gen(function* () {
@@ -120,14 +124,10 @@ export const AdministrativeLayer = HttpApiBuilder.group(GatewayApi, "administrat
     })
     /** One row per route, each naming an org tool the gateway still reaches or a delegation template. */
     const checkedTools = Effect.fnUntraced(function* (tools: ReadonlyArray<ProfileToolInput>) {
-      const catalog = new Set(
-        (yield* capture(catalogProfileTools(integrations))).map(
-          (entry) => `${connectionRefKey(entry.connection)}\u0000${entry.tool}`
-        )
-      )
+      const catalog = new Set((yield* capture(catalogProfileTools(integrations))).map(toolRouteKey))
       const routes = new Map<string, ProfileToolInput>()
       for (const entry of tools) {
-        const key = `${connectionRefKey(entry.connection)}\u0000${entry.tool}`
+        const key = toolRouteKey(entry)
         if (entry.connection.owner === "org" && !catalog.has(key)) {
           return yield* new NotFound({
             resource: "tool",
@@ -275,13 +275,12 @@ export const AdministrativeLayer = HttpApiBuilder.group(GatewayApi, "administrat
         Effect.gen(function* () {
           const tenantId = yield* requireTenant
           const profile = yield* requireProfile(tenantId, request.params["id"])
+          const subject = yield* callerSubject
+          // The page shows what is stored at once, and hears of changes as events.
+          yield* capture(refreshProfileTools(store, integrations, profile.id, { subject }))
           return {
             tools: yield* capture(
-              listEffectiveTools(store, profile.id, {
-                schemas: request.query["schemas"],
-                integrations,
-                subject: yield* callerSubject
-              })
+              listEffectiveTools(store, profile.id, { schemas: request.query["schemas"], integrations, subject })
             )
           }
         })
@@ -291,7 +290,15 @@ export const AdministrativeLayer = HttpApiBuilder.group(GatewayApi, "administrat
           const tenantId = yield* requireTenant
           const profile = yield* liveProfile(tenantId, request.params["id"])
           const tools = yield* checkedTools(request.payload.tools)
-          return { tools: yield* capture(store.replaceProfileTools(profile.id, tools)) }
+          const subject = yield* callerSubject
+          const listed = yield* capture(listEffectiveTools(store, profile.id, { integrations, subject }))
+          const shown = new Set([...listed, ...tools].map(toolRouteKey))
+          // Whoever sends the list never saw the tools their connection stopped offering, so those keep their decision.
+          const unseen = (yield* capture(store.listProfileTools(profile.id))).filter(
+            (tool) => !shown.has(toolRouteKey(tool))
+          )
+          const saved = yield* capture(store.replaceProfileTools(profile.id, [...tools, ...unseen]))
+          return { tools: saved.filter((tool) => shown.has(toolRouteKey(tool))) }
         })
       )
       .handle("listApprovalRules", (request) =>

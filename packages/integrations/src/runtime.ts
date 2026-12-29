@@ -19,6 +19,8 @@ import { applyMigrations } from "./storage/migrate.ts"
 import { integrationMigrations } from "./storage/migrations.gen.ts"
 import { HostTools } from "./host-tools.ts"
 import { Integrations } from "./integrations.ts"
+import { ToolsListener } from "./integrations/tool-lists.ts"
+import type { ToolsChange } from "./integrations/tool-lists.ts"
 import { McpClient } from "./mcp/client.ts"
 import { OAuthFlows } from "./oauth/flows.ts"
 import { OpenApiInvoker } from "./openapi/invoke.ts"
@@ -66,6 +68,8 @@ export interface IntegrationLayerOptions {
   readonly hostTools?: HostTools["Service"]
   /** Names this build of the host. Tools it compiled are kept until another build starts; without it, only until the next start. */
   readonly build?: string
+  /** Told of every change to a connection's tools, before whoever caused it goes on. */
+  readonly onToolsChanged?: (change: ToolsChange) => Effect.Effect<void>
 }
 
 /**
@@ -83,7 +87,8 @@ export const integrationLayer = (
         Database.layer,
         CredentialStore.sqlLayer(options.encryption),
         Layer.succeed(CatalogBuild, options.build),
-        options.hostTools === undefined ? Layer.empty : HostTools.layer(options.hostTools)
+        options.hostTools === undefined ? Layer.empty : HostTools.layer(options.hostTools),
+        options.onToolsChanged === undefined ? Layer.empty : Layer.succeed(ToolsListener, options.onToolsChanged)
       )
     )
   )

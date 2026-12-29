@@ -88,13 +88,19 @@ export interface ProfileStore {
   revokeProfile(tenantId: TenantId, id: ProfileId): Effect.Effect<void, GatewayStoreError>
   /** The profile's tools; only those called `tool` when it is given. */
   listProfileTools(id: ProfileId, tool?: ToolName): Effect.Effect<ReadonlyArray<ProfileTool>, GatewayStoreError>
-  /** Tools a live profile lacks join it, those it holds keep their decision; how many joined. */
+  /** Tools a live profile has not decided about join it; how many did. */
   addProfileTools(id: ProfileId, tools: ReadonlyArray<ProfileToolInput>): Effect.Effect<number, GatewayStoreError>
+  /** Keeps those of these tools the profile does not hold from ever joining it on their own. */
+  declineProfileTools(
+    id: ProfileId,
+    tools: ReadonlyArray<Pick<ProfileToolInput, "connection" | "tool">>
+  ): Effect.Effect<void, GatewayStoreError>
+  /** Gives the profile exactly these tools. Those it held before and are left out count as decided against. */
   replaceProfileTools(
     id: ProfileId,
     tools: ReadonlyArray<ProfileToolInput>
   ): Effect.Effect<ReadonlyArray<ProfileTool>, GatewayStoreError>
-  /** Every connection a tool of some profile that is not revoked names, each once. */
+  /** Every connection some profile that is not revoked has decided about a tool of, each once. */
   listProfileConnections(tenantId: TenantId): Effect.Effect<ReadonlyArray<ConnectionRef>, GatewayStoreError>
   /** The connections the profile has a tool on, each once, in the order its tools name them. */
   listHeldConnections(id: ProfileId): Effect.Effect<ReadonlyArray<ConnectionRef>, GatewayStoreError>
@@ -374,9 +380,34 @@ export const profileStore = (db: StoreQueries): ProfileStore => {
                   added.value ->> 4, added.value ->> 5
              FROM gateway_profile AS profile, json_each(?) AS added
             WHERE profile.id = ? AND profile.revoked_at IS NULL
+              AND NOT EXISTS (
+                SELECT 1 FROM gateway_profile_declined_tool AS declined
+                 WHERE declined.profile_id = profile.id
+                   AND declined.owner = added.value ->> 0 AND declined.subject IS added.value ->> 1
+                   AND declined.integration = added.value ->> 2 AND declined.connection_name = added.value ->> 3
+                   AND declined.tool = added.value ->> 4)
            ON CONFLICT DO NOTHING
            RETURNING tool`,
           [JSON.stringify(tools.map((tool) => [...connectionArgs(tool.connection), tool.tool, tool.decision])), id]
+        )
+      ),
+
+    declineProfileTools: (id, tools) =>
+      operation(
+        "declineProfileTools",
+        db.run(
+          `INSERT INTO gateway_profile_declined_tool
+             (profile_id, owner, subject, integration, connection_name, tool)
+           SELECT ?, known.value ->> 0, known.value ->> 1, known.value ->> 2, known.value ->> 3, known.value ->> 4
+             FROM json_each(?) AS known
+            WHERE NOT EXISTS (
+              SELECT 1 FROM gateway_profile_tool AS held
+               WHERE held.profile_id = ?
+                 AND held.owner = known.value ->> 0 AND held.subject IS known.value ->> 1
+                 AND held.integration = known.value ->> 2 AND held.connection_name = known.value ->> 3
+                 AND held.tool = known.value ->> 4)
+           ON CONFLICT DO NOTHING`,
+          [id, JSON.stringify(tools.map(({ connection, tool }) => [...connectionArgs(connection), tool])), id]
         )
       ),
 
@@ -385,8 +416,28 @@ export const profileStore = (db: StoreQueries): ProfileStore => {
         "replaceProfileTools",
         Effect.gen(function* () {
           yield* db.batch([
+            {
+              sql: `INSERT INTO gateway_profile_declined_tool
+                      (profile_id, owner, subject, integration, connection_name, tool)
+                    SELECT profile_id, owner, subject, integration, connection_name, tool
+                      FROM gateway_profile_tool WHERE profile_id = ?
+                    ON CONFLICT DO NOTHING`,
+              args: [id]
+            },
             { sql: "DELETE FROM gateway_profile_tool WHERE profile_id = ?", args: [id] },
-            ...profileToolStatements(id, tools)
+            ...profileToolStatements(id, tools),
+            {
+              sql: `DELETE FROM gateway_profile_declined_tool
+                     WHERE profile_id = ? AND EXISTS (
+                       SELECT 1 FROM gateway_profile_tool AS held
+                        WHERE held.profile_id = gateway_profile_declined_tool.profile_id
+                          AND held.owner = gateway_profile_declined_tool.owner
+                          AND held.subject IS gateway_profile_declined_tool.subject
+                          AND held.integration = gateway_profile_declined_tool.integration
+                          AND held.connection_name = gateway_profile_declined_tool.connection_name
+                          AND held.tool = gateway_profile_declined_tool.tool)`,
+              args: [id]
+            }
           ])
           return yield* listProfileTools(id)
         })
@@ -398,8 +449,12 @@ export const profileStore = (db: StoreQueries): ProfileStore => {
         Effect.map(
           db.all(
             ProfileConnectionRow,
-            `SELECT DISTINCT owner, subject, integration, connection_name FROM gateway_profile_tool
-              WHERE profile_id IN (SELECT id FROM gateway_profile WHERE tenant_id = ? AND revoked_at IS NULL)`,
+            `WITH live AS (SELECT id FROM gateway_profile WHERE tenant_id = ? AND revoked_at IS NULL)
+             SELECT owner, subject, integration, connection_name FROM gateway_profile_tool
+              WHERE profile_id IN (SELECT id FROM live)
+              UNION
+             SELECT owner, subject, integration, connection_name FROM gateway_profile_declined_tool
+              WHERE profile_id IN (SELECT id FROM live)`,
             [tenantId]
           ),
           (rows) => rows.map(connectionOf)
@@ -425,13 +480,13 @@ export const profileStore = (db: StoreQueries): ProfileStore => {
     removeProfileConnection: (tenantId, connection) =>
       operation(
         "removeProfileConnection",
-        db.changed(
-          `DELETE FROM gateway_profile_tool
-            WHERE owner = ? AND subject IS ? AND integration = ? AND connection_name = ?
-              AND profile_id IN (SELECT id FROM gateway_profile WHERE tenant_id = ? AND revoked_at IS NULL)
-            RETURNING profile_id`,
-          [...connectionArgs(connection), tenantId]
-        )
+        Effect.gen(function* () {
+          const named = `owner = ? AND subject IS ? AND integration = ? AND connection_name = ?
+              AND profile_id IN (SELECT id FROM gateway_profile WHERE tenant_id = ? AND revoked_at IS NULL)`
+          const args = [...connectionArgs(connection), tenantId]
+          yield* db.run(`DELETE FROM gateway_profile_declined_tool WHERE ${named}`, args)
+          return yield* db.changed(`DELETE FROM gateway_profile_tool WHERE ${named} RETURNING profile_id`, args)
+        })
       ),
 
     addApiKey: (input) =>

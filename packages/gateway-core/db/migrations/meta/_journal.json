@@ -232,6 +232,13 @@
       "when": 1798419425613,
       "tag": "0032_lean_whistler",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "6",
+      "when": 1798512642025,
+      "tag": "0033_friendly_molten_man",
+      "breakpoints": true
     }
   ]
 }

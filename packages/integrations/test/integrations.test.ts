@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Clock, Effect, Layer, Option } from "effect"
+import { Clock, Deferred, Effect, Fiber, Layer, Option } from "effect"
 import { TestClock } from "effect/testing"
 import type { EventTypeDescriptor, Json } from "@integragents/contracts"
 import { CatalogStore } from "../src/catalog/store.ts"
@@ -92,7 +92,8 @@ const stubMcp = (
       return Effect.succeed({
         kind: "complete",
         result: { content: [{ type: "text", text: `${tool} ran` }] },
-        declined: []
+        declined: [],
+        toolsChanged: false
       })
     }
   })
@@ -511,59 +512,61 @@ describe("tools", () => {
     }).pipe(Effect.provide(testIntegrations(shrinking)))
   })
 
-  it.effect(
-    "asks a server for its tools and event types again once its list goes stale, and names the connections that changed",
-    () => {
-      let grown = false
-      let listings = 0
-      const created: EventTypeDescriptor = {
-        name: "ticket.created",
-        description: "A ticket was opened",
-        delivery: ["poll"]
-      }
-      const closed: EventTypeDescriptor = { name: "ticket.closed", description: "", delivery: ["webhook", "poll"] }
-      const search = { name: "search_notes", description: "", annotations: { readOnlyHint: true } }
-      const archive = { name: "archive_note", description: "", annotations: { readOnlyHint: false } }
-      const growing = Layer.mock(McpClient)({
-        listTools: () =>
-          Effect.succeed({
-            era: "modern",
-            instructions: "",
-            ttlMs: Option.some(10 * 60 * 1000),
-            // The second listing's events/list failed: what the catalog holds stays.
-            eventTypes: grown
-              ? Option.some([created, closed, created])
-              : ++listings === 2
-                ? Option.none()
-                : Option.some([created]),
-            tools: grown ? [search, archive] : [search]
-          })
-      })
-      return Effect.gen(function* () {
-        const host = yield* Integrations
-        yield* install()
-        const eventNames = () =>
-          Effect.map(host.listEventTypes({ integration: notes }), (types) => types.map((type) => type.name))
-        expect(yield* host.refreshDueConnections()).toEqual([])
-        yield* TestClock.adjust("11 minutes")
-        expect(yield* host.refreshDueConnections()).toEqual([])
-        expect(yield* eventNames()).toEqual(["ticket.created"])
-        grown = true
-        yield* TestClock.adjust("11 minutes")
-        expect(yield* host.refreshDueConnections()).toEqual([{ owner: "org", integration: notes, name: primary }])
-        const tools = yield* host.toolSummaries({ integration: notes })
-        expect(tools.map((tool) => String(tool.name))).toEqual(["archive_note", "search_notes"])
-        expect(yield* eventNames()).toEqual(["ticket.closed", "ticket.created"])
-        const [closedType] = yield* host.listEventTypes({ integration: notes, connection: primary })
-        expect(closedType).toMatchObject({
-          owner: "org",
-          integration: notes,
-          connection: primary,
-          delivery: ["webhook", "poll"]
-        })
-      }).pipe(Effect.provide(testIntegrations(growing)))
+  it.effect("asks a server for its tools and event types again when its stale list is used, and not before", () => {
+    let grown = false
+    let listings = 0
+    const created: EventTypeDescriptor = {
+      name: "ticket.created",
+      description: "A ticket was opened",
+      delivery: ["poll"]
     }
-  )
+    const closed: EventTypeDescriptor = { name: "ticket.closed", description: "", delivery: ["webhook", "poll"] }
+    const search = { name: "search_notes", description: "", annotations: { readOnlyHint: true } }
+    const archive = { name: "archive_note", description: "", annotations: { readOnlyHint: false } }
+    const growing = Layer.mock(McpClient)({
+      listTools: () =>
+        Effect.succeed({
+          era: "modern",
+          instructions: "",
+          ttlMs: Option.some(10 * 60 * 1000),
+          // The second listing's events/list failed: what the catalog holds stays.
+          eventTypes: grown
+            ? Option.some([created, closed, created])
+            : ++listings === 2
+              ? Option.none()
+              : Option.some([created]),
+          tools: grown ? [search, archive] : [search]
+        })
+    })
+    return Effect.gen(function* () {
+      const host = yield* Integrations
+      yield* install()
+      const eventNames = () =>
+        Effect.map(host.listEventTypes({ integration: notes }), (types) => types.map((type) => type.name))
+      const refresh = host.refreshStaleTools([{ owner: "org", integration: notes, name: primary }], "3 seconds")
+      yield* TestClock.adjust("9 minutes")
+      yield* refresh
+      expect(listings).toBe(1)
+      yield* TestClock.adjust("1 day")
+      expect(listings).toBe(1)
+      yield* refresh
+      expect(listings).toBe(2)
+      expect(yield* eventNames()).toEqual(["ticket.created"])
+      grown = true
+      yield* TestClock.adjust("11 minutes")
+      yield* refresh
+      const tools = yield* host.toolSummaries({ integration: notes })
+      expect(tools.map((tool) => String(tool.name))).toEqual(["archive_note", "search_notes"])
+      expect(yield* eventNames()).toEqual(["ticket.closed", "ticket.created"])
+      const [closedType] = yield* host.listEventTypes({ integration: notes, connection: primary })
+      expect(closedType).toMatchObject({
+        owner: "org",
+        integration: notes,
+        connection: primary,
+        delivery: ["webhook", "poll"]
+      })
+    }).pipe(Effect.provide(testIntegrations(growing)))
+  })
 
   it.effect("names what a server offers instead when it dropped the tool a call asks for", () => {
     let renamed = false
@@ -580,6 +583,7 @@ describe("tools", () => {
         Effect.succeed({
           kind: "complete",
           declined: [],
+          toolsChanged: false,
           result: { isError: true, content: [{ type: "text", text: `Unknown tool: ${tool}` }] }
         })
     })
@@ -595,9 +599,113 @@ describe("tools", () => {
       })
       renamed = true
       expect(yield* search).toMatchObject(gone)
-      yield* host.refreshDueConnections()
+      yield* host.refreshStaleTools([{ owner: "org", integration: notes, name: primary }], "3 seconds")
+      expect((yield* host.toolSummaries({ integration: notes })).map((tool) => String(tool.name))).toEqual([
+        "SearchNotes"
+      ])
       expect(yield* search).toMatchObject(gone)
     }).pipe(Effect.provide(testIntegrations(renaming)))
+  })
+
+  it.effect("asks a slow server once however many use its stale list, and none of them waits past their patience", () =>
+    Effect.gen(function* () {
+      const answer = yield* Deferred.make<void>()
+      let listings = 0
+      const slow = Layer.effect(
+        McpClient,
+        Effect.map(Effect.service(McpClient).pipe(Effect.provide(stubMcp())), (stub) => ({
+          ...stub,
+          listTools: (server: McpServer, credential: Option.Option<McpCredential>) =>
+            ++listings === 1
+              ? stub.listTools(server, credential)
+              : Effect.andThen(
+                  Deferred.await(answer),
+                  Effect.map(stub.listTools(server, credential), (listing) => ({
+                    ...listing,
+                    tools: listing.tools.slice(0, 1)
+                  }))
+                )
+        }))
+      )
+      yield* Effect.gen(function* () {
+        const host = yield* Integrations
+        yield* install()
+        const names = Effect.map(host.toolSummaries({ integration: notes }), (tools) =>
+          tools.map((tool) => String(tool.name))
+        )
+        yield* TestClock.adjust("11 minutes")
+        const use = host.refreshStaleTools([{ owner: "org", integration: notes, name: primary }], "3 seconds")
+        const waiting = yield* Effect.forkChild(Effect.all([use, use, use], { concurrency: "unbounded" }))
+        // Each of them reads the catalog before it starts to wait, so the clock moves until all have waited.
+        yield* Effect.repeat(
+          Effect.andThen(TestClock.withLive(Effect.sleep("5 millis")), TestClock.adjust("3 seconds")),
+          { until: () => waiting.pollUnsafe() !== undefined }
+        )
+        yield* Fiber.join(waiting)
+        expect(yield* names).toEqual(["search_notes", "write_note"])
+
+        yield* Deferred.succeed(answer, undefined)
+        yield* use
+        expect(yield* names).toEqual(["search_notes"])
+        expect(listings).toBe(2)
+      }).pipe(Effect.provide(testIntegrations(slow)))
+    })
+  )
+
+  it.effect("keeps the tools it has when a server fails, and leaves it alone for a while", () => {
+    let listings = 0
+    const failing = Layer.effect(
+      McpClient,
+      Effect.map(Effect.service(McpClient).pipe(Effect.provide(stubMcp())), (stub) => ({
+        ...stub,
+        listTools: (server: McpServer, credential: Option.Option<McpCredential>) =>
+          ++listings === 1
+            ? stub.listTools(server, credential)
+            : Effect.fail(new McpError({ endpoint: server.endpoint, reason: "unavailable", detail: "503" }))
+      }))
+    )
+    return Effect.gen(function* () {
+      const host = yield* Integrations
+      yield* install()
+      const use = host.refreshStaleTools([{ owner: "org", integration: notes, name: primary }], "3 seconds")
+      yield* TestClock.adjust("11 minutes")
+      yield* use
+      yield* use
+      expect(listings).toBe(2)
+      expect(yield* host.toolSummaries({ integration: notes })).toHaveLength(2)
+      yield* TestClock.adjust("6 minutes")
+      yield* use
+      expect(listings).toBe(3)
+    }).pipe(Effect.provide(testIntegrations(failing)))
+  })
+
+  it.effect("lists a server's tools again at once when it says during a call that they changed", () => {
+    let unlocked = false
+    const dynamic = Layer.mock(McpClient)({
+      listTools: () =>
+        Effect.succeed({
+          era: "legacy",
+          instructions: "",
+          ttlMs: Option.none(),
+          eventTypes: Option.none(),
+          tools: ["unlock", ...(unlocked ? ["write_note"] : [])].map((name) => ({ name, description: "" }))
+        }),
+      callTool: () =>
+        Effect.sync(() => {
+          unlocked = true
+          return { kind: "complete", result: { content: [] }, declined: [], toolsChanged: true }
+        })
+    })
+    return Effect.gen(function* () {
+      const host = yield* Integrations
+      yield* install()
+      yield* host.execute(ToolAddress.make("tools.notes.org.primary.unlock"), {})
+      yield* host.refreshStaleTools([{ owner: "org", integration: notes, name: primary }], "3 seconds")
+      expect((yield* host.toolSummaries({ integration: notes })).map((tool) => String(tool.name))).toEqual([
+        "unlock",
+        "write_note"
+      ])
+    }).pipe(Effect.provide(testIntegrations(dynamic)))
   })
 
   it.effect("addresses every tool a connection exposes", () =>
@@ -810,7 +918,8 @@ describe("tools", () => {
         Effect.succeed({
           kind: "complete",
           result: { content: [{ type: "text", text: "the notebook is locked" }], isError: true },
-          declined: ["Unlock code?"]
+          declined: ["Unlock code?"],
+          toolsChanged: false
         })
     })
     return Effect.gen(function* () {

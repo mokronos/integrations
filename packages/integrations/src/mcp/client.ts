@@ -41,7 +41,7 @@ import type {
 import { listEventTypes, pollEvents, subscribeEvents, unsubscribeEvents, wireMeta } from "./events.ts"
 import { probeServer } from "./discovery.ts"
 import { asMcpError, sessionPool } from "./session.ts"
-import type { McpCredential, McpServer, SessionFailure } from "./session.ts"
+import type { McpCredential, McpServer, Session, SessionFailure } from "./session.ts"
 
 export type { McpCredential, McpServer } from "./session.ts"
 
@@ -153,9 +153,13 @@ const callWithHeaders = async (
 }
 
 /** A tool call's outcome: its result, or a round of input it needs first (MCP 2026-07-28 `input_required`). */
-export type McpCallResult =
+export type McpCallResult = {
+  /** The server said its tool list is no longer what it was. */
+  readonly toolsChanged: boolean
+} & (
   | { readonly kind: "complete"; readonly result: Json; readonly declined: ReadonlyArray<string> }
   | { readonly kind: "input-required"; readonly round: InputRound }
+)
 
 const InputRequiredResult = Schema.Struct({
   resultType: Schema.Literal("input_required"),
@@ -164,11 +168,17 @@ const InputRequiredResult = Schema.Struct({
 })
 const decodeInputRequiredResult = Schema.decodeUnknownOption(InputRequiredResult)
 
-const callResultOf = (result: Json, declined: ReadonlyArray<string>): McpCallResult =>
+const callResultOf = (result: Json, session: Session): McpCallResult =>
   Option.match(decodeInputRequiredResult(result), {
-    onNone: (): McpCallResult => ({ kind: "complete", result, declined: [...declined] }),
+    onNone: (): McpCallResult => ({
+      kind: "complete",
+      result,
+      declined: [...session.declined],
+      toolsChanged: session.toolsChanged()
+    }),
     onSome: (asked): McpCallResult => ({
       kind: "input-required",
+      toolsChanged: session.toolsChanged(),
       round: { inputRequests: asked.inputRequests ?? {}, ...whenPresent("requestState", asked.requestState) }
     })
   })
@@ -325,6 +335,8 @@ export class McpClient extends Context.Service<
               const tools = yield* decodeTools(listed.tools).pipe(
                 Effect.mapError(unreadable(server.endpoint, "tools/list returned an unreadable tool"))
               )
+              // The list just read is newer than any change the server announced before it.
+              session.toolsChanged()
               const eventTypes = yield* listEventTypes(session, server.endpoint).pipe(
                 Effect.map(Option.some),
                 Effect.catch((failure) =>
@@ -484,7 +496,7 @@ export class McpClient extends Context.Service<
                       Effect.mapError(unreadable(server.endpoint, `tools/call ${tool.name} returned a non-JSON result`))
                     )
                   ),
-                  Effect.map((result) => callResultOf(result, session.declined))
+                  Effect.map((result) => callResultOf(result, session))
                 )
             )
           )

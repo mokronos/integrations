@@ -76,7 +76,8 @@ describe("input a 2025-era server asks for mid-call", () => {
         expect(called).toEqual({
           kind: "complete",
           result: { content: [{ type: "text", text: "No name was given" }], isError: true },
-          declined: ["Your name?"]
+          declined: ["Your name?"],
+          toolsChanged: false
         })
       })
     ).pipe(Effect.provide(services))

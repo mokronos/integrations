@@ -17,7 +17,7 @@ describe("a profile's settings", () => {
       }
     })
     const { update } = renderDashboard(createElement(ProfileSettings, { profile }))
-    fireEvent.click(await screen.findByText("Also take services connected elsewhere"))
+    fireEvent.click(await screen.findByText("Take new tools automatically"))
 
     update(createElement(ProfileSettings, { profile: { ...profile, approvalGroupWindowMinutes: 60 } }))
     expect(screen.getByLabelText<HTMLInputElement>(/Group calls/).value).toBe("60")

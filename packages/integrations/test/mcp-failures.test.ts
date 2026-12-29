@@ -178,7 +178,8 @@ describe("MCP upstream failures", () => {
       expect(yield* callTool(endpoint)).toEqual({
         kind: "complete",
         result: { content: [{ type: "text", text: "currency must be one of: usd, eur" }], isError: true },
-        declined: []
+        declined: [],
+        toolsChanged: false
       })
     }).pipe(Effect.provide(services))
   )
@@ -192,7 +193,8 @@ describe("MCP upstream failures", () => {
       expect(yield* callTool(endpoint)).toEqual({
         kind: "complete",
         result: { content: [{ type: "text", text: "stripe_context is required" }], isError: true },
-        declined: []
+        declined: [],
+        toolsChanged: false
       })
     }).pipe(Effect.provide(services))
   )
@@ -208,7 +210,8 @@ describe("MCP upstream failures", () => {
       expect(yield* callTool(fixture.endpoint)).toEqual({
         kind: "complete",
         result: { content: [{ type: "text", text: "paid" }] },
-        declined: []
+        declined: [],
+        toolsChanged: false
       })
       expect(fixture.toolCalls()).toBe(1)
     }).pipe(Effect.provide(services))
@@ -245,6 +248,35 @@ describe("MCP upstream failures", () => {
       running.forget()
       expect(yield* call("alice")).toContain("alice")
       expect(running.opened).toHaveLength(3)
+    }).pipe(Effect.provide(services), Effect.scoped)
+  )
+
+  it.live("hears a server say during a call that its tools changed, once", () =>
+    Effect.gen(function* () {
+      let calls = 0
+      const fixture = yield* serve((request, body) => {
+        if (request.method !== "POST" || Option.isNone(body)) return new Response(null, { status: 405 })
+        const { id, method } = body.value
+        if (method === "initialize") {
+          const result = {
+            protocolVersion: "2025-06-18",
+            capabilities: { tools: { listChanged: true } },
+            serverInfo: { name: "Dynamic", version: "1" }
+          }
+          return Response.json({ jsonrpc: "2.0", id, result })
+        }
+        if (method !== "tools/call") return new Response(null, { status: 202 })
+        const answers = [
+          ...(++calls === 1 ? [{ jsonrpc: "2.0", method: "notifications/tools/list_changed" }] : []),
+          { jsonrpc: "2.0", id, result: { content: [] } }
+        ]
+        return new Response(answers.map((answer) => `event: message\ndata: ${JSON.stringify(answer)}\n\n`).join(""), {
+          headers: { "content-type": "text/event-stream" }
+        })
+      })
+      const mcp = yield* McpClient
+      const call = mcp.callTool({ endpoint: fixture.endpoint, era: Option.some("legacy") }, Option.none(), tool, {})
+      expect([(yield* call).toolsChanged, (yield* call).toolsChanged]).toEqual([true, false])
     }).pipe(Effect.provide(services), Effect.scoped)
   )
 

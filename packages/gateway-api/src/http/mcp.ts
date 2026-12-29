@@ -51,7 +51,9 @@ import {
   keyOrigin,
   listEffectiveTools,
   oauthOrigin,
-  reachableBy
+  reachableBy,
+  refreshProfileTools,
+  toolListPatience
 } from "@integragents/gateway-core"
 import type { ApiKey, EffectiveTool, GatewayStore, Interaction, OAuthActor } from "@integragents/gateway-core"
 import { Cause, Context, Effect, Fiber, Layer, ManagedRuntime, Option, Result, Schema, Stream } from "effect"
@@ -533,7 +535,8 @@ const calledTool = Effect.fnUntraced(function* ({ profile, subject }: Reach, nam
         integrations,
         subject,
         alias,
-        tool: ToolName.make(name.slice(prefix.length))
+        tool: ToolName.make(name.slice(prefix.length)),
+        gone: true
       })
     )
   })
@@ -545,6 +548,9 @@ const askedTools = Effect.fnUntraced(function* (reach: Reach, tools: Asked["tool
   if (tools !== "all") return yield* calledTool(reach, tools.called)
   const store = yield* GatewayStoreService
   const integrations = yield* Integrations
+  yield* capture(
+    refreshProfileTools(store, integrations, reach.profile.id, { subject: reach.subject, patience: toolListPatience })
+  )
   const [listed, accounts] = yield* Effect.all(
     [
       capture(listEffectiveTools(store, reach.profile.id, { schemas: true, integrations, subject: reach.subject })),

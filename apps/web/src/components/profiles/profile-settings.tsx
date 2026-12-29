@@ -200,8 +200,8 @@ function SettingsForm({
             onChange={(checked) => setCapability("provision_connections", checked)}
           />
           <Toggle
-            label="Also take services connected elsewhere"
-            description="Turns on what you or another profile connects later, with the same defaults."
+            label="Take new tools automatically"
+            description="Turns on the tools of services you or another profile connects later, and those a connected service adds, with the same defaults. A tool you turned off stays off."
             checked={includeNewTools}
             disabled={disabled}
             onChange={(checked) => edit({ includeNewTools: checked })}

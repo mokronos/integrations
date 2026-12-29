@@ -100,7 +100,7 @@ describe("catalog drift", () => {
     }).pipe(Effect.provide(testServices))
   )
 
-  it.effect("surfaces new tools, which profiles otherwise leave invisible", () =>
+  it.effect("surfaces new tools", () =>
     Effect.gen(function* () {
       const gateway = yield* store
       const first = yield* refreshIntegrationSnapshot(

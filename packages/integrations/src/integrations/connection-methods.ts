@@ -1,4 +1,4 @@
-import { Clock, Duration, Effect, Option } from "effect"
+import { Clock, Duration, Effect, Fiber, FiberMap, Option } from "effect"
 import { connectionAddress, InvalidInput, OAuthReconnectRequired, whenPresent } from "@integragents/contracts"
 import type {
   ConnectionName,
@@ -12,7 +12,6 @@ import { captureMcpTools, captureOpenApiTools } from "../catalog/capture.ts"
 import { AuthTemplateSlug, gatewayOAuthClientSlug } from "../catalog/ids.ts"
 import { CatalogStore } from "../catalog/store.ts"
 import type { ConnectionRecord, ConnectionReference, IntegrationRecord } from "../catalog/store.ts"
-import type { Tool as IntegrationTool } from "../tool.ts"
 import { fromOAuthError } from "../errors.ts"
 import type { OAuthError, StorageError } from "../errors.ts"
 import { McpClient } from "../mcp/client.ts"
@@ -22,6 +21,7 @@ import type { ResolvedCredential } from "../openapi/invoke.ts"
 import { connectionCredentialKey, CredentialStore } from "../storage/credentials.ts"
 import { mcpCredential, requireMcpServer } from "./access.ts"
 import type { ConnectionAccess } from "./access.ts"
+import type { ToolLists } from "./tool-lists.ts"
 import { toConnection, toTool } from "./views.ts"
 
 export interface CreateConnectionOptions {
@@ -33,24 +33,20 @@ export interface CreateConnectionOptions {
   readonly values?: Readonly<Record<string, string>>
 }
 
-/**
- * How long a server's tool list is kept before it is asked again: what the
- * server said, within bounds that neither hammer it nor let a change sit for
- * days. A 2025-era server says nothing and is asked a few times a day.
- */
+/** How long a tool list is used before the next use asks for it again, when its server does not say. */
+const unstatedFreshness = Duration.minutes(10)
+
+/** What the server said, within bounds: many agents may list in the same minute, and no list is trusted for days. */
 const toolListFreshness = (ttlMs: Option.Option<number>): number =>
-  Option.match(ttlMs, {
-    onNone: () => Duration.toMillis(Duration.hours(6)),
-    onSome: (said) =>
-      Math.min(Math.max(said, Duration.toMillis(Duration.minutes(5))), Duration.toMillis(Duration.hours(24)))
-  })
+  Duration.toMillis(
+    Duration.clamp(Option.match(ttlMs, { onNone: () => unstatedFreshness, onSome: (said) => Duration.millis(said) }), {
+      minimum: Duration.minutes(1),
+      maximum: Duration.hours(24)
+    })
+  )
 
-/** A server that could not be asked for its tools is asked again after this. */
-const refreshRetry = Duration.hours(1)
-
-/** What a connection's tools are, apart from when they were captured, comparable as one string. */
-const toolListing = (tools: ReadonlyArray<IntegrationTool>): string =>
-  JSON.stringify(tools.map((tool) => ({ ...tool, capturedAt: 0 })))
+/** A server that could not be asked for its tools is left alone for this long. */
+const refreshRetry = Duration.minutes(5)
 
 /** What a connection's server listed as event types, once per name, as the catalog keeps them. */
 const catalogEventTypes = (
@@ -72,13 +68,14 @@ const catalogEventTypes = (
   return [...byName.values()]
 }
 
-export const connectionMethods = (access: ConnectionAccess) =>
+export const connectionMethods = (access: ConnectionAccess, toolLists: ToolLists) =>
   Effect.gen(function* () {
     const store = yield* CatalogStore
     const credentials = yield* CredentialStore
     const mcp = yield* McpClient
     const oauth = yield* OAuthFlows
     const specs = yield* SpecCache
+    const refreshes = yield* FiberMap.make<string, void>()
     const { requireIntegration, requireConnection, resolveCredential } = access
 
     const listMcpTools = Effect.fn("Integrations.listMcpTools")(function* (
@@ -108,14 +105,14 @@ export const connectionMethods = (access: ConnectionAccess) =>
       const reference = { owner: connection.owner, integration: integration.slug, name: connection.name }
       if (integration.kind !== "mcp") {
         const tools = yield* captureOpenApiTools(target, yield* specs.load(integration), capturedAt)
-        return { tools, store: store.replaceTools(reference, tools) }
+        return { tools, store: toolLists.replace(reference, tools) }
       }
       const listing = yield* listMcpTools(integration, credential)
       const tools = yield* captureMcpTools(target, listing.tools, capturedAt)
       return {
         tools,
         store: Effect.gen(function* () {
-          yield* store.replaceTools(reference, tools)
+          yield* toolLists.replace(reference, tools)
           if (Option.isSome(listing.eventTypes)) {
             yield* store.replaceEventTypes(
               reference,
@@ -144,7 +141,7 @@ export const connectionMethods = (access: ConnectionAccess) =>
                     spec,
                     capturedAt
                   ),
-                  (captured) => store.replaceTools(connection, captured)
+                  (captured) => toolLists.replace(connection, captured)
                 ),
               { discard: true }
             )
@@ -221,29 +218,35 @@ export const connectionMethods = (access: ConnectionAccess) =>
       return captured.tools.map(toTool)
     })
 
-    const refreshDueConnections = Effect.fn("Integrations.refreshDueConnections")(function* () {
-      const now = yield* Clock.currentTimeMillis
-      // Asked every minute, so the look itself is no span.
-      const due = yield* store.connectionsDueForRefresh(now).pipe(Effect.withTracerEnabled(false))
-      const outcomes = yield* Effect.forEach(
-        due,
-        (reference) =>
+    const refreshStale = Effect.fn("Integrations.refreshStaleConnection")(
+      function* (reference: ConnectionReference) {
+        yield* refreshConnection(reference)
+      },
+      (refreshed, reference) =>
+        Effect.catch(refreshed, (failure) =>
           Effect.gen(function* () {
-            const filter = { integration: reference.integration, owner: reference.owner, connection: reference.name }
-            const before = toolListing(yield* store.listTools(filter))
-            const refreshed = yield* Effect.result(refreshConnection(reference))
-            if (refreshed._tag === "Success") {
-              return toolListing(yield* store.listTools(filter)) === before ? [] : [reference]
-            }
-            yield* Effect.logWarning("A connection's tool list could not be refreshed", refreshed.failure).pipe(
+            yield* Effect.logWarning("A connection's tool list could not be refreshed", failure).pipe(
               Effect.annotateLogs({ integration: reference.integration, connection: reference.name })
             )
+            const now = yield* Clock.currentTimeMillis
             yield* store.scheduleToolRefresh(reference, now + Duration.toMillis(refreshRetry))
-            return []
-          }),
-        { concurrency: 4 }
-      )
-      return outcomes.flat()
+          }).pipe(Effect.catch((unsaved) => Effect.logWarning("A tool list's retry could not be scheduled", unsaved)))
+        )
+    )
+
+    const refreshStaleTools = Effect.fn("Integrations.refreshStaleTools")(function* (
+      references: ReadonlyArray<ConnectionReference>,
+      patience: Duration.Input = Duration.zero
+    ) {
+      const stale = yield* store.connectionsDueForRefresh(references, yield* Clock.currentTimeMillis)
+      const running = yield* Effect.forEach(stale, (reference) => {
+        const key = connectionAddress({ ...reference, connection: reference.name })
+        return Effect.andThen(
+          FiberMap.run(refreshes, key, refreshStale(reference), { onlyIfMissing: true }),
+          FiberMap.get(refreshes, key)
+        )
+      })
+      yield* Fiber.awaitAll(running.flatMap(Option.toArray)).pipe(Effect.timeoutOption(patience))
     })
 
     const removeConnection = Effect.fn("Integrations.removeConnection")(function* (reference: ConnectionReference) {
@@ -252,7 +255,7 @@ export const connectionMethods = (access: ConnectionAccess) =>
         integration: reference.integration,
         connection: reference.name
       })
-      yield* store.removeConnection(reference)
+      yield* toolLists.removeConnection(reference)
       yield* credentials.remove(connectionCredentialKey(address))
     })
 
@@ -311,7 +314,7 @@ export const connectionMethods = (access: ConnectionAccess) =>
       }),
       removeConnection,
       refreshConnection,
-      refreshDueConnections,
+      refreshStaleTools,
       recompileOpenApiTools
     }
   })

@@ -10,6 +10,7 @@ import {
   IntegrationSlug,
   ToolName,
   SubjectId,
+  applyToolsChange,
   defaultTenantId,
   includeConnectionTools,
   listEffectiveTools,
@@ -113,6 +114,14 @@ const connect = (
     requestedBy
   })
 
+/** `mail/primary` listed what `mailAndCalendar` says and now lists `tools`. */
+const relist = (store: GatewayStore, ...tools: ReadonlyArray<ReturnType<typeof summary>>) =>
+  applyToolsChange(store, {
+    connection: connection("mail", "primary"),
+    before: [ToolName.make("readEmail"), ToolName.make("sendEmail")],
+    after: tools
+  })
+
 const decisions = (store: GatewayStore, profileId: Parameters<GatewayStore["listProfileTools"]>[0]) =>
   Effect.map(store.listProfileTools(profileId), (tools) =>
     tools.map((row) => `${row.connection.integration}.${row.tool}=${row.decision}`).sort()
@@ -163,6 +172,97 @@ describe("profiles", () => {
           "mail.readEmail=require_approval"
         ])
       }).pipe(Effect.provide(testServices))
+  )
+
+  it.effect("a tool a service adds joins the profiles that take new tools and hold it, and only those", () =>
+    Effect.gen(function* () {
+      const gateway = yield* store
+      const readEmail = {
+        connection: connection("mail", "primary"),
+        tool: ToolName.make("readEmail"),
+        decision: "require_approval" as const
+      }
+      const taking = yield* createProfile(gateway, "taking", { includeNewTools: true, tools: [readEmail] })
+      const fixed = yield* createProfile(gateway, "fixed", { tools: [readEmail] })
+      const without = yield* createProfile(gateway, "without", { includeNewTools: true })
+
+      yield* relist(
+        gateway,
+        summary("mail", "primary", "readEmail", "allow"),
+        summary("mail", "primary", "sendEmail", "require_approval"),
+        summary("mail", "primary", "searchEmail", "allow"),
+        summary("mail", "primary", "deleteEmail", "require_approval")
+      )
+
+      expect(yield* decisions(gateway, taking.id)).toEqual([
+        "mail.deleteEmail=require_approval",
+        "mail.readEmail=require_approval",
+        "mail.searchEmail=allow"
+      ])
+      expect(yield* decisions(gateway, fixed.id)).toEqual(["mail.readEmail=require_approval"])
+      expect(yield* decisions(gateway, without.id)).toEqual([])
+    }).pipe(Effect.provide(testServices))
+  )
+
+  it.effect("a tool turned off stays off when its service drops it and brings it back", () =>
+    Effect.gen(function* () {
+      const gateway = yield* store
+      const profile = yield* createProfile(gateway, "agent", { includeNewTools: true })
+      yield* connect(gateway, "mail", "primary")
+      const readEmail = {
+        connection: connection("mail", "primary"),
+        tool: ToolName.make("readEmail"),
+        decision: "allow" as const
+      }
+      yield* gateway.replaceProfileTools(profile.id, [readEmail])
+      const read = summary("mail", "primary", "readEmail", "allow")
+      const send = summary("mail", "primary", "sendEmail", "require_approval")
+
+      yield* relist(gateway, read)
+      yield* applyToolsChange(gateway, {
+        connection: connection("mail", "primary"),
+        before: [ToolName.make("readEmail")],
+        after: [read, send]
+      })
+      expect(yield* decisions(gateway, profile.id)).toEqual(["mail.readEmail=allow"])
+
+      const sendEmail = { ...readEmail, tool: ToolName.make("sendEmail") }
+      yield* gateway.replaceProfileTools(profile.id, [readEmail, sendEmail])
+      yield* gateway.removeProfileConnection(defaultTenantId, connection("mail", "primary"))
+      yield* connect(gateway, "mail", "primary")
+      expect(yield* decisions(gateway, profile.id)).toEqual(["mail.readEmail=allow", "mail.sendEmail=require_approval"])
+    }).pipe(Effect.provide(testServices))
+  )
+
+  it.effect("an account connected again brings what its service added meanwhile, not what was left out before", () =>
+    Effect.gen(function* () {
+      const gateway = yield* store
+      const own = { ...connection("mail", "own"), owner: "user" as const }
+      const mine = (tool: string) => ({ ...summary("mail", "own", tool, "allow"), owner: "user:ada" as const })
+      const profile = yield* createProfile(gateway, "agent", {
+        includeNewTools: true,
+        tools: [{ connection: own, tool: ToolName.make("readEmail"), decision: "require_approval" }]
+      })
+      yield* applyToolsChange(gateway, {
+        connection: { owner: "user:ada", integration: own.integration, name: own.name },
+        before: [ToolName.make("readEmail"), ToolName.make("sendEmail")],
+        after: []
+      })
+
+      yield* includeConnectionTools({
+        store: gateway,
+        integrations: catalog([mine("readEmail"), mine("sendEmail"), mine("searchEmail")]),
+        tenantId: defaultTenantId,
+        owner: "user:ada",
+        integration: own.integration,
+        connection: own.name
+      })
+
+      expect(yield* decisions(gateway, profile.id)).toEqual([
+        "mail.readEmail=require_approval",
+        "mail.searchEmail=allow"
+      ])
+    }).pipe(Effect.provide(testServices))
   )
 
   it.effect("tools taken out of a profile while a service connects stay out, however the two interleave", () =>
@@ -384,9 +484,10 @@ describe("profiles", () => {
 
       expect(hints).toEqual([
         { tool: "archive", readOnly: false, destructive: true, idempotent: true },
-        { tool: "readEmail", readOnly: true, destructive: false, idempotent: true },
-        { tool: "vanished", readOnly: undefined, destructive: undefined, idempotent: undefined }
+        { tool: "readEmail", readOnly: true, destructive: false, idempotent: true }
       ])
+      const withGone = yield* listEffectiveTools(gateway, profile.id, { integrations: host, gone: true })
+      expect(withGone.map((tool) => String(tool.tool))).toEqual(["archive", "readEmail", "vanished"])
     }).pipe(Effect.provide(testServices))
   )
 

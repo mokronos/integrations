@@ -1,5 +1,5 @@
 import { Context, Effect, Layer } from "effect"
-import type { Option } from "effect"
+import type { Duration, Option } from "effect"
 import type {
   Connection,
   ConnectionOwner,
@@ -27,7 +27,7 @@ import type { AuthTemplateSlug } from "./catalog/ids.ts"
 import { CatalogStore } from "./catalog/store.ts"
 import type { ConnectionReference, ToolFilter } from "./catalog/store.ts"
 import type { StorageError } from "./errors.ts"
-import type { NotFound } from "@integragents/contracts"
+import type { NotFound, ToolGone } from "@integragents/contracts"
 import type { HostIntegrationDefinition, ToolCallContext } from "./host-tools.ts"
 import { BlobStore } from "./storage/blobs.ts"
 import { McpClient } from "./mcp/client.ts"
@@ -41,6 +41,7 @@ import { connectionMethods } from "./integrations/connection-methods.ts"
 import type { CreateConnectionOptions } from "./integrations/connection-methods.ts"
 import { integrationMethods } from "./integrations/integration-methods.ts"
 import type { AddMcpOptions, AddOpenApiOptions } from "./integrations/integration-methods.ts"
+import { toolLists } from "./integrations/tool-lists.ts"
 import { toolMethods } from "./integrations/tool-methods.ts"
 import { resourceMethods } from "./integrations/resource-methods.ts"
 import { eventMethods } from "./integrations/event-methods.ts"
@@ -62,8 +63,14 @@ export class Integrations extends Context.Service<
       readonly owner?: ConnectionOwner
     }) => Effect.Effect<ReadonlyArray<Connection>, StorageError>
     readonly removeConnection: (reference: ConnectionReference) => Effect.Effect<void, StorageError>
-    /** Asks every MCP connection whose tool list is due for it again; answers those whose tools changed. */
-    readonly refreshDueConnections: () => Effect.Effect<ReadonlyArray<ConnectionReference>, StorageError>
+    /**
+     * Asks the MCP servers behind those of these connections whose tool list went stale for it again, and waits up to
+     * `patience`, not at all when absent. A server that takes longer, or fails, leaves the stored list in use.
+     */
+    readonly refreshStaleTools: (
+      references: ReadonlyArray<ConnectionReference>,
+      patience?: Duration.Input
+    ) => Effect.Effect<void, StorageError>
     readonly refreshConnection: (
       reference: ConnectionReference
     ) => Effect.Effect<ReadonlyArray<Tool>, IntegrationFailure>
@@ -133,7 +140,7 @@ export class Integrations extends Context.Service<
     /** The organisation's tools, and one copy of each tool that several people's connections of one name hold. */
     readonly offeredToolSummaries: () => Effect.Effect<ReadonlyArray<ToolSummary>, StorageError>
     readonly listTools: (filter?: ToolFilter) => Effect.Effect<ReadonlyArray<Tool>, StorageError>
-    readonly describeTool: (target: ToolAddress | ToolTarget) => Effect.Effect<Tool, StorageError | NotFound>
+    readonly describeTool: (target: ToolAddress | ToolTarget) => Effect.Effect<Tool, StorageError | NotFound | ToolGone>
     /** Those of these tools the catalog holds. */
     readonly describeTools: (addresses: ReadonlyArray<ToolAddress>) => Effect.Effect<ReadonlyArray<Tool>, StorageError>
     /**
@@ -156,9 +163,10 @@ export class Integrations extends Context.Service<
     Integrations,
     Effect.gen(function* () {
       const access = yield* connectionAccess
-      const connections = yield* connectionMethods(access)
-      const integrations = yield* integrationMethods(connections.removeConnection)
-      const tools = yield* toolMethods(access)
+      const lists = yield* toolLists
+      const connections = yield* connectionMethods(access, lists)
+      const integrations = yield* integrationMethods(connections.removeConnection, lists)
+      const tools = yield* toolMethods(access, connections.refreshStaleTools)
       const resources = yield* resourceMethods(access)
       const events = yield* eventMethods(access)
       return { ...integrations, ...connections, ...tools, ...resources, ...events }

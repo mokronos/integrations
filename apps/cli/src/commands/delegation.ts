@@ -47,7 +47,9 @@ export const profileCommand = Command.make(
     ),
     includeNewTools: Flag.Boolean("include-new-tools").pipe(
       Flag.withDefault(false),
-      Flag.withDescription("Enable the tools of services connected later, with their default decision")
+      Flag.withDescription(
+        "Enable the tools of services connected later, and those connected services add, with their default decision"
+      )
     ),
     provision: Flag.Boolean("provision").pipe(
       Flag.withDefault(false),

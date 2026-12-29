@@ -23,8 +23,9 @@ import type {
   ToolReply
 } from "@integragents/contracts"
 import { CatalogStore } from "../catalog/store.ts"
-import type { ConnectionRecord, IntegrationRecord, ToolFilter } from "../catalog/store.ts"
+import type { ConnectionRecord, ConnectionReference, IntegrationRecord, ToolFilter } from "../catalog/store.ts"
 import { InvocationError } from "../errors.ts"
+import type { StorageError } from "../errors.ts"
 import { HostToolError, HostTools } from "../host-tools.ts"
 import type { ToolCallContext } from "../host-tools.ts"
 import { McpClient } from "../mcp/client.ts"
@@ -161,7 +162,10 @@ const asCallFailure =
     }
   }
 
-export const toolMethods = (access: ConnectionAccess) =>
+export const toolMethods = (
+  access: ConnectionAccess,
+  refreshStaleTools: (references: ReadonlyArray<ConnectionReference>) => Effect.Effect<void, StorageError>
+) =>
   Effect.gen(function* () {
     const store = yield* CatalogStore
     const mcp = yield* McpClient
@@ -201,13 +205,6 @@ export const toolMethods = (access: ConnectionAccess) =>
       return yield* new NotFound({ resource: "tool", id: `${target.integration}/${target.name}` })
     })
 
-    const describeTool = Effect.fn("Integrations.describeTool")(function* (target: ToolAddress | ToolTarget) {
-      const address = Predicate.isString(target) ? target : yield* addressOf(target)
-      const found = yield* store.findTool(address)
-      if (Option.isNone(found)) return yield* new NotFound({ resource: "tool", id: address })
-      return toTool(found.value)
-    })
-
     /** Why the catalog has no such tool: the connection's server dropped it, or there never was one. */
     const missingTool = Effect.fn("Integrations.missingTool")(function* (address: ToolAddress) {
       const parsed = Option.getOrUndefined(parseToolAddress(address))
@@ -219,6 +216,13 @@ export const toolMethods = (access: ConnectionAccess) =>
             tool: parsed.tool,
             offered: siblings.map((sibling) => sibling.name)
           })
+    })
+
+    const describeTool = Effect.fn("Integrations.describeTool")(function* (target: ToolAddress | ToolTarget) {
+      const address = Predicate.isString(target) ? target : yield* addressOf(target)
+      const found = yield* store.findTool(address)
+      if (Option.isNone(found)) return yield* Effect.flatMap(missingTool(address), Effect.fail)
+      return toTool(found.value)
     })
 
     /** Servers word an unknown tool as they like, so a refusal naming the tool is checked against their list. */
@@ -287,7 +291,8 @@ export const toolMethods = (access: ConnectionAccess) =>
                 input,
                 answer
               )
-              if (called.kind === "input-required") return called
+              if (called.toolsChanged) yield* store.scheduleToolRefresh(connection, yield* Clock.currentTimeMillis)
+              if (called.kind === "input-required") return { kind: called.kind, round: called.round }
               const normalized = yield* normalizeToolResult(tool.name, called.result).pipe(
                 Effect.provideService(BlobStore, blobs),
                 Effect.mapError((failed) =>
@@ -322,7 +327,10 @@ export const toolMethods = (access: ConnectionAccess) =>
             return { kind: "complete", result, attachments: [] }
           })
 
-        return yield* withCredential(integration, connection, run)
+        const running = withCredential(integration, connection, run)
+        if (call.kind !== "mcp") return yield* running
+        // A session that lists once and then calls for hours still hears of changes this way.
+        return yield* Effect.ensuring(running, Effect.ignore(refreshStaleTools([connection]), { log: "Warn" }))
       }).pipe(
         Effect.catchTag("InvocationError", (failed) =>
           failed.reply === undefined

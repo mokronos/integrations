@@ -4,7 +4,13 @@ import { BlobStore, Integrations } from "@integragents/integrations"
 import { Effect, Stream } from "effect"
 import { HttpApiBuilder } from "effect/http-api"
 import { blobHandleKey } from "@integragents/contracts"
-import { invokeAsProfile, listEffectiveTools, reachableBy } from "@integragents/gateway-core"
+import {
+  invokeAsProfile,
+  listEffectiveTools,
+  reachableBy,
+  refreshProfileTools,
+  toolListPatience
+} from "@integragents/gateway-core"
 import { GatewayStoreService } from "@integragents/gateway-core"
 import { GatewayApi } from "../api.ts"
 import { requireProfileCaller } from "../identity.ts"
@@ -34,6 +40,7 @@ export const DelegatedLayer = HttpApiBuilder.group(GatewayApi, "delegated", (han
       .handle("listTools", (request) =>
         Effect.gen(function* () {
           const { profile, subject } = yield* requireProfileCaller
+          yield* capture(refreshProfileTools(store, integrations, profile.id, { subject, patience: toolListPatience }))
           const tools = yield* capture(
             listEffectiveTools(store, profile.id, {
               schemas: request.query["schemas"],

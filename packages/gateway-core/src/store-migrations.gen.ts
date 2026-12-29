@@ -338,5 +338,13 @@ export const gatewayMigrations: ReadonlyArray<Migration> = [
       "ALTER TABLE `gateway_app_session` ADD `subject_id` text;",
       "ALTER TABLE `gateway_pending_approval` ADD `reply` text;"
     ]
+  },
+  {
+    id: 33,
+    name: "0033_friendly_molten_man",
+    statements: [
+      "CREATE TABLE `gateway_profile_declined_tool` (\n\t`profile_id` text NOT NULL,\n\t`owner` text NOT NULL,\n\t`subject` text,\n\t`integration` text NOT NULL,\n\t`connection_name` text NOT NULL,\n\t`tool` text NOT NULL,\n\tFOREIGN KEY (`profile_id`) REFERENCES `gateway_profile`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+      "CREATE UNIQUE INDEX `gateway_profile_declined_tool_route` ON `gateway_profile_declined_tool` (`profile_id`,`owner`,CASE WHEN subject IS NULL THEN '' ELSE subject END,`integration`,`connection_name`,`tool`);"
+    ]
   }
 ]

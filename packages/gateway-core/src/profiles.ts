@@ -3,9 +3,10 @@ import type {
   HostIntegrationDefinition,
   IntegrationFailure,
   Integrations,
-  StorageError
+  StorageError,
+  ToolsChange
 } from "@integragents/integrations"
-import type { Tool } from "@integragents/contracts"
+import type { Tool, ToolSummary } from "@integragents/contracts"
 import { Effect } from "effect"
 import {
   connectionRefKey,
@@ -23,10 +24,17 @@ import type { IdentityStore, ProfileStore, GatewayStoreError } from "./store/ind
 
 type ProfileCatalog = Pick<Integrations["Service"], "toolSummaries">
 
+/** The tool as profiles name it, decided the way its source suggests: reads run, the rest ask. */
+const asProfileTool = ({ owner, integration, connection, name, defaultDecision }: ToolSummary): ProfileToolInput => ({
+  connection: profileConnectionRef(owner, integration, connection),
+  tool: name,
+  decision: defaultDecision
+})
+
 /**
- * Every shared tool the gateway can reach, or those of one connection, decided
- * the way their source suggests: reads run, the rest ask. A person's own
- * connection gives the tools of their delegation template.
+ * Every shared tool the gateway can reach, or those of one connection, with
+ * the decision their source suggests. A person's own connection gives the
+ * tools of their delegation template.
  */
 export const catalogProfileTools = Effect.fn("Profiles.catalogTools")(function* (
   integrations: ProfileCatalog,
@@ -37,11 +45,7 @@ export const catalogProfileTools = Effect.fn("Profiles.catalogTools")(function* 
   } = {}
 ) {
   const summaries = yield* integrations.toolSummaries({ owner: "org", ...scope })
-  return summaries.map(({ owner, integration, connection, name, defaultDecision }): ProfileToolInput => ({
-    connection: profileConnectionRef(owner, integration, connection),
-    tool: name,
-    decision: defaultDecision
-  }))
+  return summaries.map(asProfileTool)
 })
 
 /** Drops tools on org connections the catalog no longer holds. */
@@ -64,10 +68,40 @@ export const pruneProfileTools = Effect.fn("Profiles.prune")(function* (input: {
 })
 
 /**
+ * A connection's server lists other tools than it did. Profiles that hold the
+ * connection and take new tools get those that appeared. What was there before
+ * and a profile does not hold was left out of it, and stays out.
+ */
+export const applyToolsChange = Effect.fn("Profiles.applyToolsChange")(function* (
+  store: IdentityStore & ProfileStore,
+  { connection, before, after }: ToolsChange
+): Effect.fn.Return<void, GatewayStoreError> {
+  // Its first tools: whoever connected it brings it into profiles.
+  if (before.length === 0) return
+  const ref = profileConnectionRef(connection.owner, connection.integration, connection.name)
+  const tenants = yield* store.listTenants()
+  const profiles = (yield* Effect.forEach(tenants, (tenant) => store.listProfiles(tenant.id))).flat()
+  yield* Effect.forEach(
+    profiles.filter((profile) => profile.revokedAt === null),
+    (profile) =>
+      Effect.gen(function* () {
+        const held = yield* store.listHeldConnections(profile.id)
+        if (!held.some((candidate) => sameConnectionRef(candidate, ref))) return
+        yield* store.declineProfileTools(
+          profile.id,
+          before.map((tool) => ({ connection: ref, tool }))
+        )
+        if (profile.includeNewTools) yield* store.addProfileTools(profile.id, after.map(asProfileTool))
+      }),
+    { discard: true }
+  )
+})
+
+/**
  * A connection that just came up joins the profile it was made for and every
- * profile that asked for new tools, unless the profile has it already, as one
- * that others connected their own accounts for does. Tools a vendor adds later
- * do not: those wait for a human.
+ * profile that asked for new tools. A profile that has it already, because
+ * others connected their own accounts or this one was connected before, gets
+ * only what it has not decided about.
  */
 export const includeConnectionTools = Effect.fn("Profiles.includeConnection")(function* (input: {
   readonly store: ProfileStore
@@ -90,12 +124,21 @@ export const includeConnectionTools = Effect.fn("Profiles.includeConnection")(fu
     connection: input.connection
   })
   const joining = profileConnectionRef(input.owner, input.integration, input.connection)
+  const elsewhere = (yield* input.integrations.toolSummaries({ integration: input.integration })).filter(
+    ({ owner, connection }) => owner !== input.owner || connection !== input.connection
+  )
   yield* Effect.forEach(
     profiles,
     (profile) =>
       Effect.gen(function* () {
         const held = yield* store.listHeldConnections(profile.id)
-        if (held.some((connection) => sameConnectionRef(connection, joining))) return
+        if (held.some((connection) => sameConnectionRef(connection, joining))) {
+          if (!profile.includeNewTools) return
+          yield* store.declineProfileTools(
+            profile.id,
+            elsewhere.map(({ name }) => ({ connection: joining, tool: name }))
+          )
+        }
         yield* store.addProfileTools(profile.id, added)
       }),
     { discard: true }
@@ -105,8 +148,8 @@ export const includeConnectionTools = Effect.fn("Profiles.includeConnection")(fu
 /**
  * Catalogs a host integration, as a host does on every start. The first time
  * its connection appears, its tools join every profile that takes new tools,
- * with the decision their hints suggest; later registrations leave profiles
- * as their administrators left them.
+ * with the decision their hints suggest; tools a later registration adds join
+ * those of them that hold the connection.
  */
 export const registerHostIntegration = Effect.fn("Profiles.registerHostIntegration")(function* (input: {
   readonly store: IdentityStore & ProfileStore

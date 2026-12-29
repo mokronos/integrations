@@ -1,4 +1,5 @@
 import {
+  connectionFor,
   connectionOwner,
   connectionRefKey,
   connectionRefOf,
@@ -11,7 +12,8 @@ import {
 } from "@integragents/contracts"
 import type { Connection, EffectiveTool, SubjectId, ToolSummary } from "@integragents/contracts"
 import { Effect } from "effect"
-import type { Integrations } from "@integragents/integrations"
+import type { Duration } from "effect"
+import type { Integrations, StorageError } from "@integragents/integrations"
 import { aliasForConnection } from "../domain.ts"
 import type { Alias, ConnectionName, ConnectionRef, IntegrationSlug, ProfileId, ToolName } from "../domain.ts"
 import type { GatewayStoreError, ProfileStore } from "../store/index.ts"
@@ -51,9 +53,33 @@ export const reachableBy =
   ({ connection }: Pick<EffectiveTool, "connection">): boolean =>
     subject !== undefined || !isDelegationTemplate(connection)
 
+/** How long a tool list waits for servers that are asked again; slower ones announce their changes later. */
+export const toolListPatience: Duration.Input = "3 seconds"
+
+/** Asks the servers behind the connections a profile reaches for their tools again, where the lists went stale. */
+export const refreshProfileTools = Effect.fn("Invocation.refreshProfileTools")(function* (
+  store: ProfileStore,
+  integrations: Pick<Integrations["Service"], "refreshStaleTools">,
+  profileId: ProfileId,
+  options: { readonly subject: SubjectId | undefined; readonly patience?: Duration.Input }
+): Effect.fn.Return<void, GatewayStoreError | StorageError> {
+  const held = yield* store.listHeldConnections(profileId)
+  const reached = held.flatMap((entry) => connectionFor(entry, options.subject) ?? [])
+  yield* integrations.refreshStaleTools(
+    reached.map((connection) => ({
+      owner: connectionOwner(connection),
+      integration: connection.integration,
+      name: connection.name
+    })),
+    options.patience
+  )
+})
+
 /**
  * A profile's tools with their decisions. Given the integration host, each one
- * also carries what its source says about it, and its schemas when asked for.
+ * also carries what its source says about it, and its schemas when asked for;
+ * a tool its connection no longer offers is left out, though the profile keeps
+ * its decision.
  */
 export const listEffectiveTools = Effect.fn("Invocation.listEffectiveTools")(function* (
   store: ProfileStore,
@@ -67,6 +93,8 @@ export const listEffectiveTools = Effect.fn("Invocation.listEffectiveTools")(fun
     readonly tool?: ToolName
     /** Whose connections describe the delegated tools, before anyone else's. */
     readonly subject?: SubjectId | undefined
+    /** Lists tools their connection no longer offers too, so that a call to one can be answered. */
+    readonly gone?: boolean
   } = {}
 ): Effect.fn.Return<ReadonlyArray<EffectiveTool>, GatewayStoreError> {
   const enabled = (yield* store.listProfileTools(profileId, options.tool)).filter(
@@ -103,6 +131,10 @@ export const listEffectiveTools = Effect.fn("Invocation.listEffectiveTools")(fun
     return { entry, address: connection === undefined ? undefined : boundToolAddress(connection, entry.tool) }
   })
 
+  /** Nothing tells what an account nobody connected offers, so its tools stay listed. */
+  const offered = <A>(address: string | undefined, found: A | undefined): boolean =>
+    options.gone === true || address === undefined || found !== undefined
+
   if (options.schemas !== true) {
     const people = [...describing.values()].filter(
       (connection) => connection !== undefined && connection.owner !== "org"
@@ -117,18 +149,13 @@ export const listEffectiveTools = Effect.fn("Invocation.listEffectiveTools")(fun
         }))
       ],
       host.toolSummaries
-    ).pipe(
-      Effect.catch((failure) =>
-        Effect.logWarning(`No tool hints: ${failure.message}`).pipe(
-          Effect.as<ReadonlyArray<ReadonlyArray<ToolSummary>>>([])
-        )
-      )
-    )
+    ).pipe(Effect.catch((failure) => Effect.as(Effect.logWarning(`No tool hints: ${failure.message}`), undefined)))
+    if (summaries === undefined) return base
     const hints = new Map(summaries.flat().map((summary) => [summary.address, hintsOf(summary)]))
-    return addressed.map(({ entry, address }) => ({
-      ...entry,
-      ...(address === undefined ? undefined : hints.get(address))
-    }))
+    return addressed.flatMap(({ entry, address }) => {
+      const said = address === undefined ? undefined : hints.get(address)
+      return offered(address, said) ? [{ ...entry, ...said }] : []
+    })
   }
 
   const described = yield* host
@@ -139,25 +166,29 @@ export const listEffectiveTools = Effect.fn("Invocation.listEffectiveTools")(fun
           Effect.logWarning(`No tool schemas: ${failure.message}`).pipe(
             Effect.annotateLogs({ operation: "listEffectiveTools.describe" })
           ),
-          []
+          undefined
         )
       )
     )
+  if (described === undefined) return base
   const toolAt = new Map(described.map((tool) => [tool.address, tool]))
-  return addressed.map(({ entry, address }) => {
+  return addressed.flatMap(({ entry, address }): ReadonlyArray<EffectiveTool> => {
     const found = address === undefined ? undefined : toolAt.get(address)
-    if (found === undefined) return entry
-    return {
-      ...entry,
-      ...hintsOf(found),
-      ...whenPresent("inputSchema", found.inputSchema),
-      ...whenPresent("outputSchema", found.outputSchema),
-      ...whenPresent("icons", found.icons),
-      ...whenPresent("meta", found.meta),
-      ...whenPresentMap("ui", declaredUi(found.meta), (ui) => ({
-        ...ui,
-        resourceUri: connectionResourceUri(entry.alias, ui.resourceUri)
-      }))
-    }
+    if (!offered(address, found)) return []
+    if (found === undefined) return [entry]
+    return [
+      {
+        ...entry,
+        ...hintsOf(found),
+        ...whenPresent("inputSchema", found.inputSchema),
+        ...whenPresent("outputSchema", found.outputSchema),
+        ...whenPresent("icons", found.icons),
+        ...whenPresent("meta", found.meta),
+        ...whenPresentMap("ui", declaredUi(found.meta), (ui) => ({
+          ...ui,
+          resourceUri: connectionResourceUri(entry.alias, ui.resourceUri)
+        }))
+      }
+    ]
   })
 })

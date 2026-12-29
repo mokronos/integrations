@@ -6,7 +6,7 @@ import { webCryptoLayer, whenPresent } from "@integragents/contracts"
 import { BlobStore, CatalogStore, integrationLayer, Integrations } from "@integragents/integrations"
 import type { Egress, HostTools, IntegrationServices, StorageError } from "@integragents/integrations"
 import { deliverDueApprovalNotifications } from "./approvals/webhooks.ts"
-import { includeConnectionTools, pruneProfileTools } from "./profiles.ts"
+import { applyToolsChange, includeConnectionTools, pruneProfileTools } from "./profiles.ts"
 import { ConnectionName, IntegrationSlug, userOwner } from "./domain.ts"
 import type { Encryption } from "./crypto.ts"
 import { maintenanceLoop } from "./maintenance.ts"
@@ -109,6 +109,26 @@ const oauthSessionsLayer = (
     })
   )
 
+/** The integration host, telling profiles and listening apps when a connection's tools change. */
+const integrationsLayer = (options: Pick<GatewayCoreOptions, "encryption" | "blobs" | "hostTools" | "build">) =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const events = yield* GatewayEvents
+      const store = publishingStore(yield* GatewayStoreService, events)
+      return integrationLayer({
+        encryption: options.encryption,
+        blobs: options.blobs,
+        ...whenPresent("hostTools", options.hostTools),
+        ...whenPresent("build", options.build),
+        onToolsChanged: (change) =>
+          applyToolsChange(store, change).pipe(
+            Effect.catch((failure) => Effect.logWarning("Profiles did not follow a connection's new tools", failure)),
+            Effect.andThen(events.publish({ tenantId: undefined, resource: "integrations" }))
+          )
+      })
+    })
+  )
+
 /**
  * Every write the store and the integration host commit is announced on the
  * gateway's event bus. Every decided call sends its `approval.decided`
@@ -161,20 +181,17 @@ const reconcileOnStart: Layer.Layer<
 
 const maintenanceLayer = (
   options: Pick<GatewayCoreOptions, "publicUrlOf" | "executionLease">
-): Layer.Layer<never, never, GatewayStoreService | BlobStore | Integrations | HttpClient.HttpClient> =>
+): Layer.Layer<never, never, GatewayStoreService | BlobStore | HttpClient.HttpClient> =>
   Layer.effectDiscard(
     Effect.gen(function* () {
       const store = yield* GatewayStoreService
       const blobs = yield* BlobStore
-      const integrations = yield* Integrations
       const publicUrlOf = options.publicUrlOf
       yield* Effect.forkScoped(
         maintenanceLoop(store, blobs, {
           ...whenPresent("executionLease", options.executionLease),
           afterSweep: Effect.suspend(() =>
-            deliverDueApprovalNotifications({ store, ...whenPresent("dashboardUrl", publicUrlOf?.()) }).pipe(
-              Effect.andThen(integrations.refreshDueConnections())
-            )
+            deliverDueApprovalNotifications({ store, ...whenPresent("dashboardUrl", publicUrlOf?.()) })
           )
         }).pipe(Effect.provide(webCryptoLayer))
       )
@@ -214,15 +231,13 @@ export const gatewayCoreLayer = (
 > => {
   const base = publishing(options).pipe(
     Layer.provide(
-      Layer.mergeAll(
-        GatewayStoreService.layer({ encryption: options.encryption, ...whenPresent("migrate", options.migrate) }),
-        integrationLayer({
-          encryption: options.encryption,
-          blobs: options.blobs,
-          ...whenPresent("hostTools", options.hostTools),
-          ...whenPresent("build", options.build)
-        }),
-        GatewayEvents.layer
+      integrationsLayer(options).pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            GatewayStoreService.layer({ encryption: options.encryption, ...whenPresent("migrate", options.migrate) }),
+            GatewayEvents.layer
+          )
+        )
       )
     )
   )

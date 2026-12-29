@@ -311,6 +311,8 @@ export interface Session {
   readonly run: <A>(request: (client: Client, signal: AbortSignal) => Promise<A>) => Effect.Effect<A, SessionFailure>
   /** What a 2025-era server asked by pushing `elicitation/create`, each declined. */
   readonly declined: ReadonlyArray<string>
+  /** Whether the server has said its tools changed since this was last asked. */
+  readonly toolsChanged: () => boolean
 }
 
 /** A session with what the pool needs to lend it out again. */
@@ -347,6 +349,7 @@ const openSession = (
     const fetch = sessionFetch(endpoint, (url, init) => tracedFetch(context, send)(url, init), log)
     const requestInit = { headers: credentialHeaders(credential) }
     const declined: Array<string> = []
+    let toolsChanged = false
     const { client, transport } = yield* Effect.acquireRelease(
       Effect.sync(() => ({
         client: new Client(clientInfo, {
@@ -370,6 +373,9 @@ const openSession = (
       declined.push(request.params.message)
       return legacyElicitationAnswer
     })
+    client.setNotificationHandler("notifications/tools/list_changed", () => {
+      toolsChanged = true
+    })
     const run = <A>(request: (client: Client, signal: AbortSignal) => Promise<A>) =>
       Effect.tryPromise({ try: (signal) => request(client, signal), catch: classify(endpoint.host, log) })
     yield* run((session) => session.connect(transport)).pipe(
@@ -384,6 +390,11 @@ const openSession = (
       client,
       run,
       declined,
+      toolsChanged: () => {
+        const said = toolsChanged
+        toolsChanged = false
+        return said
+      },
       renew: (next) => {
         context = next
         declined.length = 0

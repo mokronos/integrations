@@ -11,6 +11,7 @@ import type { HostIntegrationDefinition } from "../host-tools.ts"
 import { SpecCache } from "../openapi/cache.ts"
 import { resolveServer } from "../openapi/compile.ts"
 import { CredentialStore, oauthClientCredentialKey } from "../storage/credentials.ts"
+import type { ToolLists } from "./tool-lists.ts"
 import { toIntegration, toTool } from "./views.ts"
 
 export interface AddMcpOptions {
@@ -29,7 +30,8 @@ export interface AddOpenApiOptions {
 const hostAuthMethod = { id: "none", label: "Run by the host", kind: "none", template: "none" } as const
 
 export const integrationMethods = (
-  removeConnection: (reference: ConnectionReference) => Effect.Effect<void, StorageError>
+  removeConnection: (reference: ConnectionReference) => Effect.Effect<void, StorageError>,
+  toolLists: ToolLists
 ) =>
   Effect.gen(function* () {
     const store = yield* CatalogStore
@@ -111,7 +113,7 @@ export const integrationMethods = (
         definition.tools,
         now
       )
-      yield* store.replaceTools({ owner: "org", integration: definition.slug, name }, captured)
+      yield* toolLists.replace({ owner: "org", integration: definition.slug, name }, captured)
       return captured.map(toTool)
     })
 

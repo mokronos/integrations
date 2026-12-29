@@ -1,11 +1,11 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { delegationTemplateOf, OAuthScopeRequired, ToolCallFailed, whenPresent } from "@integragents/contracts"
+import { asJson, delegationTemplateOf, OAuthScopeRequired, ToolCallFailed, whenPresent } from "@integragents/contracts"
 import { EventsRefused } from "@integragents/integrations"
 import { testServices } from "./fixtures.ts"
 import { ConnectionName, defaultTenantId, generateApiKey, IntegrationSlug, ProfileId, ToolName } from "./gateway.ts"
 import type { ConnectionRef } from "./gateway.ts"
-import { JsonBody, JsonRows, connection, keyFor, setup, profileWithKey, sendEmailOn } from "./http-support.ts"
+import { JsonBody, JsonRows, connection, keyFor, setup, profileWithKey, sendEmailOn, stubTool } from "./http-support.ts"
 
 describe("gateway http surface", () => {
   it.effect("tells a wrong method on a known path from an unknown path, whatever the method", () =>
@@ -82,10 +82,15 @@ describe("gateway http surface", () => {
 
   it.effect("lists only the caller's effective tools", () =>
     Effect.gen(function* () {
-      const { call } = yield* setup()
+      const { call, store, profile } = yield* setup({
+        tools: [{ address: "tools.gmail.user:sebastian.work.sendEmail", name: "sendEmail", defaultDecision: "allow" }]
+      })
+      yield* store.addProfileTools(profile.id, [
+        { connection, tool: ToolName.make("droppedByGmail"), decision: "allow" }
+      ])
       const response = yield* call("GET", "/v1/tools")
       expect(response.status).toBe(200)
-      expect(response.body["tools"]).toEqual([
+      expect(response.body["tools"]).toMatchObject([
         {
           alias: "user__sebastian__gmail__work",
           tool: "sendEmail",
@@ -95,6 +100,30 @@ describe("gateway http surface", () => {
         }
       ])
     }).pipe(Effect.provide(testServices))
+  )
+
+  it.effect(
+    "saving a profile keeps the decision on a tool its service stopped offering, and turns off one left out",
+    () =>
+      Effect.gen(function* () {
+        const { call, store, profile } = yield* setup({
+          catalog: ["sendEmail", "readEmail"].map((name) =>
+            stubTool({ address: `tools.gmail.user:sebastian.work.${name}`, name })
+          )
+        })
+        const tool = (name: string) => ({ connection, tool: ToolName.make(name), decision: "allow" as const })
+        yield* store.addProfileTools(profile.id, [tool("readEmail"), tool("dropped")])
+
+        const saved = yield* call("POST", `/v1/profiles/${profile.id}/tools`, {
+          body: asJson({ tools: [tool("readEmail")] }),
+          local: true
+        })
+        expect(saved.body["tools"]).toMatchObject([{ tool: "readEmail" }])
+
+        yield* store.addProfileTools(profile.id, [tool("sendEmail")])
+        const held = (yield* store.listProfileTools(profile.id)).map((row) => String(row.tool))
+        expect(held).toEqual(["dropped", "readEmail"])
+      }).pipe(Effect.provide(testServices))
   )
 
   it.effect("a delegated tool starts a flow bound to the subject when they have not connected", () =>
@@ -354,7 +383,13 @@ describe("gateway http surface", () => {
 
   it.effect("filters the caller's tools by integration and connection", () =>
     Effect.gen(function* () {
-      const { call, store, profile } = yield* setup()
+      const { call, store, profile } = yield* setup({
+        catalog: [
+          stubTool({ address: "tools.gmail.user:sebastian.work.sendEmail", name: "sendEmail" }),
+          stubTool({ address: "tools.gmail.user:sebastian.personal.readEmail", name: "readEmail" }),
+          stubTool({ address: "tools.slack.user:sebastian.team.postMessage", name: "postMessage" })
+        ]
+      })
       const personal = {
         ...connection,
         name: ConnectionName.make("personal")

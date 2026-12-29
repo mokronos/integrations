@@ -443,5 +443,15 @@ a shared one. The agent never carries a credential: a service that takes a key
 sends the user to the dashboard to enter it. A connection some other profile
 made is not the agent's to take either; its user has to allow it there.
 
+**Tools that change.** The gateway keeps each server's tool list and asks for it
+again when an agent uses one that has gone stale: after the time the server
+named in `ttlMs` (at least a minute, at most a day), or 10 minutes when it named
+none. A server nobody uses is not asked. An agent that lists its tools waits up
+to 3 seconds for the answers; a slower server's changes reach it as
+`tools/list_changed`, as do those a server announces during a call. A tool its
+server dropped leaves the list. A tool it added joins the profiles with "Take new
+tools automatically" on: read-only ones run, the rest ask, and one you turned off
+stays off. OpenAPI tools come from the document read when the service was added.
+
 One thing stays CLI-only for now: local file arguments are refused instead of
 uploaded, and the result says so.
