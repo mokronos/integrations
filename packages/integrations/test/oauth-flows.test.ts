@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Fiber, Layer, Option } from "effect"
+import { Effect, Fiber, Layer, Option, Schema } from "effect"
 import { ConnectionName, IntegrationSlug } from "@integragents/contracts"
+import { loopbackServer } from "@integragents/contracts/test-fixtures"
 import { AuthTemplateSlug, OAuthClientSlug } from "../src/catalog/ids.ts"
 import { CatalogStore } from "../src/catalog/store.ts"
 import { Egress } from "../src/egress/egress.ts"
@@ -99,6 +100,44 @@ const reasonOf = (failure: OAuthError | StorageError): string =>
 const refreshes = (fake: FakeAuthorizationServer) =>
   fake.tokenRequests.filter((request) => request.grant === "refresh_token").length
 
+const decodeMethod = Schema.decodeUnknownSync(Schema.Struct({ method: Schema.String }))
+
+/** A loopback server that answers with `answer`, and the paths and MCP methods it was asked for. */
+const serverAnswering = Effect.fnUntraced(function* (
+  answer: (path: string, method: string | undefined, origin: string) => Response
+) {
+  const asked: Array<string> = []
+  const origin = yield* loopbackServer(async (request) => {
+    const url = new URL(request.url)
+    const method = request.method === "POST" ? decodeMethod(await request.json()).method : undefined
+    asked.push(method ?? url.pathname)
+    return answer(url.pathname, method, url.origin)
+  })
+  return { asked, origin }
+})
+
+const notFound = () => new Response("Not found", { status: 404 })
+const pathMetadata = "/.well-known/oauth-protected-resource/mcp"
+const rootMetadata = "/.well-known/oauth-protected-resource"
+
+const publishedAt =
+  (at: string, otherwise: (path: string, method: string | undefined, origin: string) => Response) =>
+  (path: string, method: string | undefined, origin: string): Response => {
+    switch (path) {
+      case at:
+        return Response.json({ resource: `${origin}/mcp`, authorization_servers: [origin], scopes_supported: ["all"] })
+      case "/.well-known/oauth-authorization-server":
+        return Response.json({
+          issuer: origin,
+          authorization_endpoint: `${origin}/authorize`,
+          token_endpoint: `${origin}/token`,
+          code_challenge_methods_supported: ["S256"]
+        })
+      default:
+        return otherwise(path, method, origin)
+    }
+  }
+
 describe("discovery", () => {
   it.effect("follows the endpoint's challenge to its metadata and asks for the challenged scope", () =>
     withServer({}, (fake) =>
@@ -120,6 +159,69 @@ describe("discovery", () => {
         expect(reasonOf(failure)).toBe("invalid_response")
       })
     )
+  )
+
+  it.live.each([
+    {
+      answer: "its web page",
+      unknown: () => new Response("<html></html>", { headers: { "content-type": "text/html" } })
+    },
+    {
+      answer: "an open event stream",
+      unknown: () =>
+        new Response(
+          new ReadableStream({ start: (stream) => stream.enqueue(new TextEncoder().encode("data: \n\n")) }),
+          {
+            headers: { "content-type": "text/event-stream" }
+          }
+        )
+    },
+    { answer: "a refusal", unknown: () => new Response(null, { status: 401 }) }
+  ])("looks further for metadata where a server answers unknown paths with $answer", ({ unknown }) =>
+    Effect.gen(function* () {
+      const { origin } = yield* serverAnswering(
+        publishedAt(rootMetadata, (_path, method) => (method === undefined ? unknown() : notFound()))
+      )
+      const setup = yield* (yield* OAuthFlows).discover({ discoveryUrl: `${origin}/mcp` })
+      expect({ issuer: setup.server.issuer, scopes: setup.scopes }).toEqual({ issuer: origin, scopes: ["all"] })
+    }).pipe(Effect.timeout("4 seconds"), Effect.provide(services))
+  )
+
+  it.effect("asks for metadata at the origin only when there is none for the endpoint's path", () =>
+    Effect.gen(function* () {
+      const oauth = yield* OAuthFlows
+      const atPath = yield* serverAnswering(publishedAt(pathMetadata, notFound))
+      const atRoot = yield* serverAnswering(publishedAt(rootMetadata, notFound))
+      yield* oauth.discover({ discoveryUrl: `${atPath.origin}/mcp` })
+      yield* oauth.discover({ discoveryUrl: `${atRoot.origin}/mcp` })
+      expect([atPath, atRoot].map(({ asked }) => asked.includes(rootMetadata))).toEqual([false, true])
+    }).pipe(Effect.provide(services))
+  )
+
+  it.effect("reads the challenge of a server that lets anyone initialize and protects the rest", () =>
+    Effect.gen(function* () {
+      const { origin } = yield* serverAnswering(
+        publishedAt(pathMetadata, (path, method) => {
+          if (method === undefined) return new Response(null, { status: path === "/mcp" ? 405 : 404 })
+          return method === "initialize"
+            ? Response.json({ jsonrpc: "2.0", id: 1, result: {} })
+            : new Response(null, { status: 401, headers: { "www-authenticate": 'Bearer scope="read"' } })
+        })
+      )
+      const setup = yield* (yield* OAuthFlows).discover({ discoveryUrl: `${origin}/mcp` })
+      expect(setup.scopes).toEqual(["read"])
+    }).pipe(Effect.provide(services))
+  )
+
+  it.effect("sends a server that speaks 2026-07-28 no initialize", () =>
+    Effect.gen(function* () {
+      const { asked, origin } = yield* serverAnswering((_path, method) =>
+        method === undefined ? notFound() : Response.json({ jsonrpc: "2.0", id: 1, result: { tools: [] } })
+      )
+      yield* Effect.flip((yield* OAuthFlows).discover({ discoveryUrl: `${origin}/mcp` }))
+      expect(asked).toContain("tools/list")
+      expect(asked).not.toContain("initialize")
+    }).pipe(Effect.provide(services))
   )
 
   it.effect("finds an issuer with a path whose metadata is only at the OIDC location before that path", () =>
@@ -185,6 +287,16 @@ describe("registration and code exchange", () => {
           }).toEqual({ registered: "client_secret_post", secretInBody: "secret-1", authorization: null })
         })
       )
+  )
+
+  it.effect("names a client over HTTP Basic the way a server that does not decode it can read", () =>
+    withServer({ authMethods: ["client_secret_basic"] }, (fake) =>
+      Effect.gen(function* () {
+        const { authorization } = yield* startWith({ discoveryUrl: fake.endpoint }, true)
+        yield* (yield* OAuthFlows).complete(callbackFor(authorization))
+        expect(fake.tokenRequests[0]?.authorization).toBe(`Basic ${btoa("client-1:secret-1")}`)
+      })
+    )
   )
 
   it.effect("only asks for re-consent where the provider needs it for a refresh token", () =>
@@ -289,16 +401,6 @@ describe("refresh", () => {
         yield* connect(fake)
         const tokens = yield* Effect.all(
           [
-  it.effect("names a client over HTTP Basic the way a server that does not decode it can read", () =>
-    withServer({ authMethods: ["client_secret_basic"] }, (fake) =>
-      Effect.gen(function* () {
-        const { authorization } = yield* startWith({ discoveryUrl: fake.endpoint }, true)
-        yield* (yield* OAuthFlows).complete(callbackFor(authorization))
-        expect(fake.tokenRequests[0]?.authorization).toBe(`Basic ${btoa("client-1:secret-1")}`)
-      })
-    )
-  )
-
             oauth.accessToken(grant, { renew: true }),
             oauth.accessToken(grant, { renew: true }),
             oauth.accessToken(grant, { renew: true })

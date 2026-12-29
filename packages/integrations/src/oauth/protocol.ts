@@ -18,6 +18,7 @@ import type { FetchLike } from "../egress/egress.ts"
 import { isLoopbackHostname, parseDestination } from "../egress/url-policy.ts"
 import type { UrlPolicy } from "../egress/url-policy.ts"
 import { OAuthError } from "../errors.ts"
+import { PROTOCOL_VERSION, requestMeta } from "../mcp/session.ts"
 
 type Stage = OAuthError["stage"]
 
@@ -98,7 +99,7 @@ const transport = (fetch: FetchLike, context: Parameters<typeof tracedFetch>[0])
   const traced = tracedFetch(context, fetch)
   return (url: string, init: oauth.CustomFetchOptions<string, BodyInit | undefined>): Promise<Response> => {
     const headers = new Headers(init.headers)
-    if (!headers.has("user-agent")) headers.set("user-agent", gatewayUserAgent)
+    headers.set("user-agent", gatewayUserAgent)
     return traced(url, {
       method: init.method,
       headers,
@@ -222,7 +223,6 @@ const clientOf = (credentials: ClientCredentials): oauth.Client => ({
   token_endpoint_auth_method: credentials.tokenAuthMethod
 })
 
-const clientAuthOf = (credentials: ClientCredentials): oauth.ClientAuth => {
 const formEncoded = (value: string): string => new URLSearchParams([["", value]]).toString().slice(1)
 
 /** Encoded as RFC 6749 asks, and no further: many servers read an id with a dash in it without decoding. */
@@ -232,6 +232,7 @@ const basicAuth =
     headers.set("authorization", `Basic ${btoa(`${formEncoded(client.client_id)}:${formEncoded(secret)}`)}`)
   }
 
+const clientAuthOf = (credentials: ClientCredentials): oauth.ClientAuth => {
   const secret = credentials.clientSecret ?? ""
   switch (credentials.tokenAuthMethod) {
     case "none":
@@ -241,6 +242,19 @@ const basicAuth =
     case "client_secret_post":
       return oauth.ClientSecretPost(secret)
   }
+}
+
+/**
+ * A metadata answer, read to its end. A web page or an event stream is what some servers answer every path with, so it
+ * counts as nothing published there.
+ */
+const readDocument = async (response: Response): Promise<Response> => {
+  if (response.ok && /^text\/(html|event-stream)\b/i.test(response.headers.get("content-type") ?? "")) {
+    await response.body?.cancel()
+    return new Response(null, { status: 404 })
+  }
+  const text = await response.text()
+  return new Response(text === "" ? null : text, { status: response.status, headers: response.headers })
 }
 
 /** RFC 8414 or OIDC well-known URL → the issuer it describes. */
@@ -357,8 +371,9 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
         )
     ).pipe(Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => Effect.succeed(Option.none<Response>()) }))
 
+  const noChallenge: Challenge = { resourceMetadata: undefined, scopes: undefined }
   const challengeOf = (response: Response): Challenge => {
-    if (response.status !== 401 && response.status !== 403) return { resourceMetadata: undefined, scopes: undefined }
+    if (response.status !== 401 && response.status !== 403) return noChallenge
     const params = extractWWWAuthenticateParams(response)
     return {
       resourceMetadata: params.resourceMetadataUrl,
@@ -366,16 +381,40 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
     }
   }
 
-  /**
-   * Reads the protected endpoint's Bearer challenge from headers alone. An MCP `initialize` and a GET are sent
-   * together, since servers differ in which of the two they challenge and each costs a round trip. The POST is what a
-   * client would send, so its answer is used as soon as it names the metadata. A successful GET may open an endless
-   * stream, so an endpoint that accepts the POST is not waited on for long. A session the probe opens is deleted again.
-   */
-  const challenge = (endpoint: URL) =>
+  /** Whether the endpoint answers a 2026-07-28 request with a result, and the challenge it sends when it does not. */
+  const askModern = (endpoint: URL) =>
+    Effect.promise((signal) =>
+      egress
+        .fetch(endpoint, {
+          method: "POST",
+          signal,
+          redirect: "manual",
+          headers: {
+            "user-agent": gatewayUserAgent,
+            accept: "application/json, text/event-stream",
+            "content-type": "application/json",
+            "mcp-protocol-version": PROTOCOL_VERSION,
+            "mcp-method": "tools/list"
+          },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta: requestMeta } })
+        })
+        .then(async (response) => {
+          const served = response.ok && /"result"\s*:/.test(await response.text())
+          if (!response.ok) await response.body?.cancel()
+          return { served, challenge: challengeOf(response) }
+        })
+        .catch(() => ({ served: false, challenge: noChallenge }))
+    ).pipe(
+      Effect.timeoutOrElse({
+        duration: "10 seconds",
+        orElse: () => Effect.succeed({ served: false, challenge: noChallenge })
+      })
+    )
+
+  /** The challenge to an MCP `initialize`. A session it opens is deleted again. */
+  const askLegacy = (endpoint: URL) =>
     Effect.gen(function* () {
-      const getting = yield* Effect.forkScoped(headersOnly(endpoint, { method: "GET" }), { startImmediately: true })
-      const post = yield* headersOnly(endpoint, {
+      const answer = yield* headersOnly(endpoint, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -389,9 +428,9 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
           }
         })
       })
-      const session = Option.flatMapNullishOr(post, (answer) => answer.headers.get("mcp-session-id"))
-      const accepted = Option.exists(post, (answer) => answer.ok)
-      if (accepted && Option.isSome(session)) {
+      const session = Option.flatMapNullishOr(answer, (response) => response.headers.get("mcp-session-id"))
+      const served = Option.exists(answer, (response) => response.ok)
+      if (served && Option.isSome(session)) {
         yield* Effect.forkDetach(
           headersOnly(endpoint, {
             method: "DELETE",
@@ -399,10 +438,26 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
           }).pipe(Effect.timeout("1 second"), Effect.ignore)
         )
       }
-      const none: Challenge = { resourceMetadata: undefined, scopes: undefined }
-      const fromPost = Option.match(post, { onNone: () => none, onSome: challengeOf })
-      if (fromPost.resourceMetadata !== undefined) return fromPost
-      const get = accepted
+      return { served, challenge: Option.match(answer, { onNone: () => noChallenge, onSome: challengeOf }) }
+    })
+
+  /**
+   * Reads the protected endpoint's Bearer challenge. A request a 2026-07-28 client sends and a GET go out together,
+   * since servers differ in which of the two they challenge and each costs a round trip; `initialize` follows for a
+   * server that neither serves nor challenges the first. The POST is what a client would send, so its answer is used as
+   * soon as it names the metadata. A successful GET may open an endless stream, so an endpoint that accepts a POST is
+   * not waited on for long.
+   */
+  const challenge = (endpoint: URL) =>
+    Effect.gen(function* () {
+      const getting = yield* Effect.forkScoped(headersOnly(endpoint, { method: "GET" }), { startImmediately: true })
+      const modern = yield* askModern(endpoint)
+      const post =
+        modern.served || modern.challenge.resourceMetadata !== undefined || modern.challenge.scopes !== undefined
+          ? modern
+          : yield* askLegacy(endpoint)
+      if (post.challenge.resourceMetadata !== undefined) return post.challenge
+      const get = post.served
         ? yield* Fiber.join(getting).pipe(
             Effect.timeoutOrElse({
               duration: "2 seconds",
@@ -410,8 +465,8 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
             })
           )
         : yield* Fiber.join(getting)
-      const fromGet = Option.match(get, { onNone: () => none, onSome: challengeOf })
-      return fromGet.resourceMetadata === undefined && fromPost.scopes !== undefined ? fromPost : fromGet
+      const fromGet = Option.match(get, { onNone: () => noChallenge, onSome: challengeOf })
+      return fromGet.resourceMetadata === undefined && post.challenge.scopes !== undefined ? post.challenge : fromGet
     }).pipe(Effect.scoped)
 
   /** Metadata a server fails to answer for now says nothing about whether it publishes any. */
@@ -434,7 +489,7 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
         headers: { accept: "application/json" },
         redirect: "manual",
         signal: settings.signal
-      })
+      }).then(readDocument)
     )
 
   const readJson = (stage: Stage, response: Response) =>
@@ -467,7 +522,7 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
             )
       for (const candidate of candidates) {
         const response = yield* Effect.flatMap(candidate.response, answered)
-        if (response.status === 404 && advertised === undefined) continue
+        if (response.status >= 400 && advertised === undefined) continue
         if (!response.ok) {
           return yield* new OAuthError({
             stage: "discover",
@@ -503,24 +558,20 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
       return Option.none<typeof ProtectedResource.Type>()
     })
 
-  /** The well-known locations are asked while the challenge is still being read; most servers use one of them. */
+  /**
+   * The well-known location for the endpoint's path is asked while the challenge is still being read, since most servers
+   * use it; the origin's is asked, as MCP orders them, once that one has nothing.
+   */
   const describeResource = (endpoint: URL) =>
     Effect.gen(function* () {
-      const guessed = yield* Effect.forEach(
-        [
-          new URL(
-            `/.well-known/oauth-protected-resource${endpoint.pathname === "/" ? "" : endpoint.pathname}`,
-            endpoint
-          ),
-          ...(endpoint.pathname === "/" ? [] : [new URL("/.well-known/oauth-protected-resource", endpoint)])
-        ],
-        (url) =>
-          Effect.forkScoped(metadataDocument("discover", url), { startImmediately: true }).pipe(
-            Effect.map((fiber) => ({ url, response: Fiber.join(fiber) }))
-          )
-      )
+      const root = new URL("/.well-known/oauth-protected-resource", endpoint)
+      const nearest = endpoint.pathname === "/" ? root : new URL(`${root.pathname}${endpoint.pathname}`, endpoint)
+      const asked = yield* Effect.forkScoped(metadataDocument("discover", nearest), { startImmediately: true })
       const advertised = yield* challenge(endpoint)
-      const resource = yield* protectedResource(endpoint, advertised.resourceMetadata, guessed)
+      const resource = yield* protectedResource(endpoint, advertised.resourceMetadata, [
+        { url: nearest, response: Fiber.join(asked) },
+        ...(nearest === root ? [] : [{ url: root, response: metadataDocument("discover", root) }])
+      ])
       return { challenge: advertised, resource }
     }).pipe(Effect.scoped)
 
@@ -535,11 +586,15 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
     Effect.gen(function* () {
       const asked = yield* Effect.forEach(
         [
-          request("discover", (settings) => oauth.discoveryRequest(issuer, { ...settings, algorithm: "oauth2" })),
+          request("discover", (settings) =>
+            oauth.discoveryRequest(issuer, { ...settings, algorithm: "oauth2" }).then(readDocument)
+          ),
           ...(issuer.pathname === "/"
             ? []
             : [metadataDocument("discover", new URL(`/.well-known/openid-configuration${issuer.pathname}`, issuer))]),
-          request("discover", (settings) => oauth.discoveryRequest(issuer, { ...settings, algorithm: "oidc" }))
+          request("discover", (settings) =>
+            oauth.discoveryRequest(issuer, { ...settings, algorithm: "oidc" }).then(readDocument)
+          )
         ],
         (asking) => Effect.forkScoped(asking, { startImmediately: true })
       )
