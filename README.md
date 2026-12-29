@@ -155,6 +155,11 @@ export INTEGRATIONS_URL=https://integrations.example.com
 export INTEGRATIONS_API_KEY=...
 ```
 
+Signing up then closes. `INTEGRATIONS_ALLOW_SIGNUP=true` keeps it open; every
+account created that way gets its own profiles and approvals, but services and
+shared accounts belong to the whole gateway, so open it only to people who may
+use those.
+
 Anything other than loopback exposes the gateway, and with it every credential
 it holds, to whoever can reach the port. Keep it behind TLS and a network you
 trust.
@@ -177,6 +182,29 @@ trust.
 runs against it or hosts it.
 
 `VISION.md` records product direction.
+
+## Connecting MCP servers
+
+Any remote MCP server connects by its URL: current ones (2026-07-28), those of
+the 2025 revisions, and HTTP+SSE. The gateway finds out how each one signs in.
+
+| The server takes            | How the account connects                                                                                |
+| --------------------------- | ------------------------------------------------------------------------------------------------------- |
+| OAuth, any client           | Sign in. The gateway names its client metadata document as the client ID, or registers itself           |
+| OAuth, only apps you create | Create an app at the provider with the redirect URI shown, enter its client ID and secret, then sign in |
+| A bearer token              | `i connect <service> --template bearer --credential-env TOKEN`                                          |
+| A key in other headers      | `i connect <service> --template headers --credential-values X-API-Key=KEY_VARIABLE`                     |
+| Nothing                     | It is connected as soon as it is added                                                                  |
+
+The dashboard offers the same choices. `packages/gateway-api/test/connections`
+connects to 24 popular servers this way in CI, from adding the URL to calling a
+tool, refreshing the token and losing the grant. What a server answers to someone
+signed out is recorded from the real one; `bun run scripts/record-mcp-servers.ts [name...]`
+records it again. What happens behind the sign-in follows each provider's
+documentation and is simulated.
+
+OpenAPI documents and Google Discovery documents can still be added, with their
+basics only: this is not an officially supported way to connect a service.
 
 ## Development
 
