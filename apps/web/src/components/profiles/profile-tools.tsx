@@ -116,13 +116,7 @@ export function ProfileTools({ profile }: { readonly profile: Profile }) {
   return (
     <>
       <QueryError error={integrations.error ?? tools.error ?? rules.error} />
-      <ToolEditor
-        key={tools.data.map((tool) => `${routeKey(tool.connection, tool.tool)}=${tool.decision}`).join("|")}
-        profile={profile}
-        integrations={integrations.data}
-        enabled={tools.data}
-        rules={rules.data ?? []}
-      />
+      <ToolEditor profile={profile} integrations={integrations.data} enabled={tools.data} rules={rules.data ?? []} />
     </>
   )
 }
@@ -143,13 +137,14 @@ function ToolEditor({
     () => new Map(enabled.map((tool) => [routeKey(tool.connection, tool.tool), tool.decision])),
     [enabled]
   )
-  const [settings, setSettings] = useState<ReadonlyMap<string, Setting>>(stored)
+  const [edits, setEdits] = useState<ReadonlyMap<string, Setting>>(new Map())
   const [query, setQuery] = useState("")
   const [revealed, setRevealed] = useState<ReadonlySet<string>>(new Set())
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
   const rows = useMemo(() => rowsOf(integrations, enabled), [integrations, enabled])
-  const settingOf = (row: Row): Setting => settings.get(row.key) ?? "off"
-  const changed = rows.filter((row) => settingOf(row) !== (stored.get(row.key) ?? "off")).length
+  const storedOf = (row: Row): Setting => stored.get(row.key) ?? "off"
+  const settingOf = (row: Row): Setting => edits.get(row.key) ?? storedOf(row)
+  const changed = rows.filter((row) => settingOf(row) !== storedOf(row)).length
   const disabled = profile.revokedAt !== null
 
   const needle = query.trim().toLowerCase()
@@ -165,23 +160,24 @@ function ToolEditor({
   const shown = groups.flatMap((group) => group.connections.flatMap((connection) => connection.shown)).length
 
   const set = (targets: ReadonlyArray<Row>, setting: (row: Row) => Setting) =>
-    setSettings((current) => {
+    setEdits((current) => {
       const next = new Map(current)
       for (const row of targets) next.set(row.key, setting(row))
       return next
     })
 
   const save = useMutation({
-    mutationFn: () =>
+    mutationFn: (saved: ReadonlyMap<string, Setting>) =>
       gateway.replaceProfileTools(
         profile.id,
         rows.flatMap((row) => {
-          const setting = settingOf(row)
+          const setting = saved.get(row.key) ?? storedOf(row)
           return setting === "off" ? [] : [{ connection: row.connection, tool: row.tool, decision: setting }]
         })
       ),
-    onSuccess: () => {
-      invalidate(keys.profileTools(profile.id), keys.profiles, keys.overview)
+    onSuccess: async (_tools, saved) => {
+      await invalidate(keys.profileTools(profile.id), keys.profiles, keys.overview)
+      setEdits((current) => new Map([...current].filter(([key, setting]) => saved.get(key) !== setting)))
       toast.success("Tools saved")
     },
     onError: (error: Error) => toastError("Could not save tools", error)
@@ -334,10 +330,10 @@ function ToolEditor({
       {changed === 0 ? null : (
         <div className="bg-background/95 sticky bottom-0 flex flex-wrap items-center justify-end gap-2 rounded-xl border p-3 shadow-lg backdrop-blur">
           <span className="text-muted-foreground mr-auto text-sm">{pluralise(changed, "unsaved change")}</span>
-          <Button variant="ghost" onClick={() => setSettings(stored)} disabled={save.isPending}>
+          <Button variant="ghost" onClick={() => setEdits(new Map())} disabled={save.isPending}>
             Discard
           </Button>
-          <Button onClick={() => save.mutate()} disabled={save.isPending}>
+          <Button onClick={() => save.mutate(edits)} disabled={save.isPending}>
             {save.isPending ? "Saving…" : "Save"}
           </Button>
         </div>

@@ -7,7 +7,7 @@ import { profileConnectionRef, whenPresent } from "@integragents/contracts"
 import { useSession } from "@/components/auth-gate"
 import { ConnectTabs } from "@/components/profiles/connect-tabs"
 import { AddIntegrationDialog } from "@/components/integrations/add-integration-dialog"
-import { ConnectDialog } from "@/components/integrations/connect-dialog"
+import { ConnectDialog, ReauthorizeDialog, reauthorizationMethod } from "@/components/integrations/connect-dialog"
 import { ErrorNotice } from "@/components/error-notice"
 import { LoadingRows, QueryError } from "@/components/page"
 import { Badge } from "@/components/ui/badge"
@@ -18,6 +18,8 @@ import { CopyField } from "@/components/ui/copy-field"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select } from "@/components/ui/select"
+import { connectionTools } from "@/lib/connection-tools"
+import { pluralise } from "@/lib/format"
 import * as gateway from "@/lib/gateway"
 import {
   keys,
@@ -138,30 +140,43 @@ export function OnboardingRoute() {
                       <div>
                         <p className="font-medium">{integration.name}</p>
                         <p className="text-muted-foreground text-sm">
-                          {integration.connections.length} connected accounts
+                          {pluralise(integration.connections.length, "account")}
                         </p>
                       </div>
                       <ConnectDialog integration={integration} />
                     </div>
                     {integration.connections
                       .filter((entry) => entry.owner === "org" || entry.owner === ownOwner)
-                      .map((entry) => (
-                        <button
-                          key={entry.address}
-                          type="button"
-                          disabled={entry.status !== "connected"}
-                          onClick={() => go("access", { integration: integration.slug, connection: entry.address })}
-                          className="hover:bg-accent focus-visible:ring-ring flex w-full items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left text-sm outline-none focus-visible:ring-2 disabled:opacity-50"
-                        >
-                          <span>
-                            <span className="font-medium">{entry.name}</span>
-                            <span className="text-muted-foreground ml-2">
-                              {entry.status === "connected" ? "Connected" : "Reconnect to continue"}
+                      .map((entry) => {
+                        const reauthorize = reauthorizationMethod(integration, entry, ownOwner)
+                        return entry.status === "connected" ? (
+                          <button
+                            key={entry.address}
+                            type="button"
+                            onClick={() => go("access", { integration: integration.slug, connection: entry.address })}
+                            className="hover:bg-accent focus-visible:ring-ring flex w-full items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left text-sm outline-none focus-visible:ring-2 disabled:opacity-50"
+                          >
+                            <span>
+                              <span className="font-medium">{entry.name}</span>
+                              <span className="text-muted-foreground ml-2">Connected</span>
                             </span>
-                          </span>
-                          <ArrowRight className="size-4" />
-                        </button>
-                      ))}
+                            <ArrowRight className="size-4" />
+                          </button>
+                        ) : (
+                          <div
+                            key={entry.address}
+                            className="flex items-center justify-between gap-3 rounded-lg border px-4 py-3"
+                          >
+                            <span>
+                              <span className="font-medium">{entry.name}</span>
+                              <span className="text-muted-foreground ml-2">Sign in again to continue</span>
+                            </span>
+                            {reauthorize === undefined ? null : (
+                              <ReauthorizeDialog integration={integration} connection={entry} method={reauthorize} />
+                            )}
+                          </div>
+                        )
+                      })}
                   </div>
                 ))
               )}
@@ -350,9 +365,7 @@ function AccessStep({
   const [enabled, setEnabled] = useState<ReadonlySet<string>>(new Set())
   const [reviewAll, setReviewAll] = useState(false)
   const [connects, setConnects] = useState(true)
-  const tools = integration.tools.filter(
-    (tool) => tool.owner === connection.owner && tool.connection === connection.name
-  )
+  const tools = connectionTools(integration, connection)
   const selected = tools.filter((tool) => enabled.has(tool.name))
   const create = useMutation({
     mutationFn: () =>

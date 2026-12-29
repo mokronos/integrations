@@ -428,7 +428,6 @@ function useOAuthConnect(integration: IntegrationOverview, account: AccountChoic
   const session = useOAuthSession(start.data?.state.status === "pending" ? start.data.id : undefined)
   const state = session.data?.state ?? start.data?.state
   const waiting = state?.status === "pending"
-  const needsClient = state?.status === "needs-client"
 
   const failure = ((): OAuthFailure | undefined => {
     if (start.error !== null)
@@ -460,7 +459,7 @@ function useOAuthConnect(integration: IntegrationOverview, account: AccountChoic
   const fields =
     method === undefined ? null : (
       <div className="space-y-3">
-        {method.oauth?.supportsDynamicRegistration === true && !needsClient ? (
+        {method.oauth?.supportsDynamicRegistration === true && !replaceSavedClient ? (
           <Alert>
             <Check />
             <AlertTitle>Automatic client registration supported</AlertTitle>
@@ -535,6 +534,9 @@ function useOAuthConnect(integration: IntegrationOverview, account: AccountChoic
     start: authorize,
     reset: () => {
       start.reset()
+      setClientId("")
+      setClientSecret("")
+      setReplaceSavedClient(false)
       setPopupBlocked(false)
     }
   }

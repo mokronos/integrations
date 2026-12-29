@@ -94,7 +94,7 @@ export function OAuthSetupDialog() {
           <ErrorNotice
             title="Authorization failed"
             step="Provider authorization and token exchange"
-            error={new Error(state.message)}
+            error={state.error ?? new Error(state.message)}
           />
         ) : state.status === "pending" ? (
           <AwaitingAuthorization

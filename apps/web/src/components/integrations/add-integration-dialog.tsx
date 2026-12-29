@@ -158,7 +158,13 @@ export function AddIntegrationDialog({ onInstalled }: { readonly onInstalled?: (
   const error = trimmedQuery.length === 0 ? browse.error : searchTerm === trimmedQuery ? search.error : null
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next)
+        if (!next && !install.isPending) install.reset()
+      }}
+    >
       <DialogTrigger render={<Button />}>
         <Plus className="size-4" /> Add integration
       </DialogTrigger>

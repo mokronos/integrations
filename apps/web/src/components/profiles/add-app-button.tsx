@@ -62,7 +62,7 @@ export function AddAppButton({ profile }: { readonly profile: Profile }) {
             className="space-y-1.5"
             onSubmit={(event) => {
               event.preventDefault()
-              if (name.trim()) issue.mutate()
+              if (name.trim() && !issue.isPending) issue.mutate()
             }}
           >
             <Label htmlFor="app-name">App name</Label>
@@ -88,8 +88,11 @@ export function AddAppButton({ profile }: { readonly profile: Profile }) {
                 <Button
                   variant="outline"
                   onClick={() => {
-                    void navigator.clipboard.writeText(mcpConfiguration(name, mcpUrl, secret))
-                    toast.success("MCP configuration copied")
+                    void navigator.clipboard.writeText(mcpConfiguration(name, mcpUrl, secret)).then(
+                      () => toast.success("MCP configuration copied"),
+                      () =>
+                        toast.error("Could not copy the MCP configuration", { description: "Copy the key instead." })
+                    )
                   }}
                 >
                   <Plug className="size-4" /> Copy MCP configuration

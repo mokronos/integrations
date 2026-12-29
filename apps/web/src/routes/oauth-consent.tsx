@@ -1,12 +1,11 @@
 import { useState } from "react"
 import type { ReactNode } from "react"
-import { useQuery } from "@tanstack/react-query"
 import { ShieldCheck, SquareTerminal } from "lucide-react"
 import type { OAuthConsentDecision, ProfileId } from "@integragents/contracts"
 
 import type { OAuthConsent } from "@/lib/gateway"
 import { decideDeviceConsent, decideOAuthConsent, getDeviceConsent, getOAuthConsent } from "@/lib/gateway"
-import { useMutation } from "@/lib/queries"
+import { useMutation, useQuery } from "@/lib/queries"
 import { ErrorNotice } from "@/components/error-notice"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -51,22 +50,24 @@ function ConsentForm({
           <ShieldCheck className="size-5" /> {title}
         </CardTitle>
         <CardDescription>
-          {view === undefined ? (
-            <Skeleton className="h-5 w-64 max-w-full" />
-          ) : (
+          {view !== undefined ? (
             `${view.application.name} wants to connect to this gateway.`
-          )}
+          ) : error === null ? (
+            <Skeleton className="h-5 w-64 max-w-full" />
+          ) : null}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">
         {error === null ? null : <ErrorNotice title="Authorization failed" error={error} />}
         {notice}
         {view === undefined ? (
-          <div className="space-y-5" aria-hidden>
-            <Skeleton className="h-24 w-full" />
-            <Skeleton className="h-20 w-full" />
-            <Skeleton className="h-12 w-full" />
-          </div>
+          error !== null ? null : (
+            <div className="space-y-5" aria-hidden>
+              <Skeleton className="h-24 w-full" />
+              <Skeleton className="h-20 w-full" />
+              <Skeleton className="h-12 w-full" />
+            </div>
+          )
         ) : (
           <>
             <div className="rounded-md border p-3 text-sm">
@@ -214,7 +215,9 @@ export function OAuthDeviceRoute() {
         <form
           onSubmit={(event) => {
             event.preventDefault()
-            setCode(typed.trim())
+            const entered = typed.trim()
+            if (entered === code) void consent.refetch()
+            else setCode(entered)
           }}
         >
           <CardContent className="space-y-3">
@@ -233,8 +236,8 @@ export function OAuthDeviceRoute() {
             />
           </CardContent>
           <CardFooter className="mt-4 justify-end">
-            <Button type="submit" disabled={typed.trim() === ""}>
-              Continue
+            <Button type="submit" disabled={typed.trim() === "" || consent.isFetching}>
+              {consent.isFetching ? "Checking…" : "Continue"}
             </Button>
           </CardFooter>
         </form>

@@ -4,6 +4,7 @@ import type { Connection, IntegrationOverview, Profile } from "@integragents/con
 import { privateAccount, profileConnectionRef, sameConnectionRef } from "@integragents/contracts"
 
 import { ErrorNotice } from "@/components/error-notice"
+import { QueryError } from "@/components/page"
 import { ConnectFlow, type AccountChoice } from "@/components/integrations/connect-dialog"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -15,6 +16,7 @@ import {
   DialogHeader,
   DialogTitle
 } from "@/components/ui/dialog"
+import { connectionTools } from "@/lib/connection-tools"
 import { pluralise } from "@/lib/format"
 import * as gateway from "@/lib/gateway"
 import {
@@ -61,10 +63,30 @@ export function AllowDialog() {
     (connection) => connection.owner === owner && connection.name === account.name && connection.status === "connected"
   )
 
+  const unread = integrations.data === undefined || profiles.data === undefined
+
   return (
     <Dialog open onOpenChange={(next) => (next ? undefined : close())}>
       <DialogContent className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-xl">
-        {integration === undefined || profile === undefined || profile.revokedAt !== null ? (
+        {unread ? (
+          <>
+            <DialogHeader>
+              <DialogTitle>Could not open this link</DialogTitle>
+              <DialogDescription>The gateway did not say which service and profile it is for.</DialogDescription>
+            </DialogHeader>
+            <QueryError error={integrations.error ?? profiles.error} />
+            <DialogFooter>
+              <Button
+                onClick={() => {
+                  void integrations.refetch()
+                  void profiles.refetch()
+                }}
+              >
+                Try again
+              </Button>
+            </DialogFooter>
+          </>
+        ) : integration === undefined || profile === undefined || profile.revokedAt !== null ? (
           <>
             <DialogHeader>
               <DialogTitle>This link no longer works</DialogTitle>
@@ -104,7 +126,7 @@ function AllowStep({
   const invalidate = useInvalidate()
   const enabled = useProfileTools(profile.id)
   const connection = profileConnectionRef(account.owner, account.integration, account.name)
-  const offered = integration.tools.filter((tool) => tool.owner === account.owner && tool.connection === account.name)
+  const offered = connectionTools(integration, account)
   const asking = offered.filter((tool) => tool.defaultDecision === "require_approval").length
   const held = enabled.data?.filter((tool) => sameConnectionRef(tool.connection, connection)) ?? []
 
@@ -160,10 +182,17 @@ function AllowStep({
           profile gets it.
         </DialogDescription>
       </DialogHeader>
-      <ul className="text-muted-foreground list-disc space-y-1 pl-5 text-sm">
-        <li>Runs directly: {pluralise(offered.length - asking, "tool")} that can only read.</li>
-        <li>Asks you before each call: {pluralise(asking, "tool")} that can change something.</li>
-      </ul>
+      {offered.length === 0 ? (
+        <p className="text-muted-foreground text-sm">
+          This account offers no tools, so there is nothing to allow. Check {integration.name} for changes, then open
+          the link again.
+        </p>
+      ) : (
+        <ul className="text-muted-foreground list-disc space-y-1 pl-5 text-sm">
+          <li>Runs directly: {pluralise(offered.length - asking, "tool")} that can only read.</li>
+          <li>Asks you before each call: {pluralise(asking, "tool")} that can change something.</li>
+        </ul>
+      )}
       {allow.error === null ? null : <ErrorNotice title="Could not turn the tools on" error={allow.error} />}
       <DialogFooter>
         <Button variant="outline" onClick={onDone}>

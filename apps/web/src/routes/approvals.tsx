@@ -24,7 +24,7 @@ function Listing({
 }: {
   readonly error: Error | null
   readonly isPending: boolean
-  readonly approvals: ReadonlyArray<ListedApproval>
+  readonly approvals: ReadonlyArray<ListedApproval> | undefined
   readonly empty: string
   readonly selected: string | null
 }) {
@@ -38,7 +38,7 @@ function Listing({
       <QueryError error={error} />
       {isPending ? (
         <LoadingRows />
-      ) : approvals.length === 0 ? (
+      ) : approvals === undefined ? null : approvals.length === 0 ? (
         <Card>
           <CardContent className="text-muted-foreground flex flex-col items-center gap-2 py-12 text-sm">
             <ShieldCheck className="size-6" />
@@ -53,7 +53,7 @@ function Listing({
 }
 
 function Waiting({ selected }: { readonly selected: string | null }) {
-  const { data = [], error, isPending } = useApprovals()
+  const { data, error, isPending } = useApprovals()
   return (
     <Listing
       error={error}
@@ -68,19 +68,17 @@ function Waiting({ selected }: { readonly selected: string | null }) {
 function Decided({ selected }: { readonly selected: string | null }) {
   const [range, setRange] = useState(firstPage)
   const { data, error, isPending } = useDecidedApprovals(range)
-  const approvals = data?.approvals ?? []
-  const total = data?.total ?? 0
   return (
     <>
       <Listing
         error={error}
         isPending={isPending}
-        approvals={approvals}
+        approvals={data?.approvals}
         empty="Nothing decided yet."
         selected={selected}
       />
-      {isPending || (total === 0 && range.offset === 0) ? null : (
-        <Pagination range={range} shown={approvals.length} total={total} onChange={setRange} />
+      {data === undefined || (data.total === 0 && range.offset === 0) ? null : (
+        <Pagination range={range} shown={data.approvals.length} total={data.total} onChange={setRange} />
       )}
     </>
   )

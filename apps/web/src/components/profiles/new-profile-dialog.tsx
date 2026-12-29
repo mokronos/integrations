@@ -65,7 +65,7 @@ export function NewProfileDialog() {
           className="space-y-4"
           onSubmit={(event) => {
             event.preventDefault()
-            if (name.trim()) create.mutate()
+            if (name.trim() && !create.isPending) create.mutate()
           }}
         >
           <div className="space-y-1.5">

@@ -189,7 +189,7 @@ export function IntegrationDetail({ integration }: { readonly integration: Integ
   const disconnect = useMutation({
     mutationFn: gateway.removeConnection,
     onSuccess: () => {
-      invalidate(keys.integrations, keys.profiles)
+      invalidate(keys.integrations, keys.profiles, keys.overview)
       toast.success("Connection removed")
     }
   })
@@ -219,7 +219,7 @@ export function IntegrationDetail({ integration }: { readonly integration: Integ
                 <RefreshCcw className={cn("size-3", drift.isPending && "animate-spin")} />
                 Check for changes
               </Button>
-              <ConnectDialog key={integration.slug} integration={integration} />
+              <ConnectDialog integration={integration} />
               <RemoveIntegration integration={integration} />
             </div>
           </div>

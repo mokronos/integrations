@@ -201,10 +201,8 @@ function NotificationDestinations() {
       <CardContent className="space-y-2">
         {destinations.isPending ? <Skeleton className="h-14 w-full" /> : null}
         {destinations.error ? <ErrorNotice title="Could not load destinations" error={destinations.error} /> : null}
-        {!destinations.isPending && (destinations.data ?? []).length === 0 ? (
-          <p className="text-muted-foreground text-sm">No webhooks yet.</p>
-        ) : null}
-        {(destinations.data ?? []).map((destination) => (
+        {destinations.data?.length === 0 ? <p className="text-muted-foreground text-sm">No webhooks yet.</p> : null}
+        {destinations.data?.map((destination) => (
           <div key={destination.id} className="flex items-center gap-3 rounded-lg border p-3">
             <Bell className="text-muted-foreground size-4 shrink-0" />
             <div className="min-w-0 flex-1">

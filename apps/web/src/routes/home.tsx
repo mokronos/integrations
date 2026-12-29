@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item"
 import { pluralise, when } from "@/lib/format"
-import { useApprovals, useIntegrations, useOverview } from "@/lib/queries"
+import { useApprovals, useIntegrations, useOverview, useOwnOwner } from "@/lib/queries"
 
 /** Pending calls shown here before the rest wait on the Approvals page. */
 const pendingShown = 3
@@ -52,6 +52,7 @@ export function HomeRoute() {
   const integrations = useIntegrations()
   const pending = useApprovals()
   const session = useSession()
+  const ownOwner = useOwnOwner()
   const counts = overview.data
 
   if (
@@ -66,7 +67,7 @@ export function HomeRoute() {
 
   const broken = (integrations.data ?? []).flatMap((integration) =>
     integration.connections
-      .filter((connection) => connection.status !== "connected")
+      .filter(({ owner, status }) => status !== "connected" && (owner === "org" || owner === ownOwner))
       .map((connection) => ({
         key: `${integration.slug}/${connection.owner}/${connection.name}`,
         integration,
@@ -102,12 +103,14 @@ export function HomeRoute() {
         {pending.isPending || integrations.isPending ? (
           <LoadingRows rows={2} />
         ) : waiting.length === 0 && broken.length === 0 ? (
-          <Card>
-            <CardContent className="text-muted-foreground flex items-center gap-2 py-6 text-sm">
-              <PartyPopper className="size-4" />
-              Nothing is waiting for you.
-            </CardContent>
-          </Card>
+          pending.data === undefined || integrations.data === undefined ? null : (
+            <Card>
+              <CardContent className="text-muted-foreground flex items-center gap-2 py-6 text-sm">
+                <PartyPopper className="size-4" />
+                Nothing is waiting for you.
+              </CardContent>
+            </Card>
+          )
         ) : (
           <>
             {broken.map((issue) => (
@@ -162,14 +165,14 @@ export function HomeRoute() {
         <CardContent>
           {overview.isPending ? (
             <LoadingRows rows={5} />
-          ) : (counts?.recentActivity ?? []).length === 0 ? (
+          ) : counts === undefined ? null : counts.recentActivity.length === 0 ? (
             <div className="text-muted-foreground flex items-center gap-2 py-6 text-sm">
               <Activity className="size-4" />
               No calls yet.
             </div>
           ) : (
             <div className="divide-y">
-              {(counts?.recentActivity ?? []).map((record) => (
+              {counts.recentActivity.map((record) => (
                 <div key={record.id} className="flex min-w-0 items-center gap-3 py-3">
                   <AuditOutcomeBadge outcome={record.outcome} />
                   <ToolIdentity

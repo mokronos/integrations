@@ -40,7 +40,7 @@ export function ProfilesRoute() {
       <QueryError error={profiles.error} />
       {profiles.isPending ? (
         <LoadingRows />
-      ) : (
+      ) : profiles.data === undefined ? null : (
         <Card>
           <CardContent className="p-0">
             <Table>
@@ -117,7 +117,7 @@ export function ProfileDetailRoute() {
       {profile === undefined ? (
         profiles.isPending ? (
           <LoadingRows />
-        ) : (
+        ) : profiles.data === undefined ? null : (
           <p className="text-muted-foreground text-sm">This profile does not exist.</p>
         )
       ) : (

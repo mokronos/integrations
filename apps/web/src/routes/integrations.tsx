@@ -79,7 +79,7 @@ export function IntegrationsRoute() {
 
       {integrations.isPending ? (
         <IntegrationsSkeleton />
-      ) : all.length === 0 ? (
+      ) : integrations.data === undefined ? null : all.length === 0 ? (
         <Card>
           <CardContent className="text-muted-foreground py-10 text-center text-sm">
             No integrations yet. Add one to get started.
@@ -123,7 +123,7 @@ export function IntegrationsRoute() {
             </CardContent>
           </Card>
 
-          {selected === undefined ? null : <IntegrationDetail integration={selected} />}
+          {selected === undefined ? null : <IntegrationDetail key={selected.slug} integration={selected} />}
         </div>
       )}
     </Page>
