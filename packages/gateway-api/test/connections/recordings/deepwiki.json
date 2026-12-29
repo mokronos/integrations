@@ -1,0 +1,87 @@
+{
+  "endpoint": "https://mcp.deepwiki.com/mcp",
+  "exchanges": [
+    {
+      "method": "POST",
+      "url": "https://mcp.deepwiki.com/mcp",
+      "rpc": "server/discover",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "method": "POST",
+      "url": "https://mcp.deepwiki.com/mcp",
+      "rpc": "initialize",
+      "status": 200,
+      "headers": {
+        "content-type": "text/event-stream"
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://mcp.deepwiki.com/mcp",
+      "status": 405,
+      "headers": {
+        "content-type": "text/plain; charset=utf-8"
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://mcp.deepwiki.com/.well-known/oauth-protected-resource/mcp",
+      "status": 404,
+      "headers": {
+        "content-type": "text/plain; charset=utf-8"
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://mcp.deepwiki.com/.well-known/oauth-protected-resource",
+      "status": 404,
+      "headers": {
+        "content-type": "text/plain; charset=utf-8"
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://mcp.deepwiki.com/.well-known/oauth-authorization-server/mcp",
+      "status": 404,
+      "headers": {
+        "content-type": "text/plain; charset=utf-8"
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://mcp.deepwiki.com/.well-known/openid-configuration/mcp",
+      "status": 404,
+      "headers": {
+        "content-type": "text/plain; charset=utf-8"
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://mcp.deepwiki.com/mcp/.well-known/openid-configuration",
+      "status": 404,
+      "headers": {
+        "content-type": "text/plain; charset=utf-8"
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://mcp.deepwiki.com/.well-known/oauth-authorization-server",
+      "status": 404,
+      "headers": {
+        "content-type": "text/plain; charset=utf-8"
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://mcp.deepwiki.com/.well-known/openid-configuration",
+      "status": 404,
+      "headers": {
+        "content-type": "text/plain; charset=utf-8"
+      }
+    }
+  ]
+}

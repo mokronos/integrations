@@ -1,0 +1,181 @@
+{
+  "endpoint": "https://mcp.slack.com/mcp",
+  "exchanges": [
+    {
+      "method": "POST",
+      "url": "https://mcp.slack.com/mcp",
+      "rpc": "server/discover",
+      "status": 401,
+      "headers": {
+        "content-type": "application/json",
+        "www-authenticate": "Bearer resource_metadata=\"https://mcp.slack.com/.well-known/oauth-protected-resource\""
+      },
+      "body": {
+        "jsonrpc": "2.0",
+        "id": null,
+        "error": {
+          "code": -32001,
+          "message": "missing_authorization_header"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "url": "https://mcp.slack.com/mcp",
+      "rpc": "initialize",
+      "status": 401,
+      "headers": {
+        "content-type": "application/json",
+        "www-authenticate": "Bearer resource_metadata=\"https://mcp.slack.com/.well-known/oauth-protected-resource\""
+      },
+      "body": {
+        "jsonrpc": "2.0",
+        "id": null,
+        "error": {
+          "code": -32001,
+          "message": "missing_authorization_header"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://mcp.slack.com/mcp",
+      "status": 401,
+      "headers": {
+        "content-type": "application/json",
+        "www-authenticate": "Bearer resource_metadata=\"https://mcp.slack.com/.well-known/oauth-protected-resource\""
+      },
+      "body": {
+        "jsonrpc": "2.0",
+        "id": null,
+        "error": {
+          "code": -32001,
+          "message": "missing_authorization_header"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://mcp.slack.com/.well-known/oauth-protected-resource",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": {
+        "resource": "https://mcp.slack.com",
+        "authorization_servers": ["https://mcp.slack.com"],
+        "bearer_methods_supported": ["header", "form"],
+        "scopes_supported": [
+          "canvases:read",
+          "canvases:write",
+          "channels:history",
+          "channels:read",
+          "channels:write",
+          "chat:write",
+          "emoji:read",
+          "files:read",
+          "files:write",
+          "groups:history",
+          "groups:read",
+          "groups:write",
+          "im:history",
+          "im:read",
+          "im:write",
+          "lists:read",
+          "lists:write",
+          "mpim:history",
+          "mpim:read",
+          "mpim:write",
+          "pins:read",
+          "pins:write",
+          "reactions:read",
+          "reactions:write",
+          "search:read.files",
+          "search:read.im",
+          "search:read.mpim",
+          "search:read.private",
+          "search:read.public",
+          "search:read.users",
+          "todos:read",
+          "todos:write",
+          "users:read",
+          "users:read.email"
+        ],
+        "resource_name": "Slack API",
+        "resource_documentation": "https://api.slack.com",
+        "tls_client_certificate_bound_access_tokens": false
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://mcp.slack.com/.well-known/oauth-protected-resource/mcp",
+      "status": 404,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://mcp.slack.com/.well-known/oauth-authorization-server",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": {
+        "issuer": "https://mcp.slack.com",
+        "authorization_endpoint": "https://slack.com/oauth/v2_user/authorize",
+        "token_endpoint": "https://slack.com/api/oauth.v2.user.access",
+        "response_types_supported": ["code"],
+        "grant_types_supported": ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:jwt-bearer"],
+        "token_endpoint_auth_methods_supported": ["client_secret_post"],
+        "code_challenge_methods_supported": ["S256"],
+        "scopes_supported": [
+          "canvases:read",
+          "canvases:write",
+          "channels:history",
+          "channels:read",
+          "channels:write",
+          "chat:write",
+          "emoji:read",
+          "files:read",
+          "files:write",
+          "groups:history",
+          "groups:read",
+          "groups:write",
+          "im:history",
+          "im:read",
+          "im:write",
+          "lists:read",
+          "lists:write",
+          "mpim:history",
+          "mpim:read",
+          "mpim:write",
+          "pins:read",
+          "pins:write",
+          "reactions:read",
+          "reactions:write",
+          "search:read.files",
+          "search:read.im",
+          "search:read.mpim",
+          "search:read.private",
+          "search:read.public",
+          "search:read.users",
+          "todos:read",
+          "todos:write",
+          "users:read",
+          "users:read.email"
+        ],
+        "authorization_grant_profiles_supported": ["urn:ietf:params:oauth:grant-profile:id-jag"]
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://mcp.slack.com/.well-known/openid-configuration",
+      "status": 302,
+      "headers": {
+        "content-type": "text/html",
+        "location": "https://mcp-9827.slack.com/.well-known/openid-configuration"
+      }
+    }
+  ]
+}

@@ -1,0 +1,85 @@
+{
+  "endpoint": "https://learn.microsoft.com/api/mcp",
+  "exchanges": [
+    {
+      "method": "POST",
+      "url": "https://learn.microsoft.com/api/mcp",
+      "rpc": "server/discover",
+      "status": 200,
+      "headers": {
+        "content-type": "text/event-stream"
+      }
+    },
+    {
+      "method": "POST",
+      "url": "https://learn.microsoft.com/api/mcp",
+      "rpc": "initialize",
+      "status": 200,
+      "headers": {
+        "content-type": "text/event-stream"
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://learn.microsoft.com/api/mcp",
+      "status": 405,
+      "headers": {
+        "content-type": "text/html"
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://learn.microsoft.com/.well-known/oauth-protected-resource/api/mcp",
+      "status": 302,
+      "headers": {
+        "location": "/en-us/.well-known/oauth-protected-resource/api/mcp"
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://learn.microsoft.com/.well-known/oauth-protected-resource",
+      "status": 302,
+      "headers": {
+        "location": "/en-us/.well-known/oauth-protected-resource"
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://learn.microsoft.com/.well-known/oauth-authorization-server/api/mcp",
+      "status": 302,
+      "headers": {
+        "location": "/en-us/.well-known/oauth-authorization-server/api/mcp"
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://learn.microsoft.com/.well-known/openid-configuration/api/mcp",
+      "status": 302,
+      "headers": {
+        "location": "/en-us/.well-known/openid-configuration/api/mcp"
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://learn.microsoft.com/api/mcp/.well-known/openid-configuration",
+      "status": 405,
+      "headers": {}
+    },
+    {
+      "method": "GET",
+      "url": "https://learn.microsoft.com/.well-known/oauth-authorization-server",
+      "status": 302,
+      "headers": {
+        "location": "/en-us/.well-known/oauth-authorization-server"
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://learn.microsoft.com/.well-known/openid-configuration",
+      "status": 302,
+      "headers": {
+        "location": "/en-us/.well-known/openid-configuration"
+      }
+    }
+  ]
+}

@@ -1,0 +1,105 @@
+{
+  "endpoint": "https://mcp.stripe.com",
+  "exchanges": [
+    {
+      "method": "POST",
+      "url": "https://mcp.stripe.com",
+      "rpc": "server/discover",
+      "status": 401,
+      "headers": {
+        "content-type": "application/json",
+        "www-authenticate": "Bearer resource_metadata=\"https://mcp.stripe.com/.well-known/oauth-protected-resource\""
+      },
+      "body": {
+        "error": "Unauthorized. See https://docs.stripe.com/mcp for usage instructions.",
+        "error_code": "missing_api_key",
+        "error_description": "No valid API key provided."
+      }
+    },
+    {
+      "method": "POST",
+      "url": "https://mcp.stripe.com",
+      "rpc": "initialize",
+      "status": 401,
+      "headers": {
+        "content-type": "application/json",
+        "www-authenticate": "Bearer resource_metadata=\"https://mcp.stripe.com/.well-known/oauth-protected-resource\""
+      },
+      "body": {
+        "error": "Unauthorized. See https://docs.stripe.com/mcp for usage instructions.",
+        "error_code": "missing_api_key",
+        "error_description": "No valid API key provided."
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://mcp.stripe.com",
+      "status": 401,
+      "headers": {
+        "content-type": "application/json",
+        "www-authenticate": "Bearer resource_metadata=\"https://mcp.stripe.com/.well-known/oauth-protected-resource\""
+      },
+      "body": {
+        "error": "Unauthorized. See https://docs.stripe.com/mcp for usage instructions.",
+        "error_code": "missing_api_key",
+        "error_description": "No valid API key provided."
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://mcp.stripe.com/.well-known/oauth-protected-resource",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": {
+        "resource": "https://mcp.stripe.com",
+        "scopes_supported": ["mcp"],
+        "authorization_servers": ["https://access.stripe.com/mcp"]
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://access.stripe.com/.well-known/oauth-authorization-server/mcp",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": {
+        "issuer": "https://access.stripe.com/mcp",
+        "authorization_endpoint": "https://access.stripe.com/mcp/oauth2/authorize",
+        "token_endpoint": "https://access.stripe.com/mcp/oauth2/token",
+        "registration_endpoint": "https://access.stripe.com/mcp/oauth2/register",
+        "revocation_endpoint": "https://access.stripe.com/mcp/oauth2/revoke",
+        "response_types_supported": ["code"],
+        "scopes_supported": ["mcp"],
+        "response_modes_supported": ["query"],
+        "grant_types_supported": ["authorization_code", "refresh_token"],
+        "token_endpoint_auth_methods_supported": ["none"],
+        "code_challenge_methods_supported": ["S256"]
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://access.stripe.com/.well-known/openid-configuration/mcp",
+      "status": 404,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": {
+        "error": {
+          "message": "Unrecognized request URL (GET: /.well-known/openid-configuration/mcp). Please see https://stripe.com/docs or we can help at https://support.stripe.com/.",
+          "type": "invalid_request_error"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://access.stripe.com/mcp/.well-known/openid-configuration",
+      "status": 404,
+      "headers": {
+        "content-type": "application/json"
+      }
+    }
+  ]
+}

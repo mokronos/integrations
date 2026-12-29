@@ -1,0 +1,108 @@
+{
+  "endpoint": "https://mcp.exa.ai/mcp",
+  "exchanges": [
+    {
+      "method": "POST",
+      "url": "https://mcp.exa.ai/mcp",
+      "rpc": "server/discover",
+      "status": 400,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": {
+        "jsonrpc": "2.0",
+        "error": {
+          "code": -32000,
+          "message": "Bad Request: Unsupported protocol version: 2026-07-28 (supported versions: 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05, 2024-10-07)"
+        },
+        "id": null
+      }
+    },
+    {
+      "method": "POST",
+      "url": "https://mcp.exa.ai/mcp",
+      "rpc": "initialize",
+      "status": 200,
+      "headers": {
+        "content-type": "text/event-stream"
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://mcp.exa.ai/mcp",
+      "status": 405,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": {
+        "jsonrpc": "2.0",
+        "error": {
+          "code": -32000,
+          "message": "Method not allowed."
+        },
+        "id": null
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://mcp.exa.ai/.well-known/oauth-protected-resource/mcp",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": {
+        "resource": "https://mcp.exa.ai/mcp",
+        "authorization_servers": ["https://auth.exa.ai"],
+        "scopes_supported": ["mcp:tools"],
+        "bearer_methods_supported": ["header"]
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://mcp.exa.ai/.well-known/oauth-protected-resource",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": {
+        "resource": "https://mcp.exa.ai",
+        "authorization_servers": ["https://auth.exa.ai"],
+        "scopes_supported": ["mcp:tools"],
+        "bearer_methods_supported": ["header"]
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://auth.exa.ai/.well-known/oauth-authorization-server",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": {
+        "issuer": "https://auth.exa.ai",
+        "authorization_endpoint": "https://auth.exa.ai/oauth/authorize",
+        "token_endpoint": "https://auth.exa.ai/api/oauth/token",
+        "registration_endpoint": "https://auth.exa.ai/api/oauth/register",
+        "revocation_endpoint": "https://auth.exa.ai/api/oauth/revoke",
+        "userinfo_endpoint": "https://auth.exa.ai/api/oauth/userinfo",
+        "jwks_uri": "https://auth.exa.ai/api/oauth/jwks",
+        "response_types_supported": ["code"],
+        "grant_types_supported": ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:jwt-bearer"],
+        "authorization_grant_profiles_supported": ["urn:ietf:params:oauth:grant-profile:id-jag"],
+        "code_challenge_methods_supported": ["S256"],
+        "token_endpoint_auth_methods_supported": ["none"],
+        "scopes_supported": ["mcp:tools", "mcp:monitors:read", "mcp:monitors:write"],
+        "client_id_metadata_document_supported": true,
+        "authorization_response_iss_parameter_supported": true
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://auth.exa.ai/.well-known/openid-configuration",
+      "status": 404,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      }
+    }
+  ]
+}

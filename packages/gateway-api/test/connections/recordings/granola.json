@@ -1,0 +1,163 @@
+{
+  "endpoint": "https://mcp.granola.ai/mcp",
+  "exchanges": [
+    {
+      "method": "POST",
+      "url": "https://mcp.granola.ai/mcp",
+      "rpc": "server/discover",
+      "status": 400,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": {
+        "jsonrpc": "2.0",
+        "error": {
+          "code": -32000,
+          "message": "Bad Request: Unsupported protocol version: 2026-07-28 (supported versions: 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05, 2024-10-07)"
+        },
+        "id": null
+      }
+    },
+    {
+      "method": "POST",
+      "url": "https://mcp.granola.ai/mcp",
+      "rpc": "initialize",
+      "status": 401,
+      "headers": {
+        "content-type": "application/json",
+        "www-authenticate": "Bearer resource_metadata=\"https://mcp.granola.ai/.well-known/oauth-protected-resource\""
+      },
+      "body": {
+        "message": "Unauthorized"
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://mcp.granola.ai/mcp",
+      "status": 401,
+      "headers": {
+        "content-type": "application/json",
+        "www-authenticate": "Bearer resource_metadata=\"https://mcp.granola.ai/.well-known/oauth-protected-resource\""
+      },
+      "body": {
+        "message": "Unauthorized"
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://mcp.granola.ai/.well-known/oauth-protected-resource",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": {
+        "resource": "https://mcp.granola.ai/mcp",
+        "authorization_servers": ["https://mcp-auth.granola.ai"],
+        "bearer_methods_supported": ["header"],
+        "scopes_supported": ["mcp"]
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://mcp.granola.ai/.well-known/oauth-protected-resource/mcp",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": {
+        "resource": "https://mcp.granola.ai/mcp",
+        "authorization_servers": ["https://mcp-auth.granola.ai"],
+        "bearer_methods_supported": ["header"],
+        "scopes_supported": ["mcp"]
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://mcp-auth.granola.ai/.well-known/oauth-authorization-server",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": {
+        "authorization_response_iss_parameter_supported": true,
+        "authorization_grant_profiles_supported": ["urn:ietf:params:oauth:grant-profile:id-jag"],
+        "authorization_endpoint": "https://mcp-auth.granola.ai/oauth2/authorize",
+        "client_id_metadata_document_supported": true,
+        "code_challenge_methods_supported": ["S256"],
+        "device_authorization_endpoint": "https://mcp-auth.granola.ai/oauth2/device_authorization",
+        "grant_types_supported": [
+          "authorization_code",
+          "refresh_token",
+          "urn:ietf:params:oauth:grant-type:device_code",
+          "urn:ietf:params:oauth:grant-type:jwt-bearer",
+          "urn:ietf:params:oauth:grant-type:token-exchange"
+        ],
+        "introspection_endpoint": "https://mcp-auth.granola.ai/oauth2/introspection",
+        "issuer": "https://mcp-auth.granola.ai",
+        "jwks_uri": "https://mcp-auth.granola.ai/oauth2/jwks",
+        "registration_endpoint": "https://mcp-auth.granola.ai/oauth2/register",
+        "scopes_supported": ["email", "offline_access", "openid", "profile"],
+        "response_modes_supported": ["query"],
+        "response_types_supported": ["code"],
+        "revocation_endpoint": "https://mcp-auth.granola.ai/oauth2/revoke",
+        "revocation_endpoint_auth_methods_supported": [
+          "none",
+          "client_secret_post",
+          "client_secret_basic",
+          "private_key_jwt"
+        ],
+        "token_endpoint": "https://mcp-auth.granola.ai/oauth2/token",
+        "token_endpoint_auth_methods_supported": [
+          "none",
+          "client_secret_post",
+          "client_secret_basic",
+          "private_key_jwt"
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://mcp-auth.granola.ai/.well-known/openid-configuration",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": {
+        "issuer": "https://mcp-auth.granola.ai",
+        "authorization_endpoint": "https://mcp-auth.granola.ai/oauth2/authorize",
+        "authorization_response_iss_parameter_supported": true,
+        "code_challenge_methods_supported": ["S256"],
+        "device_authorization_endpoint": "https://mcp-auth.granola.ai/oauth2/device_authorization",
+        "grant_types_supported": [
+          "authorization_code",
+          "client_credentials",
+          "refresh_token",
+          "urn:ietf:params:oauth:grant-type:device_code",
+          "urn:ietf:params:oauth:grant-type:jwt-bearer",
+          "urn:ietf:params:oauth:grant-type:token-exchange"
+        ],
+        "id_token_signing_alg_values_supported": ["RS256"],
+        "introspection_endpoint": "https://mcp-auth.granola.ai/oauth2/introspection",
+        "jwks_uri": "https://mcp-auth.granola.ai/oauth2/jwks",
+        "response_types_supported": ["code"],
+        "revocation_endpoint": "https://mcp-auth.granola.ai/oauth2/revoke",
+        "revocation_endpoint_auth_methods_supported": [
+          "none",
+          "client_secret_post",
+          "client_secret_basic",
+          "private_key_jwt"
+        ],
+        "scopes_supported": ["email", "offline_access", "openid", "profile"],
+        "subject_types_supported": ["public"],
+        "token_endpoint": "https://mcp-auth.granola.ai/oauth2/token",
+        "token_endpoint_auth_methods_supported": [
+          "none",
+          "client_secret_post",
+          "client_secret_basic",
+          "private_key_jwt"
+        ],
+        "userinfo_endpoint": "https://mcp-auth.granola.ai/oauth2/userinfo"
+      }
+    }
+  ]
+}

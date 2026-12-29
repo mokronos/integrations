@@ -1,0 +1,102 @@
+{
+  "endpoint": "https://mcp.miro.com/",
+  "exchanges": [
+    {
+      "method": "POST",
+      "url": "https://mcp.miro.com/",
+      "rpc": "server/discover",
+      "status": 401,
+      "headers": {
+        "content-type": "application/json",
+        "www-authenticate": "Bearer resource_metadata=\"https://mcp.miro.com/.well-known/oauth-protected-resource\""
+      },
+      "body": {
+        "error": "Authentication required"
+      }
+    },
+    {
+      "method": "POST",
+      "url": "https://mcp.miro.com/",
+      "rpc": "initialize",
+      "status": 401,
+      "headers": {
+        "content-type": "application/json",
+        "www-authenticate": "Bearer resource_metadata=\"https://mcp.miro.com/.well-known/oauth-protected-resource\""
+      },
+      "body": {
+        "error": "Authentication required"
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://mcp.miro.com/",
+      "status": 401,
+      "headers": {
+        "content-type": "application/json",
+        "www-authenticate": "Bearer resource_metadata=\"https://mcp.miro.com/.well-known/oauth-protected-resource\""
+      },
+      "body": {
+        "error": "Authentication required"
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://mcp.miro.com/.well-known/oauth-protected-resource",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": {
+        "resource": "https://mcp.miro.com/",
+        "authorization_servers": ["https://mcp.miro.com/"],
+        "scopes_supported": ["boards:read", "boards:write", "openid", "email"],
+        "bearer_methods_supported": ["header"]
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://mcp.miro.com/.well-known/oauth-authorization-server",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": {
+        "issuer": "https://mcp.miro.com/",
+        "authorization_endpoint": "https://mcp.miro.com/authorize",
+        "token_endpoint": "https://mcp.miro.com/token",
+        "registration_endpoint": "https://mcp.miro.com/register",
+        "scopes_supported": ["boards:read", "boards:write", "openid", "email"],
+        "response_types_supported": ["code"],
+        "grant_types_supported": ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:jwt-bearer"],
+        "token_endpoint_auth_methods_supported": ["client_secret_post", "client_secret_basic"],
+        "service_documentation": "https://developers.miro.com/docs/miro-mcp#installing-miro-mcp-team-selection",
+        "code_challenge_methods_supported": ["S256"],
+        "authorization_grant_profiles_supported": ["urn:ietf:params:oauth:grant-profile:id-jag"]
+      }
+    },
+    {
+      "method": "GET",
+      "url": "https://mcp.miro.com/.well-known/openid-configuration",
+      "status": 200,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": {
+        "issuer": "https://mcp.miro.com/",
+        "token_endpoint": "https://mcp.miro.com/token",
+        "token_endpoint_auth_methods_supported": ["none"],
+        "grant_types_supported": ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:jwt-bearer"],
+        "authorization_endpoint": "https://mcp.miro.com/authorize",
+        "registration_endpoint": "https://mcp.miro.com/register",
+        "response_types_supported": ["code"],
+        "subject_types_supported": ["public"],
+        "id_token_signing_alg_values_supported": ["HS256"],
+        "scopes_supported": ["boards:read", "boards:write", "openid", "email"],
+        "claims_supported": ["iss", "sub", "aud", "exp", "iat", "email", "email_verified"],
+        "code_challenge_methods_supported": ["S256"],
+        "revocation_endpoint": "https://mcp.miro.com/oidc/revoke",
+        "audience": "https://mcp.miro.com"
+      }
+    }
+  ]
+}
