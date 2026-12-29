@@ -9,7 +9,7 @@ import {
   StreamableHTTPClientTransport
 } from "@modelcontextprotocol/client"
 import type { FetchLike, VersionNegotiationMode } from "@modelcontextprotocol/client"
-import { Clock, Context, Data, Duration, Effect, Exit, Option, Predicate, Schema, Scope } from "effect"
+import { Clock, Context, Data, Duration, Effect, Exit, Option, Predicate, Random, Schema, Scope } from "effect"
 import { McpError } from "../errors.ts"
 import { gatewayUserAgent } from "../egress/egress.ts"
 import { hostOf, refusedDestination, transportCode } from "../unreachable.ts"
@@ -348,6 +348,8 @@ const openSession = (
       })),
       ({ client, transport }) => release(client, transport)
     )
+    // The SDK numbers every client's requests from 0, and a server may be asked over several sessions at once.
+    client["_requestMessageId"] = yield* Random.nextIntBetween(1, 2 ** 30)
     client.setRequestHandler("elicitation/create", async (request) => {
       declined.push(request.params.message)
       return legacyElicitationAnswer

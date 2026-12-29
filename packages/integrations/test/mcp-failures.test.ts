@@ -296,6 +296,18 @@ describe("MCP upstream failures", () => {
     }).pipe(Effect.provide(services), Effect.scoped)
   )
 
+  it.live("gives requests waiting on one server ids of their own", () =>
+    Effect.gen(function* () {
+      const ids = new Set<JsonRpcRequest["id"]>()
+      const fixture = yield* modern((id) => {
+        ids.add(id)
+        return Response.json({ jsonrpc: "2.0", id, result: { ...complete, content: [] } })
+      })
+      yield* Effect.all([callTool(fixture.endpoint), callTool(fixture.endpoint)], { concurrency: "unbounded" })
+      expect(ids.size).toBe(2)
+    }).pipe(Effect.provide(services))
+  )
+
   it.live("sends a User-Agent on the probe and every session request", () =>
     Effect.gen(function* () {
       const fixture = yield* modern((id) => Response.json({ jsonrpc: "2.0", id, result: { ...complete, content: [] } }))
