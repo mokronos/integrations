@@ -175,6 +175,7 @@ const mcpClient = (
   secret: string,
   options: {
     readonly elicitation: boolean
+    readonly protocol?: "legacy"
     readonly answers?: Record<string, Record<string, string>>
     readonly asked?: Array<string>
   }
@@ -185,7 +186,7 @@ const mcpClient = (
         { name: "gateway-test", version: "1.0.0" },
         {
           capabilities: options.elicitation ? { elicitation: { form: {} } } : {},
-          versionNegotiation: { mode: { pin: "2026-07-28" } },
+          versionNegotiation: { mode: options.protocol ?? { pin: "2026-07-28" } },
           inputRequired: { autoFulfill: options.answers !== undefined }
         }
       )
@@ -278,28 +279,44 @@ describe("relaying an upstream server's input requests", () => {
             )
           )
         }
-        expect(upstream.runs).toEqual([{ who: "w" }])
         const invalidParams = { code: ProtocolErrorCode.InvalidParams, text: "" }
         expect(yield* retry("w", tampered)).toEqual(invalidParams)
         expect(yield* retry("w", "asked-for-w")).toEqual(invalidParams)
         expect((yield* retry("someone else", round.requestState)).text).toContain(
           "Invalid requestState: it does not belong to this call"
         )
+        expect(upstream.runs).toEqual([{ who: "w" }])
       })
     ).pipe(Effect.provide(testServices))
   )
 
-  it.effect("tells a caller that cannot answer forms what the tool needs instead", () =>
+  it.effect("refuses a 2026-07-28 client the forms it cannot answer, by the capability it lacks", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const { handle, secret, upstream, tool } = yield* setup("allow")
-        const fallback = "Only an MCP client that supports elicitation (protocol 2026-07-28) can answer it"
+        const send = rawMcp(handle, secret, {})
 
-        const formless = yield* mcpClient(handle, secret, { elicitation: false })
-        const overMcp = yield* Effect.promise(() => formless.callTool({ name: tool, arguments: { who: "w" } }))
-        expect(overMcp.isError).toBe(true)
-        expect(mcpText(overMcp)).toContain(fallback)
+        const refused = yield* send("tools/call", { name: tool, arguments: { who: "w" } })
+
+        expect(refused["error"]).toMatchObject({
+          code: ProtocolErrorCode.MissingRequiredClientCapability,
+          data: { requiredCapabilities: { elicitation: {} } }
+        })
         expect(upstream.runs).toEqual([{ who: "w" }])
+      })
+    ).pipe(Effect.provide(testServices))
+  )
+
+  it.effect("tells a client of an older protocol what the tool needs instead", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { handle, secret, tool } = yield* setup("allow")
+        const older = yield* mcpClient(handle, secret, { elicitation: true, protocol: "legacy" })
+
+        const told = yield* Effect.promise(() => older.callTool({ name: tool, arguments: { who: "w" } }))
+
+        expect(told.isError).toBe(true)
+        expect(mcpText(told)).toContain("Only an MCP client that supports elicitation (protocol 2026-07-28)")
       })
     ).pipe(Effect.provide(testServices))
   )

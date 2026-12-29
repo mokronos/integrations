@@ -248,21 +248,20 @@ const upstreamInputPrefix = "upstream/"
 const decodeRequestState = Schema.decodeUnknownOption(Schema.String)
 
 /**
- * A client that can answer an elicitation can answer the upstream's rounds
- * too. When it calls again with `requestState`, its answers to the upstream
- * keys go back without their prefix.
+ * Every 2026-07-28 client gets the upstream's rounds. When it calls again with
+ * `requestState`, its answers to the upstream keys go back without their prefix.
  */
 const interactionOf = (context: ServerContext): Interaction => {
-  const elicitation = elicitationOf(context)
-  const relay = elicitation.form || elicitation.url
+  const relay = context.mcpReq.envelope !== undefined
   const requestState = Option.getOrUndefined(decodeRequestState(context.mcpReq.requestState()))
   if (requestState === undefined) return { relay }
   const upstream = relayedAnswers(context.mcpReq.inputResponses, upstreamInputPrefix)
   return { relay, answer: { inputResponses: upstream, requestState } }
 }
 
-const relayedRound = (inputRequests: InputRequests, requestState: string, elicitation: McpCaller["elicitation"]) =>
-  Option.match(relayedRequests(inputRequests, elicitation, upstreamInputPrefix), {
+/** The SDK refuses a client that did not declare what a request needs, by the capability it lacks. */
+const relayedRound = (inputRequests: InputRequests, requestState: string) =>
+  Option.match(relayedRequests(inputRequests, { form: true, url: true }, upstreamInputPrefix), {
     onNone: (): CallReply => ({
       content: [{ type: "text", text: unrelayableInputMessage(inputRequests) }],
       isError: true
@@ -319,7 +318,7 @@ const replyOf = (
         })
       )
     case "input-required":
-      return Effect.succeed(relayedRound(output.inputRequests, output.requestState, caller.elicitation))
+      return Effect.succeed(relayedRound(output.inputRequests, output.requestState))
   }
 }
 
@@ -570,10 +569,10 @@ const askedTools = Effect.fnUntraced(function* (reach: Reach, tools: Asked["tool
   const shown = new Set(shownAccounts(reach.profile, accounts).map(({ held }) => connectionRefKey(held)))
   return listed.filter(({ connection }) => shown.has(connectionRefKey(connection)))
 })
+
 const isProfileRound = Effect.fnUntraced(function* (profileId: ProfileId, state: string) {
   return yield* isRoundState(yield* GatewayStoreService, state, profileId)
 })
-
 
 const profileInstructions = Effect.fnUntraced(function* (reach: Reach) {
   const integrations = yield* Integrations

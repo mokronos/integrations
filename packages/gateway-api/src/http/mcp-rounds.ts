@@ -43,7 +43,7 @@ const relayedRequest = (request: Json, elicitation: McpCaller["elicitation"]): O
       )
   )
 
-/** Every request under its prefixed key, or nothing when the client cannot show one of them. */
+/** Every request under its prefixed key, or nothing when one of them cannot be shown in the modes of `elicitation`. */
 export const relayedRequests = (
   requests: InputRequests,
   elicitation: McpCaller["elicitation"],
