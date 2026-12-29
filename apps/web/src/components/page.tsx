@@ -1,9 +1,11 @@
 import { useState, type ReactNode } from "react"
 import type { UseQueryResult } from "@tanstack/react-query"
-import { Check, RefreshCw } from "lucide-react"
+import { Check, RefreshCw, type LucideIcon } from "lucide-react"
+import { Link } from "react-router"
 
 import { ErrorNotice } from "@/components/error-notice"
 import { Button } from "@/components/ui/button"
+import { Card, CardContent } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
 
@@ -29,6 +31,48 @@ export function Page({
       </header>
       {children}
     </div>
+  )
+}
+
+export function Section({
+  title,
+  description,
+  action,
+  children
+}: {
+  readonly title: string
+  readonly description?: string
+  readonly action?: { readonly label: string; readonly to: string }
+  readonly children: ReactNode
+}) {
+  return (
+    <section className="space-y-3">
+      <div className="flex items-baseline justify-between gap-4">
+        <h2 className="font-medium">
+          {title}
+          {description === undefined ? null : (
+            <span className="text-muted-foreground ml-2 text-sm font-normal">{description}</span>
+          )}
+        </h2>
+        {action === undefined ? null : (
+          <Link to={action.to} className="text-muted-foreground hover:text-foreground shrink-0 text-sm">
+            {action.label}
+          </Link>
+        )}
+      </div>
+      {children}
+    </section>
+  )
+}
+
+export function EmptyCard({ icon: Icon, children }: { readonly icon: LucideIcon; readonly children: string }) {
+  return (
+    <Card>
+      <CardContent className="text-muted-foreground flex items-center gap-3">
+        <Icon className="size-4 shrink-0" />
+        {children}
+      </CardContent>
+    </Card>
   )
 }
 

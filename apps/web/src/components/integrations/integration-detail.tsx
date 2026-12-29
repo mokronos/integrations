@@ -1,7 +1,7 @@
 import { ChevronRight, ExternalLink, RefreshCcw } from "lucide-react"
 import { useNavigate } from "react-router"
 import { toast } from "sonner"
-import { connectionRefOf, profileConnectionRef } from "@integragents/contracts"
+import { connectionRefOf } from "@integragents/contracts"
 
 import { AuthMethodDetails } from "@/components/integrations/auth-method-details"
 import { ErrorNotice } from "@/components/error-notice"
@@ -108,13 +108,7 @@ function ConnectionRow({
         <ItemContent>
           <ItemTitle>
             <ConnectionIdentity
-              connection={(connection.owner === ownOwner ? profileConnectionRef : connectionRefOf)(
-                connection.owner,
-                connection.integration,
-                connection.name
-              )}
-              integration={integration}
-              showIntegration={false}
+              connection={connectionRefOf(connection.owner, connection.integration, connection.name)}
             />
             <Badge variant={connection.status === "connected" ? "default" : "destructive"}>
               {connection.status === "connected" ? "connected" : "reauthorization required"}

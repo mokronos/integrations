@@ -176,14 +176,14 @@ function ApprovalCard({
 
   return (
     <Card id={`approval-${approval.id}`} className={selected ? "ring-2 ring-primary" : undefined}>
-      <CardContent className="space-y-3 p-4">
+      <CardContent className="space-y-3">
         <div className="flex min-w-0 items-start gap-2">
           <ToolIdentity
             connection={null}
             alias={approval.alias}
             tool={approval.tool}
             integrations={integrations}
-            className="min-h-0 flex-1"
+            className="flex-1"
           />
           <Badge variant={statusVariant[approval.status]}>{approval.status}</Badge>
         </div>
@@ -295,14 +295,14 @@ function ApprovalGroupCard({
 
   return (
     <Card className={approvals.some((approval) => approval.id === selected) ? "ring-2 ring-primary" : undefined}>
-      <CardContent className="space-y-3 p-4">
+      <CardContent className="space-y-3">
         <div className="flex min-w-0 items-start gap-2">
           <ToolIdentity
             connection={null}
             alias={first.alias}
             tool={first.tool}
             integrations={integrations}
-            className="min-h-0 flex-1"
+            className="flex-1"
           />
           {counts.map(([status, count]) => (
             <Badge key={status} variant={statusVariant[status]}>

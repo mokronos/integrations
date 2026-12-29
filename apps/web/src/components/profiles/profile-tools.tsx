@@ -212,13 +212,7 @@ function ToolEditor({
           <div className="space-y-3 border-t p-3">
             {rules.map((rule) => (
               <div key={rule.id} className="space-y-1">
-                <ToolIdentity
-                  connection={rule.connection}
-                  alias={null}
-                  tool={rule.tool}
-                  integrations={integrations}
-                  className="min-h-0"
-                />
+                <ToolIdentity connection={rule.connection} alias={null} tool={rule.tool} integrations={integrations} />
                 <SavedApproval rule={rule} profileId={profile.id} />
               </div>
             ))}
@@ -290,12 +284,7 @@ function ToolEditor({
                   <div key={connection.key} className="border-b last:border-b-0">
                     {group.connections.length > 1 || connection.connection.owner === "user" ? (
                       <div className="bg-muted/10 flex flex-wrap items-center gap-3 border-b px-3 py-2 text-sm">
-                        <ConnectionIdentity
-                          connection={connection.connection}
-                          integration={group.integration}
-                          showIntegration={false}
-                          className="min-w-40 flex-1"
-                        />
+                        <ConnectionIdentity connection={connection.connection} className="min-w-40 flex-1" />
                         <BulkSetting
                           rows={connection.rows}
                           partial={connection.shown.length < connection.rows.length}

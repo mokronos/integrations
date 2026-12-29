@@ -1,49 +1,42 @@
 import { Link, Navigate } from "react-router"
-import { Activity, AlertTriangle, ArrowRight, Check, Circle, PartyPopper } from "lucide-react"
+import { Activity, AlertTriangle, ArrowRight, Circle, CircleCheck, PartyPopper } from "lucide-react"
 
 import { useSession } from "@/components/auth-gate"
 import { ApprovalList } from "@/components/approvals/approval-list"
-import { AuditOutcomeBadge } from "@/components/audit-outcome"
-import { ToolIdentity } from "@/components/integrations/connection-identity"
-import { integrationHost } from "@integragents/contracts"
+import { ActivityList } from "@/components/activity-list"
+import { integrationHost, whenPresent } from "@integragents/contracts"
 import { IntegrationIcon } from "@/components/integrations/integration-icon"
-import { LoadingRows, Page, QueryError } from "@/components/page"
+import { EmptyCard, LoadingRows, Page, QueryError, Section } from "@/components/page"
 import { Button } from "@/components/ui/button"
-import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card } from "@/components/ui/card"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item"
-import { pluralise, when } from "@/lib/format"
+import { pluralise } from "@/lib/format"
 import { useApprovals, useIntegrations, useOverview, useOwnOwner } from "@/lib/queries"
 
 /** Pending calls shown here before the rest wait on the Approvals page. */
 const pendingShown = 3
 
-function SetupStep({
-  complete,
-  children,
-  to
-}: {
-  readonly complete: boolean
-  readonly children: string
-  readonly to: string
-}) {
+type SetupStep = { readonly complete: boolean; readonly to: string; readonly label: string }
+
+function SetupSteps({ steps }: { readonly steps: ReadonlyArray<SetupStep> }) {
   return (
-    <Item variant="outline" render={<Link to={to} />}>
-      <ItemMedia>
-        {complete ? (
-          <span className="bg-primary text-primary-foreground rounded-full p-1">
-            <Check className="size-3" />
-          </span>
-        ) : (
-          <Circle className="size-5" />
-        )}
-      </ItemMedia>
-      <ItemContent>
-        <ItemTitle className={complete ? "text-muted-foreground font-normal line-through" : undefined}>
-          {children}
-        </ItemTitle>
-      </ItemContent>
-      <ArrowRight className="text-muted-foreground ml-auto size-4 shrink-0" />
-    </Item>
+    <Card className="gap-0 divide-y py-0">
+      {steps.map(({ complete, to, label }) => (
+        <Link
+          key={label}
+          to={to}
+          className="hover:bg-muted focus-visible:bg-muted flex items-center gap-3 px-4 py-3 outline-none"
+        >
+          {complete ? (
+            <CircleCheck className="text-primary size-5 shrink-0" />
+          ) : (
+            <Circle className="text-muted-foreground size-5 shrink-0" />
+          )}
+          <span className={complete ? "text-muted-foreground" : "font-medium"}>{label}</span>
+          <ArrowRight className="text-muted-foreground ml-auto size-4 shrink-0" />
+        </Link>
+      ))}
+    </Card>
   )
 }
 
@@ -76,39 +69,31 @@ export function HomeRoute() {
       }))
   )
   const waiting = pending.data ?? []
-  const steps =
+  const steps: ReadonlyArray<SetupStep> =
     counts === undefined
       ? []
       : [
           { complete: counts.connections > 0, to: "/integrations", label: "Connect a service" },
-          { complete: counts.profileTools > 0, to: "/profiles", label: "Turn on tools for your agents" },
-          { complete: counts.keys > 0, to: "/profiles", label: "Connect an app" }
+          { complete: counts.profileTools > 0, to: "/profiles", label: "Turn on tools for your agents" }
         ]
-  const setupLeft = steps.some((step) => !step.complete)
+  const stepsLeft = steps.filter((step) => !step.complete).length
 
   return (
     <Page title="Home">
       <QueryError error={overview.error ?? integrations.error ?? pending.error} />
 
-      <section className="space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="font-medium">Needs your attention</h2>
-          {waiting.length > pendingShown ? (
-            <Button variant="ghost" size="sm" render={<Link to="/approvals" />}>
-              All {waiting.length} approvals
-            </Button>
-          ) : null}
-        </div>
+      <Section
+        title="Needs your attention"
+        {...whenPresent(
+          "action",
+          waiting.length > pendingShown ? { label: `All ${waiting.length} approvals`, to: "/approvals" } : undefined
+        )}
+      >
         {pending.isPending || integrations.isPending ? (
           <LoadingRows rows={2} />
         ) : waiting.length === 0 && broken.length === 0 ? (
           pending.data === undefined || integrations.data === undefined ? null : (
-            <Card>
-              <CardContent className="text-muted-foreground flex items-center gap-2 py-6 text-sm">
-                <PartyPopper className="size-4" />
-                Nothing is waiting for you.
-              </CardContent>
-            </Card>
+            <EmptyCard icon={PartyPopper}>Nothing is waiting for you.</EmptyCard>
           )
         ) : (
           <>
@@ -134,63 +119,23 @@ export function HomeRoute() {
             {waiting.length === 0 ? null : <ApprovalList approvals={waiting.slice(0, pendingShown)} />}
           </>
         )}
-      </section>
+      </Section>
 
-      {setupLeft ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>Get started</CardTitle>
-            <CardDescription>{pluralise(steps.filter((step) => !step.complete).length, "step")} left.</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            {steps.map((step) => (
-              <SetupStep key={step.label} complete={step.complete} to={step.to}>
-                {step.label}
-              </SetupStep>
-            ))}
-          </CardContent>
-        </Card>
-      ) : null}
+      {stepsLeft === 0 ? null : (
+        <Section title="Get started" description={`${pluralise(stepsLeft, "step")} left`}>
+          <SetupSteps steps={steps} />
+        </Section>
+      )}
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Recent activity</CardTitle>
-          <CardAction>
-            <Button variant="ghost" size="sm" render={<Link to="/activity" />}>
-              View all
-            </Button>
-          </CardAction>
-        </CardHeader>
-        <CardContent>
-          {overview.isPending ? (
-            <LoadingRows rows={5} />
-          ) : counts === undefined ? null : counts.recentActivity.length === 0 ? (
-            <div className="text-muted-foreground flex items-center gap-2 py-6 text-sm">
-              <Activity className="size-4" />
-              No calls yet.
-            </div>
-          ) : (
-            <div className="divide-y">
-              {counts.recentActivity.map((record) => (
-                <div key={record.id} className="flex min-w-0 items-center gap-3 py-3">
-                  <AuditOutcomeBadge outcome={record.outcome} />
-                  <ToolIdentity
-                    connection={record.connection}
-                    alias={record.alias}
-                    tool={record.tool}
-                    integrations={integrations.data ?? []}
-                    className="flex-1"
-                  />
-                  <span className="text-muted-foreground hidden text-xs sm:inline">
-                    {record.caller.credentialName ?? ""}
-                  </span>
-                  <span className="text-muted-foreground whitespace-nowrap text-xs">{when(record.createdAt)}</span>
-                </div>
-              ))}
-            </div>
-          )}
-        </CardContent>
-      </Card>
+      <Section title="Recent activity" action={{ label: "View all", to: "/activity" }}>
+        {overview.isPending ? (
+          <LoadingRows rows={5} />
+        ) : counts === undefined ? null : counts.recentActivity.length === 0 ? (
+          <EmptyCard icon={Activity}>No calls yet.</EmptyCard>
+        ) : (
+          <ActivityList records={counts.recentActivity} integrations={integrations.data ?? []} />
+        )}
+      </Section>
     </Page>
   )
 }

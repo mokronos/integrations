@@ -82,7 +82,7 @@ export function ActivityRoute() {
     >
       <QueryError error={audit.error} />
       <Card>
-        <CardContent className="grid min-w-0 gap-2 p-3 md:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.8fr)_minmax(0,1.1fr)_auto]">
+        <CardContent className="grid min-w-0 gap-2 md:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.8fr)_minmax(0,1.1fr)_auto]">
           <Select
             aria-label="Profile"
             className="w-full"
@@ -139,7 +139,7 @@ export function ActivityRoute() {
       {audit.isPending ? (
         <LoadingRows rows={6} />
       ) : (
-        <Card>
+        <Card className="py-0">
           <CardContent className="p-0">
             <Table>
               <TableHeader>
