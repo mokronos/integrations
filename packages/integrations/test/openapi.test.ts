@@ -8,6 +8,7 @@ import {
   connectionAddress,
   ConnectionName,
   IntegrationSlug,
+  property,
   whenPresent
 } from "@integragents/contracts"
 import type { Json, ToolAddress } from "@integragents/contracts"
@@ -20,6 +21,7 @@ import { defaultUrlPolicy } from "../src/egress/url-policy.ts"
 import { Integrations } from "../src/integrations.ts"
 import { integrationLayer, temporarySqlLayer } from "../src/runtime.ts"
 import { openApiAuthMethods } from "../src/openapi/auth-methods.ts"
+import { compileDocument } from "../src/openapi/compile.ts"
 import { BlobStore } from "../src/storage/blobs.ts"
 import { connectionCredentialKey, CredentialStore, encodeTokens } from "../src/storage/credentials.ts"
 import { Database } from "../src/storage/database.ts"
@@ -443,6 +445,24 @@ describe("OpenAPI tools captured by an earlier release", () => {
       expect(yield* call("addPet", { owner: "ann", body: { name: "Rex" } })).toMatchObject({ body: '{"name":"Rex"}' })
     }).pipe(Effect.provide(services), Effect.scoped)
   )
+})
+
+describe("an OpenAPI document of a Google API", () => {
+  it("offers a parameter that every Google method declares only where one requires it", () => {
+    const parameter = (required: boolean) => ({ name: "uploadType", in: "query", required, schema: { type: "string" } })
+    const { tools } = compileDocument(
+      {
+        openapi: "3.1.0",
+        servers: [{ url: "https://www.googleapis.com/" }],
+        paths: {
+          "/send": { post: { operationId: "send", parameters: [parameter(false)] } },
+          "/upload/send": { post: { operationId: "sendMedia", parameters: [parameter(true)] } }
+        }
+      },
+      "https://specs.example/gmail.json"
+    )
+    expect(tools.map(({ inputSchema }) => property(inputSchema ?? null, "required"))).toEqual([null, ["uploadType"]])
+  })
 })
 
 describe("a Google Discovery document", () => {

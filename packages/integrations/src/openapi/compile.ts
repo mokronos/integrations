@@ -96,10 +96,10 @@ const googleSystemParameters = new Set([
 
 const isOffered = (server: string) => {
   const google = new URL(server).hostname.endsWith(".googleapis.com")
-  return ({ in: location, name }: Parameter): boolean =>
+  return ({ in: location, name, required }: Parameter): boolean =>
     location === "header"
       ? !reservedHeaders.has(name.toLowerCase())
-      : !(google && location === "query" && googleSystemParameters.has(name))
+      : required === true || !(google && location === "query" && googleSystemParameters.has(name))
 }
 
 /** Model providers drop a tool with any other character in the name of an argument. */
