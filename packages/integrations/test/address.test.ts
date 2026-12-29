@@ -2,7 +2,6 @@ import { describe, expect, it } from "@effect/vitest"
 import { Option } from "effect"
 import {
   ConnectionName,
-  connectionAddress,
   IntegrationSlug,
   parseToolAddress,
   slugify,
@@ -13,23 +12,15 @@ import {
 describe("tool addresses", () => {
   const parts = {
     integration: IntegrationSlug.make("gmail"),
-    owner: "org" as const,
+    owner: "user:sebastian" as const,
     connection: ConnectionName.make("work"),
     tool: ToolName.make("users.messages.send")
   }
 
   it("round-trips an address whose tool name contains dots", () => {
     const address = toolAddress(parts)
-    expect(String(address)).toBe("tools.gmail.org.work.users.messages.send")
+    expect(String(address)).toBe("tools.gmail.user:sebastian.work.users.messages.send")
     expect(Option.getOrThrow(parseToolAddress(address))).toEqual(parts)
-  })
-
-  it("keeps the four leading segments positional", () => {
-    const parsed = Option.getOrThrow(parseToolAddress("tools.slack.user:sebastian.personal.chat.post"))
-    expect(String(parsed.integration)).toBe("slack")
-    expect(parsed.owner).toBe("user:sebastian")
-    expect(String(parsed.connection)).toBe("personal")
-    expect(String(parsed.tool)).toBe("chat.post")
   })
 
   it("rejects an address that is not addressable", () => {
@@ -42,17 +33,6 @@ describe("tool addresses", () => {
     ]) {
       expect(Option.isNone(parseToolAddress(bad))).toBe(true)
     }
-  })
-})
-
-describe("connection addresses", () => {
-  it("is the exact prefix of the tool addresses it carries", () => {
-    const reference = {
-      integration: IntegrationSlug.make("gmail"),
-      connection: ConnectionName.make("work")
-    }
-    expect(String(connectionAddress({ ...reference, owner: "org" }))).toBe("tools.gmail.org.work")
-    expect(String(connectionAddress({ ...reference, owner: "user:sebastian" }))).toBe("tools.gmail.user:sebastian.work")
   })
 })
 

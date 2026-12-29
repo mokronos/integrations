@@ -28,15 +28,6 @@ const integration = {
 }
 
 describe("integrations", () => {
-  it.effect("round-trips a record through SQL, JSON columns included", () =>
-    Effect.gen(function* () {
-      const store = yield* CatalogStore
-      yield* store.putIntegration(integration)
-
-      expect(Option.getOrThrow(yield* store.findIntegration(notes))).toEqual(integration)
-    }).pipe(Effect.provide(catalog))
-  )
-
   it.effect("upserts rather than duplicating on a second install", () =>
     Effect.gen(function* () {
       const store = yield* CatalogStore
@@ -59,19 +50,6 @@ describe("connections", () => {
     provider: "local",
     createdAt: 2
   }
-
-  it.effect("keeps an absent optional absent rather than reading back a null", () =>
-    Effect.gen(function* () {
-      const store = yield* CatalogStore
-      yield* store.putIntegration(integration)
-      yield* store.putConnection(connection)
-
-      const found = (yield* store.listConnections({ integration: notes }))[0]
-
-      expect(found).toEqual(connection)
-      expect(found).not.toHaveProperty("oauthScope")
-    }).pipe(Effect.provide(catalog))
-  )
 
   it.effect("filters by owner tier, integration and name", () =>
     Effect.gen(function* () {

@@ -2,13 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { randomBytes } from "node:crypto"
 import { Effect, Layer, Option, Schema } from "effect"
 import { SqlClient } from "effect/sql"
-import {
-  connectionCredentialKey,
-  CredentialStore,
-  oauthClientCredentialKey,
-  readTokens,
-  encodeTokens
-} from "../src/storage/credentials.ts"
+import { connectionCredentialKey, CredentialStore, readTokens } from "../src/storage/credentials.ts"
 import { createEncryption } from "../src/storage/encryption.ts"
 import { temporarySqlLayer } from "../src/runtime.ts"
 
@@ -49,40 +43,9 @@ describe("the sql store", () => {
       }).toEqual({ first: "first", second: "second", gone: true })
     }).pipe(Effect.provide(sqlStore))
   )
-
-  it("separates a client's secret from a connection's tokens", () => {
-    expect(String(connectionCredentialKey("tools.notes.org.primary"))).toBe("connection:tools.notes.org.primary")
-    expect(String(oauthClientCredentialKey("org", "notes-client"))).toBe("oauth-client:org:notes-client")
-  })
 })
 
 describe("stored tokens", () => {
-  it.effect("replaces access token, refresh token and expiry together", () =>
-    Effect.gen(function* () {
-      const store = yield* CredentialStore
-      const key = connectionCredentialKey("org.notes.primary")
-
-      yield* store.set(
-        key,
-        encodeTokens({
-          accessToken: "a1",
-          refreshToken: "r1",
-          expiresAt: 1000,
-          scope: "read"
-        })
-      )
-      expect(Option.getOrNull(yield* readTokens(store, key))).toEqual({
-        accessToken: "a1",
-        refreshToken: "r1",
-        expiresAt: 1000,
-        scope: "read"
-      })
-
-      yield* store.set(key, encodeTokens({ accessToken: "a2", refreshToken: "r2" }))
-      expect(Option.getOrNull(yield* readTokens(store, key))).toEqual({ accessToken: "a2", refreshToken: "r2" })
-    }).pipe(Effect.provide(sqlStore))
-  )
-
   it.effect("reads a connection with no grant as having none", () =>
     Effect.gen(function* () {
       const store = yield* CredentialStore

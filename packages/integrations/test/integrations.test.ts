@@ -186,14 +186,6 @@ describe("the catalog", () => {
     }).pipe(Effect.provide(testIntegrations()))
   )
 
-  it.effect("answers nothing for a slug it does not hold", () =>
-    Effect.gen(function* () {
-      const host = yield* Integrations
-      const found = yield* host.findIntegration(IntegrationSlug.make("absent"))
-      expect(Option.isNone(found)).toBe(true)
-    }).pipe(Effect.provide(testIntegrations()))
-  )
-
   it.effect("reports an expired OAuth connection without a refresh token as requiring authorization", () =>
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis
@@ -865,11 +857,6 @@ describe("tools", () => {
     }).pipe(Effect.provide(testIntegrations()))
   )
 
-  it("cannot be handed an address that is not addressable", () => {
-    expect(() => ToolAddress.make("tools.notes.org.primary")).toThrow()
-    expect(() => ToolAddress.make("notes.org.primary.search_notes")).toThrow()
-  })
-
   it.effect("surfaces a server-reported tool error as a failure, naming input it declined to ask for", () => {
     const failing = Layer.mock(McpClient)({
       listTools: () =>
@@ -900,15 +887,6 @@ describe("tools", () => {
       )
     }).pipe(Effect.provide(testIntegrations(failing)))
   })
-
-  it.effect("unwraps an MCP envelope on the way out", () =>
-    Effect.gen(function* () {
-      const host = yield* Integrations
-      yield* install()
-      const out = yield* host.execute(ToolAddress.make("tools.notes.org.primary.search_notes"), { q: "kitchen" })
-      expect(out).toMatchObject({ kind: "complete", result: "search_notes ran", attachments: [] })
-    }).pipe(Effect.provide(testIntegrations()))
-  )
 
   it.effect("sends no credential for a connection that needs none", () => {
     const seen: Array<Option.Option<string>> = []

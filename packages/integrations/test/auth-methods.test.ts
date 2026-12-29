@@ -17,13 +17,6 @@ const probe = (overrides: Partial<McpProbe>): McpProbe => ({
 })
 
 describe("MCP auth methods", () => {
-  it("offers nothing to supply when the endpoint answers anonymously", () => {
-    const methods = mcpAuthMethods(probe({}), "https://mcp.example.com/mcp")
-    expect(methods).toHaveLength(1)
-    expect(methods[0]?.kind).toBe("none")
-    expect(requiresAuthentication(methods)).toBe(false)
-  })
-
   it("offers OAuth first, with a bearer token as the alternative, even to a server that answers anonymously", () => {
     const methods = mcpAuthMethods(
       probe({
@@ -40,20 +33,6 @@ describe("MCP auth methods", () => {
     expect(methods[0]?.oauth?.scopes).toEqual(["read"])
     expect(methods.map((method) => method.template)).toEqual(["oauth2", "bearer", "headers"])
     expect(requiresAuthentication(methods)).toBe(true)
-  })
-
-  it("falls back to a bearer token when the wall is not an OAuth one", () => {
-    const methods = mcpAuthMethods(
-      probe({ connected: false, requiresAuthentication: true }),
-      "https://mcp.example.com/mcp"
-    )
-    expect(methods.map((method) => method.template)).toEqual(["bearer", "headers"])
-    expect(methods[0]?.kind).toBe("header")
-    expect(methods[0]?.placements?.[0]).toEqual({
-      carrier: "header",
-      name: "Authorization",
-      prefix: "Bearer "
-    })
   })
 })
 

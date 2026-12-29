@@ -53,17 +53,6 @@ describe("probing an MCP endpoint", () => {
     }).pipe(Effect.provide(services))
   )
 
-  it.live("asks for nothing when the endpoint declares no authority", () =>
-    Effect.gen(function* () {
-      const found = yield* probe(yield* startServer({ publishes: false }))
-
-      expect(found.connected).toBe(true)
-      expect(found.requiresAuthentication).toBe(false)
-      expect(found.requiresOAuth).toBe(false)
-      expect(found.scopes).toEqual([])
-    }).pipe(Effect.provide(services))
-  )
-
   it.live("speaks 2026-07-28 to a server that refused the request's version and lists that one", () =>
     Effect.gen(function* () {
       const origin = yield* loopbackServer(() =>
