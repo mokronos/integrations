@@ -2,7 +2,7 @@ import { makeGatewayEvents } from "@integragents/gateway-core"
 import { describe, expect, it } from "@effect/vitest"
 import { Context, Effect, Layer, Option, Schema } from "effect"
 import { FetchHttpClient } from "effect/http"
-import { whenPresent } from "@integragents/contracts"
+import { SubjectId, userOwner, whenPresent } from "@integragents/contracts"
 import {
   ConnectionName,
   createGatewayHandler,
@@ -16,7 +16,7 @@ import {
 import type { ConnectionRef } from "./gateway.ts"
 import { idleOAuthSessions, stubIntegrationsContext } from "./stubs.ts"
 import { gatewayStore, testServices } from "./fixtures.ts"
-import type { IntegrationServices } from "@integragents/integrations"
+import type { ConnectionReference, IntegrationServices } from "@integragents/integrations"
 import type { GoogleIdentityOAuth } from "@integragents/gateway-core"
 
 const JsonBody = Schema.Record(Schema.String, Schema.Json)
@@ -530,6 +530,54 @@ describe("logout", () => {
       const setup_ = yield* setup()
       const response = yield* setup_.call("POST", "/v1/auth/logout")
       expect(response.status).toBe(200)
+    }).pipe(Effect.provide(testServices))
+  )
+})
+
+describe("deleting an account", () => {
+  it.effect("takes the person's own connections with it, and nobody else's", () =>
+    Effect.gen(function* () {
+      const shared = { owner: "org" as const, integration: connection.integration, name: connection.name }
+      const held: Array<ConnectionReference> = [shared]
+      const setup_ = yield* setup({
+        integrationServices: stubIntegrationsContext({
+          listConnections: ({ owner } = {}) =>
+            Effect.sync(() =>
+              held
+                .filter((one) => owner === undefined || one.owner === owner)
+                .map((one) => ({
+                  ...one,
+                  template: "oauth2",
+                  address: `tools.${one.integration}.${one.owner}.${one.name}`,
+                  provider: "oauth",
+                  status: "connected" as const
+                }))
+            ),
+          removeConnection: (removed) =>
+            Effect.sync(() => {
+              held.splice(
+                held.findIndex((one) => one.owner === removed.owner && one.name === removed.name),
+                1
+              )
+            })
+        })
+      })
+      const human = yield* signupHuman(setup_)
+      const login = yield* setup_.store.findLoginByEmail(human.email)
+      const own = { ...shared, owner: userOwner(Option.getOrThrow(Option.fromNullishOr(login)).subjectId) }
+      const others = { ...shared, owner: userOwner(SubjectId.make("sub_other")) }
+      held.push(own, others)
+
+      const deleteWith = (password: string) =>
+        setup_.call("POST", "/v1/auth/account/delete", {
+          body: { password },
+          cookie: human.cookie,
+          headers: { origin: "http://gateway.test", "sec-fetch-site": "same-origin" }
+        })
+      expect((yield* deleteWith("not the password")).status).toBe(401)
+      expect(held).toHaveLength(3)
+      expect((yield* deleteWith(human.password)).status).toBe(200)
+      expect(held).toEqual([shared, others])
     }).pipe(Effect.provide(testServices))
   )
 })

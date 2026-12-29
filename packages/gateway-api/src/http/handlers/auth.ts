@@ -28,8 +28,10 @@ import {
   PasswordRequired,
   SignupClosed,
   integrationLogoUrl,
+  userOwner,
   whenPresent
 } from "@integragents/contracts"
+import { Integrations } from "@integragents/integrations"
 import { GatewayApi } from "../api.ts"
 import { browserPageResponse } from "../browser-page.ts"
 import { clearSessionCookie, setSessionCookie } from "../authority.ts"
@@ -93,6 +95,7 @@ export const AuthLayer = HttpApiBuilder.group(GatewayApi, "auth", (handlers) =>
   Effect.gen(function* () {
     const store = yield* GatewayStoreService
     const sessions = yield* SessionPolicy
+    const integrations = yield* Integrations
     const secureCookies = sessions.secureCookies
 
     const issueSession = Effect.fnUntraced(function* (subjectId: SubjectId, tenantId: TenantId) {
@@ -405,6 +408,10 @@ export const AuthLayer = HttpApiBuilder.group(GatewayApi, "auth", (handlers) =>
           if (!accepted) {
             return yield* new InvalidCredentials()
           }
+          const own = yield* capture(integrations.listConnections({ owner: userOwner(caller.subjectId) }))
+          yield* Effect.forEach(own, (connection) => capture(integrations.removeConnection(connection)), {
+            discard: true
+          })
           yield* capture(store.deleteSubject(caller.subjectId))
           if ((yield* capture(store.countSubjects(caller.tenantId))) === 0) {
             yield* capture(store.deleteTenant(caller.tenantId))
