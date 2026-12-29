@@ -1,144 +1,108 @@
 import { useState } from "react"
 import type { ReactNode } from "react"
-import { ShieldCheck, SquareTerminal } from "lucide-react"
+import { Link } from "react-router"
 import type { OAuthConsentDecision, ProfileId } from "@integragents/contracts"
 
 import type { OAuthConsent } from "@/lib/gateway"
 import { decideDeviceConsent, decideOAuthConsent, getDeviceConsent, getOAuthConsent } from "@/lib/gateway"
 import { useMutation, useQuery } from "@/lib/queries"
+import { AuthPage } from "@/components/auth-page"
 import { ErrorNotice } from "@/components/error-notice"
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { IntegrationIcon } from "@/components/integrations/integration-icon"
+import { Logo } from "@/components/logo"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 
-function ConsentPage({ children }: { readonly children: ReactNode }) {
+/** The site an app answers for: the one that publishes its document, or else the one it sends people back to. */
+const applicationHost = ({ application, request }: OAuthConsent): string | undefined =>
+  application.kind === "cimd"
+    ? URL.parse(application.clientIdentifier)?.hostname
+    : request.redirect?.local === false
+      ? request.redirect.hostname
+      : undefined
+
+function ConnectingMark({ host }: { readonly host: string | undefined }) {
   return (
-    <div className="flex min-h-svh items-center justify-center p-4">
-      <Card className="w-full max-w-xl">{children}</Card>
+    <div className="flex items-center gap-3">
+      <span className="bg-card flex size-14 items-center justify-center rounded-2xl border">
+        <IntegrationIcon host={host} size={30} />
+      </span>
+      <span className="bg-border h-px w-6" />
+      <span className="bg-card flex size-14 items-center justify-center rounded-2xl border">
+        <Logo className="size-7" />
+      </span>
     </div>
   )
 }
 
 function ConsentForm({
-  title,
   view,
   error,
   busy,
   notice,
   onDecide
 }: {
-  readonly title: string
-  readonly view: OAuthConsent | undefined
+  readonly view: OAuthConsent
   readonly error: Error | null
   readonly busy: boolean
   readonly notice?: ReactNode
   readonly onDecide: (decision: OAuthConsentDecision) => void
 }) {
   const [chosenProfileId, setProfileId] = useState<ProfileId | undefined>()
-  const ordinary = view?.profiles.find((profile) => !profile.capabilities.includes("administer_gateway"))
-  const profileId = chosenProfileId ?? (ordinary ?? view?.profiles[0])?.id
-  const selectedProfile = view?.profiles.find((profile) => profile.id === profileId)
+  const ordinary = view.profiles.find((profile) => !profile.capabilities.includes("administer_gateway"))
+  const profileId = chosenProfileId ?? (ordinary ?? view.profiles[0])?.id
+  const redirect = view.request.redirect
 
   return (
-    <>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <ShieldCheck className="size-5" /> {title}
-        </CardTitle>
-        <CardDescription>
-          {view !== undefined ? (
-            `${view.application.name} wants to connect to this gateway.`
-          ) : error === null ? (
-            <Skeleton className="h-5 w-64 max-w-full" />
-          ) : null}
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-5">
-        {error === null ? null : <ErrorNotice title="Authorization failed" error={error} />}
+    <AuthPage
+      mark={<ConnectingMark host={applicationHost(view)} />}
+      title={`Connect ${view.application.name} to Integrations`}
+      subtitle={redirect === undefined || redirect.local ? undefined : redirect.hostname}
+    >
+      <div className="space-y-4">
         {notice}
-        {view === undefined ? (
-          error !== null ? null : (
-            <div className="space-y-5" aria-hidden>
-              <Skeleton className="h-24 w-full" />
-              <Skeleton className="h-20 w-full" />
-              <Skeleton className="h-12 w-full" />
-            </div>
-          )
+        {profileId === undefined ? (
+          <Button className="h-11 w-full" render={<Link to="/profiles" />}>
+            Create a profile
+          </Button>
         ) : (
           <>
-            <div className="rounded-md border p-3 text-sm">
-              <p className="font-medium">{view.application.name}</p>
-              <p className="text-muted-foreground mt-1 break-all text-xs">{view.application.clientIdentifier}</p>
-              <p className="text-muted-foreground mt-2 text-xs">
-                Registration:{" "}
-                {view.application.kind === "cimd"
-                  ? "Client ID Metadata Document"
-                  : "Dynamic Client Registration compatibility"}
-              </p>
-              {view.request.redirect === undefined ? null : (
-                <p className="mt-3">
-                  Sends you back to <span className="font-medium break-all">{view.request.redirect.hostname}</span>
-                </p>
-              )}
-            </div>
-            {view.request.redirect?.local === true ? (
-              <Alert>
-                <AlertTitle>This app runs on your computer</AlertTitle>
-                <AlertDescription>
-                  Any program on it can call itself {view.application.name}. Authorize only if you just started signing
-                  in from that app.
-                </AlertDescription>
-              </Alert>
-            ) : null}
             <div className="grid gap-2">
               <Label>Profile</Label>
               <Select
                 aria-label="Profile"
-                className="w-full"
-                value={profileId ?? ""}
+                className="w-full px-3 data-[size=default]:h-11"
+                value={profileId}
                 onValueChange={(value) => setProfileId(view.profiles.find((profile) => profile.id === value)?.id)}
-                items={view.profiles.map((profile) => ({ value: profile.id, label: profile.name }))}
+                items={view.profiles.map((profile) => ({
+                  value: profile.id,
+                  label: profile.capabilities.includes("administer_gateway") ? `${profile.name} (admin)` : profile.name
+                }))}
               />
-              {selectedProfile === undefined ? null : (
-                <ul className="text-muted-foreground bg-muted list-disc space-y-1 rounded-md py-3 pr-3 pl-7 text-xs">
-                  <li>Calls the tools this profile has on, asking you where the profile says so.</li>
-                  {selectedProfile.capabilities.includes("provision_connections") ? (
-                    <li>Can ask you to connect more services. You sign in to each one yourself.</li>
-                  ) : null}
-                  {selectedProfile.capabilities.includes("administer_gateway") ? (
-                    <li>Can manage this gateway: its profiles, keys and approvals.</li>
-                  ) : null}
-                </ul>
-              )}
-              {view.profiles.length === 0 ? (
-                <p className="text-muted-foreground text-xs">Create a profile in the dashboard first.</p>
-              ) : null}
             </div>
-            <p className="text-sm">
-              {view.application.name} can use the tools the profile turns on, and its calls are recorded under its name.
-              You can revoke it from the profile at any time.
-            </p>
+            <Button
+              className="h-11 w-full"
+              disabled={busy}
+              onClick={() => onDecide({ decision: "approve", profileId })}
+            >
+              {busy ? "Connecting…" : "Connect"}
+            </Button>
           </>
         )}
-      </CardContent>
-      <CardFooter className="justify-end gap-2">
-        <Button variant="outline" disabled={busy || view === undefined} onClick={() => onDecide({ decision: "deny" })}>
-          Deny
-        </Button>
         <Button
-          disabled={busy || profileId === undefined}
-          onClick={() => {
-            if (profileId !== undefined) onDecide({ decision: "approve", profileId })
-          }}
+          variant="ghost"
+          className="text-muted-foreground h-11 w-full"
+          disabled={busy}
+          onClick={() => onDecide({ decision: "deny" })}
         >
-          {busy ? "Authorizing…" : "Authorize"}
+          Cancel
         </Button>
-      </CardFooter>
-    </>
+        {error === null ? null : <ErrorNotice title="Could not connect" error={error} />}
+      </div>
+    </AuthPage>
   )
 }
 
@@ -154,16 +118,30 @@ export function OAuthConsentRoute() {
     onSuccess: (redirect) => window.location.assign(redirect)
   })
 
-  return (
-    <ConsentPage>
+  if (consent.data !== undefined) {
+    return (
       <ConsentForm
-        title="Authorize MCP access"
         view={consent.data}
-        error={consent.error ?? decide.error}
+        error={decide.error}
         busy={decide.isPending || decide.isSuccess}
         onDecide={decide.mutate}
       />
-    </ConsentPage>
+    )
+  }
+  if (consent.error !== null) {
+    return (
+      <AuthPage title="Start again from your app">
+        <ErrorNotice title="This request is not open" error={consent.error} />
+      </AuthPage>
+    )
+  }
+  return (
+    <AuthPage title={<Skeleton className="h-7 w-56" />}>
+      <div className="space-y-4" aria-hidden>
+        <Skeleton className="h-11 w-full" />
+        <Skeleton className="h-11 w-full" />
+      </div>
+    </AuthPage>
   )
 }
 
@@ -188,81 +166,57 @@ export function OAuthDeviceRoute() {
 
   if (decide.isSuccess) {
     return (
-      <ConsentPage>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <SquareTerminal className="size-5" /> {decide.data ? "Device authorized" : "Request denied"}
-          </CardTitle>
-          <CardDescription>
-            {decide.data
-              ? `${consent.data?.application.name ?? "The device"} is signed in. You can close this tab; the device finishes signing in the next time it runs \`i login\`.`
-              : "The device was refused and holds nothing. You can close this tab."}
-          </CardDescription>
-        </CardHeader>
-      </ConsentPage>
+      <AuthPage
+        title={decide.data ? `${consent.data?.application.name ?? "Device"} is connected` : "Not connected"}
+        subtitle="You can close this tab."
+      />
     )
   }
 
-  if (code === "" || consent.error !== null) {
+  if (consent.data !== undefined && consent.error === null) {
     return (
-      <ConsentPage>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <SquareTerminal className="size-5" /> Connect a device
-          </CardTitle>
-          <CardDescription>Enter the code the terminal shows.</CardDescription>
-        </CardHeader>
-        <form
-          onSubmit={(event) => {
-            event.preventDefault()
-            const entered = typed.trim()
-            if (entered === code) void consent.refetch()
-            else setCode(entered)
-          }}
-        >
-          <CardContent className="space-y-3">
-            {consent.error === null ? null : (
-              <ErrorNotice title="That code is not waiting for approval" error={consent.error} />
-            )}
-            <Label htmlFor="user-code">Code</Label>
-            <Input
-              id="user-code"
-              autoFocus
-              autoComplete="off"
-              placeholder="BCDF-GHJK"
-              className="font-mono uppercase tracking-widest"
-              value={typed}
-              onChange={(event) => setTyped(event.target.value)}
-            />
-          </CardContent>
-          <CardFooter className="mt-4 justify-end">
-            <Button type="submit" disabled={typed.trim() === "" || consent.isFetching}>
-              {consent.isFetching ? "Checking…" : "Continue"}
-            </Button>
-          </CardFooter>
-        </form>
-      </ConsentPage>
-    )
-  }
-
-  return (
-    <ConsentPage>
       <ConsentForm
-        title="Authorize a device"
         view={consent.data}
         error={decide.error}
         busy={decide.isPending}
         notice={
-          <Alert>
-            <AlertTitle className="font-mono tracking-widest">{code.toUpperCase()}</AlertTitle>
-            <AlertDescription>
-              Approve only if the terminal you started shows this same code. Whoever holds the device gets the profile's
-              access.
-            </AlertDescription>
-          </Alert>
+          <div className="text-center">
+            <p className="font-mono text-2xl tracking-widest">{code.toUpperCase()}</p>
+            <p className="text-muted-foreground mt-1.5 text-sm">Your terminal should show this code.</p>
+          </div>
         }
         onDecide={decide.mutate}
       />
-    </ConsentPage>
+    )
+  }
+
+  return (
+    <AuthPage title="Enter the code from your terminal">
+      <form
+        className="space-y-4"
+        onSubmit={(event) => {
+          event.preventDefault()
+          const entered = typed.trim()
+          if (entered === code) void consent.refetch()
+          else setCode(entered)
+        }}
+      >
+        <Input
+          aria-label="Code"
+          autoFocus
+          autoComplete="off"
+          placeholder="BCDF-GHJK"
+          className="h-12 text-center font-mono text-lg uppercase tracking-widest md:text-lg"
+          value={typed}
+          onChange={(event) => setTyped(event.target.value)}
+        />
+        <Button type="submit" className="h-11 w-full" disabled={typed.trim() === "" || consent.isFetching}>
+          {consent.isFetching ? "Checking…" : "Continue"}
+        </Button>
+        {consent.error === null ? null : (
+          <ErrorNotice title="That code is not waiting for approval" error={consent.error} />
+        )}
+      </form>
+    </AuthPage>
   )
 }

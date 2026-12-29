@@ -10,9 +10,11 @@ import {
   resolveGoogleIdentity
 } from "@integragents/gateway-core"
 import {
+  catalogProfileTools,
   defaultLocalSubjectId,
   generateLoginHandoff,
   hashLoginHandoff,
+  newProfileId,
   newSubjectId,
   newTenantId
 } from "@integragents/gateway-core"
@@ -69,9 +71,15 @@ const verifyLoginPassword = Effect.fn("Auth.verifyLoginPassword")(function* (
   return (yield* verifyPassword(password, login.passwordHash)) ? login : undefined
 })
 
-/** A tenant of its own for a new account, named after the email unless a name is given. */
+const defaultProfileName = "Default"
+
+/**
+ * A tenant of its own for a new account, named after the email unless a name is given, with a profile that holds
+ * every shared tool and takes those of each service connected later.
+ */
 const createAccount = Effect.fn("Auth.createAccount")(function* (
   store: GatewayStore,
+  integrations: Integrations["Service"],
   account: { readonly email: string; readonly tenantName?: string; readonly passwordHash: PasswordHash | null }
 ) {
   const { email, passwordHash } = account
@@ -80,6 +88,14 @@ const createAccount = Effect.fn("Auth.createAccount")(function* (
     name: account.tenantName || (email.split("@")[0] ?? email)
   })
   const subject = yield* store.createSubject({ id: yield* newSubjectId, tenantId: tenant.id })
+  yield* store.createProfile({
+    id: yield* newProfileId,
+    tenantId: tenant.id,
+    name: defaultProfileName,
+    capabilities: ["provision_connections"],
+    includeNewTools: true,
+    tools: yield* catalogProfileTools(integrations)
+  })
   const login = yield* store.createLogin({ subjectId: subject.id, tenantId: tenant.id, email, passwordHash })
   return { tenant, login }
 })
@@ -239,7 +255,13 @@ export const AuthLayer = HttpApiBuilder.group(GatewayApi, "auth", (handlers) =>
               message: "This sign-in could not be verified. Start again."
             })
           }
-          const outcome = yield* completeGoogleSignIn({ store, sessions }, google, code, state, issueSession)
+          const outcome = yield* completeGoogleSignIn(
+            { store, sessions, integrations },
+            google,
+            code,
+            state,
+            issueSession
+          )
           if (outcome._tag === "page") {
             return yield* signInFailed(outcome.status, { title: outcome.title, message: outcome.message })
           }
@@ -269,7 +291,7 @@ export const AuthLayer = HttpApiBuilder.group(GatewayApi, "auth", (handlers) =>
           }
           const passwordHash = yield* capture(hashPassword(body.password))
           const { tenant, login } = yield* capture(
-            createAccount(store, {
+            createAccount(store, integrations, {
               email: body.email,
               ...whenPresent("tenantName", body.tenantName?.trim()),
               passwordHash
@@ -443,6 +465,7 @@ const completeGoogleSignIn = (
   dependencies: {
     readonly store: GatewayStore
     readonly sessions: SignInPolicy
+    readonly integrations: Integrations["Service"]
   },
   google: GoogleIdentityOAuth,
   code: string,
@@ -479,7 +502,9 @@ const completeGoogleSignIn = (
           message: "This gateway does not allow new accounts. Ask an operator to invite or create yours."
         } as const
       }
-      login = (yield* capture(createAccount(store, { email: identity.success.email, passwordHash: null }))).login
+      login = (yield* capture(
+        createAccount(store, dependencies.integrations, { email: identity.success.email, passwordHash: null })
+      )).login
     }
 
     yield* capture(

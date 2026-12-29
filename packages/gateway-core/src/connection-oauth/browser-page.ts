@@ -136,7 +136,7 @@ const icon = (outcome: BrowserPage["outcome"]): string =>
     ? `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`
     : `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>`
 
-const gatewayMark = `<svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#0a0a0a"/><rect x="1" y="1" width="30" height="30" rx="6" fill="none" stroke="#e8620c" stroke-opacity="0.5"/><path d="M11 22.5v-5.2l-2.6-2.6 2.6-2.6V6.9h3v4.4l2 2 2-2V6.9h3v5.2l2.6 2.6-2.6 2.6v5.2h-3v-4.4l-2-2-2 2v4.4z" fill="#f97316"/></svg>`
+const gatewayMark = `<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 24V16A11 11 0 0 1 16 5" fill="none" stroke="#ed510c" stroke-width="7.4" stroke-linecap="round"/><path d="M16 27A11 11 0 0 0 27 16V8" fill="none" stroke="#ff8229" stroke-width="7.4" stroke-linecap="round"/><circle cx="16" cy="16" r="4.6" fill="#ff6815"/></svg>`
 
 const plug = `<svg class="plug" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>`
 

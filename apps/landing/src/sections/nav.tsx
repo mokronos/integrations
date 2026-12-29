@@ -1,4 +1,4 @@
-import { ArrowRight, Plug } from "lucide-react"
+import { ArrowRight } from "lucide-react"
 import { REPO } from "../content.ts"
 import { GithubMark } from "../components.tsx"
 
@@ -7,9 +7,7 @@ export function Nav() {
     <header className="fixed inset-x-0 top-0 z-50 border-b border-white/5 bg-black/70 backdrop-blur-xl">
       <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-6">
         <a href="#top" className="flex items-center gap-2.5">
-          <span className="grid size-8 place-items-center rounded-lg border border-orange-500/40 bg-orange-500/10">
-            <Plug className="size-4 text-orange-400" />
-          </span>
+          <img src="./favicon.svg" alt="" className="size-6" />
           <span className="text-[15px] font-semibold tracking-tight">integrations</span>
         </a>
         <nav className="hidden items-center gap-7 text-sm text-neutral-400 md:flex">

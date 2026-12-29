@@ -179,6 +179,18 @@ describe("signup", () => {
     }).pipe(Effect.provide(testServices))
   )
 
+  it.effect("a new account has a profile its agents can connect to, which takes every service added later", () =>
+    Effect.gen(function* () {
+      const setup_ = yield* setup()
+      const human = yield* signupHuman(setup_)
+
+      const profiles = yield* setup_.store.listProfiles(TenantId.make(human.tenantId))
+      expect(profiles).toMatchObject([
+        { name: "Default", includeNewTools: true, capabilities: ["provision_connections"], revokedAt: null }
+      ])
+    }).pipe(Effect.provide(testServices))
+  )
+
   it.effect("accounts may share a workspace name, and one left blank is named after the email", () =>
     Effect.gen(function* () {
       const setup_ = yield* setup()
@@ -384,7 +396,7 @@ describe("what a session may do", () => {
 
       const profiles = yield* setup_.call("GET", "/v1/profiles", { cookie: human.cookie })
       expect(profiles.status).toBe(200)
-      expect(profiles.body["profiles"]).toEqual([])
+      expect(profiles.body["profiles"]).toMatchObject([{ profile: { name: "Default" } }])
 
       const audit = yield* setup_.call("GET", "/v1/audit", { cookie: human.cookie })
       expect(audit.status).toBe(200)

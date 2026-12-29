@@ -25,6 +25,6 @@ describe("entering a device's code", () => {
 
     failing = false
     fireEvent.click(screen.getByRole("button", { name: "Continue" }))
-    await screen.findByText("i wants to connect to this gateway.")
+    await screen.findByText("Connect i to Integrations")
   })
 })

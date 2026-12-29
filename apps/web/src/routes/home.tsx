@@ -81,9 +81,8 @@ export function HomeRoute() {
       ? []
       : [
           { complete: counts.connections > 0, to: "/integrations", label: "Connect a service" },
-          { complete: counts.profiles > 0, to: "/profiles", label: "Create a profile for your agents" },
-          { complete: counts.profileTools > 0, to: "/profiles", label: "Turn on the tools they may use" },
-          { complete: counts.keys > 0, to: "/profiles", label: "Connect an app to the profile" }
+          { complete: counts.profileTools > 0, to: "/profiles", label: "Turn on tools for your agents" },
+          { complete: counts.keys > 0, to: "/profiles", label: "Connect an app" }
         ]
   const setupLeft = steps.some((step) => !step.complete)
 

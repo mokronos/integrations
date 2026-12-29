@@ -15,6 +15,7 @@ import {
 } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
+import { Logo } from "@/components/logo"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -89,7 +90,8 @@ export function AppShell({
       >
         <div className={cn("flex h-14 items-center", expanded ? "justify-between px-2" : "justify-center")}>
           {expanded ? (
-            <div className="min-w-0">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <Logo className="size-5 shrink-0" />
               <p className="truncate font-semibold">Integrations</p>
             </div>
           ) : null}
