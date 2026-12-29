@@ -134,11 +134,6 @@ export class OAuthFlows extends Context.Service<
     ) => Effect.Effect<OAuthClientSlug, OAuthError | StorageError>
     /** Records a client the gateway did not register itself: one a person created, or its metadata document. */
     readonly saveClient: (options: SaveClientOptions) => Effect.Effect<OAuthClientSlug, OAuthError | StorageError>
-    /**
-     * Forgets a client and its secret. Connections authorized through it, like those of a client replaced under a new
-     * client id, need authorizing again: the provider issued their grants to a client the gateway no longer holds.
-     */
-    readonly removeClient: (reference: OAuthClientReference) => Effect.Effect<void, StorageError>
     readonly start: (
       options: StartOptions
     ) => Effect.Effect<{ readonly authorizationUrl: string; readonly state: OAuthState }, OAuthError | StorageError>
@@ -269,12 +264,6 @@ export class OAuthFlows extends Context.Service<
         if (Option.isSome(previous) && previous.value.clientId !== record.clientId) {
           yield* store.requireReconnectThrough(record, "The OAuth app it was authorized through was replaced")
         }
-      })
-
-      const removeClient = Effect.fn("OAuthFlows.removeClient")(function* (reference: OAuthClientReference) {
-        yield* store.removeOAuthClient(reference)
-        yield* credentials.remove(oauthClientCredentialKey(reference.owner, reference.slug))
-        yield* store.requireReconnectThrough(reference, "The OAuth app it was authorized through was removed")
       })
 
       const registerClient = Effect.fn("OAuthFlows.registerClient")(function* (options: RegisterClientOptions) {
@@ -530,7 +519,6 @@ export class OAuthFlows extends Context.Service<
         discover,
         registerClient,
         saveClient,
-        removeClient,
         start,
         complete,
         standing,

@@ -327,7 +327,6 @@ export class CatalogStore extends Context.Service<
       reference: OAuthClientReference
     ) => Effect.Effect<Option.Option<OAuthClientRecord>, StorageError>
     readonly putOAuthClient: (record: OAuthClientRecord) => Effect.Effect<void, StorageError>
-    readonly removeOAuthClient: (reference: OAuthClientReference) => Effect.Effect<void, StorageError>
     /** Every connection authorized through the client stays unusable until authorized again. */
     readonly requireReconnectThrough: (
       client: OAuthClientReference,
@@ -546,13 +545,6 @@ export class CatalogStore extends Context.Service<
         return Option.some(yield* decodeOAuthClientRow(row))
       })
 
-      const removeOAuthClient = Effect.fn("CatalogStore.removeOAuthClient")((reference: OAuthClientReference) =>
-        write({
-          sql: "DELETE FROM oauth_client WHERE owner = ? AND slug = ?",
-          params: [reference.owner, reference.slug]
-        })
-      )
-
       const requireReconnectThrough = Effect.fn("CatalogStore.requireReconnectThrough")(
         (client: OAuthClientReference, reason: string) =>
           write({
@@ -749,7 +741,6 @@ export class CatalogStore extends Context.Service<
         listOAuthClients,
         findOAuthClient,
         putOAuthClient,
-        removeOAuthClient,
         requireReconnectThrough,
         putOAuthFlow,
         takeOAuthFlow,

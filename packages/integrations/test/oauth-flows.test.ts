@@ -542,14 +542,12 @@ describe("clients", () => {
     "a new secret": (oauth: OAuthFlows["Service"], setup: OAuthSetup, clientId: string) =>
       oauth.saveClient({ owner: "org", slug, integration, setup, clientId, clientSecret: "rotated" }),
     "a new client id": (oauth: OAuthFlows["Service"], setup: OAuthSetup) =>
-      oauth.saveClient({ owner: "org", slug, integration, setup, clientId: "replacement", clientSecret: "secret" }),
-    removal: (oauth: OAuthFlows["Service"]) => oauth.removeClient({ owner: "org", slug })
+      oauth.saveClient({ owner: "org", slug, integration, setup, clientId: "replacement", clientSecret: "secret" })
   }
 
   it.effect.each([
     { change: "a new secret", outcome: "connected" },
-    { change: "a new client id", outcome: "reconnect_required" },
-    { change: "removal", outcome: "reconnect_required" }
+    { change: "a new client id", outcome: "reconnect_required" }
   ] as const)("keeps the grants of its connections through $change: $outcome", ({ change: kind, outcome }) =>
     withServer({}, (fake) =>
       Effect.gen(function* () {

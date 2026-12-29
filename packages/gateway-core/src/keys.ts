@@ -108,4 +108,4 @@ export const newOAuthUserCode: Effect.Effect<string, never, CryptoServices> = Ef
   const letters = Array.from(bytes, (byte) => userCodeAlphabet[byte % userCodeAlphabet.length]).join("")
   return `${letters.slice(0, 4)}-${letters.slice(4)}`
 })
-export const newOAuthTokenFamilyId: Effect.Effect<string, never, CryptoServices> = Effect.map(uuid, (value) => value)
+export const newOAuthTokenFamilyId: Effect.Effect<string, never, CryptoServices> = uuid

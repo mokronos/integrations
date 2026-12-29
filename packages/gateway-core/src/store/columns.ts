@@ -36,7 +36,6 @@ export const Expiry = Schema.Number.pipe(
 )
 
 export const JsonText = Schema.fromJsonString(Schema.Json)
-export const NullableJsonText = Schema.NullOr(JsonText)
 
 export const Owner = Schema.Literals(["org", "user"])
 
