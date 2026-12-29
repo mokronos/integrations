@@ -33,7 +33,7 @@ const authorize = () => fireEvent.click(screen.getByRole("button", { name: "Auth
 describe("connecting with OAuth", () => {
   it("lets a person correct the client they typed when the provider needs one of its own and refuses it", async () => {
     const started: Array<typeof StartBody.Type> = []
-    const answers = [
+    const answers: Array<typeof OAuthSessionState.Encoded> = [
       { status: "needs-client", setupUrl: "https://gateway.example/setup", guidance: "" },
       { status: "failed", message: "The provider refused the client" },
       { status: "failed", message: "The provider refused it again" }
@@ -42,7 +42,7 @@ describe("connecting with OAuth", () => {
       "GET /v1/auth/me": () => Response.json(me),
       "POST /v1/connections/oauth": (body) => {
         started.push(Schema.decodeUnknownSync(StartBody)(body))
-        return session(answers.shift() ?? {})
+        return session(answers.shift() ?? { status: "failed", message: "Asked once too often" })
       }
     })
     renderDashboard(
