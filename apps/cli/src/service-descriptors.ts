@@ -22,7 +22,7 @@ export const serviceEnvironment = (home: string, environment: NodeJS.ProcessEnv)
   INTEGRATIONS_HOME: home
 })
 
-export const serviceArguments = (descriptor: ServiceDescriptor): ReadonlyArray<string> => [
+const serviceArguments = (descriptor: ServiceDescriptor): ReadonlyArray<string> => [
   ...descriptor.program,
   "serve",
   "--port",
