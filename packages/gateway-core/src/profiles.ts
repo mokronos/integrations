@@ -1,8 +1,16 @@
-import type { CatalogStore, Integrations, StorageError, ToolsChange } from "@integragents/integrations"
-import type { ToolSummary } from "@integragents/contracts"
+import type {
+  CatalogStore,
+  HostIntegrationDefinition,
+  IntegrationFailure,
+  Integrations,
+  StorageError,
+  ToolsChange
+} from "@integragents/integrations"
+import type { Tool, ToolSummary } from "@integragents/contracts"
 import { Effect } from "effect"
 import {
   connectionRefKey,
+  onlyAccount,
   profileConnectionRef,
   sameConnectionRef,
   type ConnectionName,
@@ -12,7 +20,7 @@ import {
   type ProfileToolInput,
   type TenantId
 } from "./domain.ts"
-import type { GatewayStoreError, IdentityStore, ProfileStore } from "./store/index.ts"
+import type { IdentityStore, ProfileStore, GatewayStoreError } from "./store/index.ts"
 
 type ProfileCatalog = Pick<Integrations["Service"], "toolSummaries">
 
@@ -135,4 +143,37 @@ export const includeConnectionTools = Effect.fn("Profiles.includeConnection")(fu
       }),
     { discard: true }
   )
+})
+
+/**
+ * Catalogs a host integration, as a host does on every start. The first time
+ * its connection appears, its tools join every profile that takes new tools,
+ * with the decision their hints suggest; tools a later registration adds join
+ * those of them that hold the connection.
+ */
+export const registerHostIntegration = Effect.fn("Profiles.registerHostIntegration")(function* (input: {
+  readonly store: IdentityStore & ProfileStore
+  readonly integrations: Pick<Integrations["Service"], "registerHostIntegration" | "listConnections" | "toolSummaries">
+  readonly definition: HostIntegrationDefinition
+}): Effect.fn.Return<ReadonlyArray<Tool>, GatewayStoreError | IntegrationFailure> {
+  const { store, integrations, definition } = input
+  const connection = definition.connection ?? onlyAccount
+  const held = yield* integrations.listConnections({ integration: definition.slug, owner: "org" })
+  const tools = yield* integrations.registerHostIntegration(definition)
+  if (held.some((entry) => entry.name === connection)) return tools
+  const tenants = yield* store.listTenants()
+  yield* Effect.forEach(
+    tenants,
+    (tenant) =>
+      includeConnectionTools({
+        store,
+        integrations,
+        tenantId: tenant.id,
+        owner: "org",
+        integration: definition.slug,
+        connection
+      }),
+    { discard: true }
+  )
+  return tools
 })

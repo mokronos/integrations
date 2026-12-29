@@ -91,7 +91,7 @@ export const outputDefinition = sqliteTable(
   (table) => [primaryKey({ columns: [table.integration, table.owner, table.connection, table.name] })]
 )
 
-/** Unused: to be dropped in a later release. */
+/** The event types (MCP Events) a connection's server lists, captured with its tools. */
 export const eventType = sqliteTable(
   "event_type",
   {

@@ -12,6 +12,7 @@ import { SkillsClient } from "@modelcontextprotocol/client/ext/skills"
 import { Context, Duration, Effect, Layer, Option, Schema } from "effect"
 import { HttpClient, HttpClientRequest } from "effect/http"
 import { InputAsked, McpError } from "../errors.ts"
+import type { EventsRefused } from "../errors.ts"
 import { Egress, gatewayUserAgent } from "../egress/egress.ts"
 import { OAuthProtocol } from "../oauth/protocol.ts"
 import { whenPresent, whenTrue } from "@integragents/contracts"
@@ -38,14 +39,20 @@ import {
 } from "@integragents/contracts"
 import type { ResourceContents } from "@integragents/contracts"
 import type { InputAnswer, InputRound, McpProbe } from "@integragents/contracts"
+import type {
+  EventPoll,
+  EventPollResult,
+  EventSubscribe,
+  EventSubscription,
+  EventTypeDescriptor,
+  EventUnsubscribe
+} from "@integragents/contracts"
+import { listEventTypes, pollEvents, subscribeEvents, unsubscribeEvents, wireMeta } from "./events.ts"
 import { probeServer } from "./discovery.ts"
 import { asMcpError, gatewayCapabilities, sessionPool } from "./session.ts"
 import type { McpCredential, McpServer, SessionFailure } from "./session.ts"
 
 export type { McpCredential, McpServer } from "./session.ts"
-
-/** MCP spells metadata `_meta`; the gateway's own shapes call it `meta`. */
-const wireMeta = { meta: "_meta" } as const
 
 const McpToolAnnotations = Schema.Struct({
   title: Schema.optional(Schema.String),
@@ -104,6 +111,12 @@ export interface McpToolListing {
   readonly instructions: string
   /** How long the server said its list stays fresh; 2025-era servers say nothing. */
   readonly ttlMs: Option.Option<number>
+  /**
+   * The event types it lists (MCP Events), read in the same session; none
+   * from a server without the extension, and `None` when it offers them but
+   * `events/list` failed, so a stored listing is kept rather than emptied.
+   */
+  readonly eventTypes: Option.Option<ReadonlyArray<EventTypeDescriptor>>
 }
 
 const ListingFreshness = Schema.Struct({ ttlMs: Schema.optional(Schema.Number) })
@@ -211,8 +224,8 @@ const refusalResult = (message: string): Json => ({
   isError: true
 })
 
-const refusedWith = ({ rpcCode }: SessionFailure, codes: ReadonlyArray<number>): boolean =>
-  Option.exists(rpcCode, (code) => codes.includes(code))
+const refusedWith = ({ rpc }: SessionFailure, codes: ReadonlyArray<number>): boolean =>
+  Option.exists(rpc, ({ code }) => codes.includes(code))
 
 const unlessCapabilityRequired =
   <A, E>(subject: string, otherwise: (failed: SessionFailure) => Effect.Effect<A, E>) =>
@@ -318,6 +331,21 @@ export class McpClient extends Context.Service<
       credential: Option.Option<McpCredential>,
       uri: string
     ) => Effect.Effect<Option.Option<SkillEntry>, McpError>
+    readonly pollEvents: (
+      server: McpServer,
+      credential: Option.Option<McpCredential>,
+      poll: EventPoll
+    ) => Effect.Effect<EventPollResult, McpError | EventsRefused>
+    readonly subscribeEvents: (
+      server: McpServer,
+      credential: Option.Option<McpCredential>,
+      subscribe: EventSubscribe
+    ) => Effect.Effect<EventSubscription, McpError | EventsRefused>
+    readonly unsubscribeEvents: (
+      server: McpServer,
+      credential: Option.Option<McpCredential>,
+      unsubscribe: EventUnsubscribe
+    ) => Effect.Effect<void, McpError | EventsRefused>
     /** One round of a call; `answer` continues the round a previous call ended with. */
     readonly callTool: (
       server: McpServer,
@@ -354,7 +382,16 @@ export class McpClient extends Context.Service<
               )
               // The list just read is newer than any change the server announced before it.
               session.toolsChanged()
-              return { tools, era, instructions: session.client.getInstructions() ?? "", ttlMs }
+              const eventTypes = yield* listEventTypes(session, server.endpoint).pipe(
+                Effect.map(Option.some),
+                Effect.catch((failure) =>
+                  Effect.logWarning("events/list failed; keeping the stored event types", failure).pipe(
+                    Effect.annotateLogs({ "mcp.endpoint": server.endpoint }),
+                    Effect.as(Option.none<ReadonlyArray<EventTypeDescriptor>>())
+                  )
+                )
+              )
+              return { tools, era, instructions: session.client.getInstructions() ?? "", ttlMs, eventTypes }
             })
           )
       )
@@ -592,6 +629,21 @@ export class McpClient extends Context.Service<
           )
       )
 
+      const pollEventsFn = Effect.fn("McpClient.pollEvents")(
+        (server: McpServer, credential: Option.Option<McpCredential>, poll: EventPoll) =>
+          sessions.withClient(server, credential, (session) => pollEvents(session, server.endpoint, poll))
+      )
+
+      const subscribeEventsFn = Effect.fn("McpClient.subscribeEvents")(
+        (server: McpServer, credential: Option.Option<McpCredential>, subscribe: EventSubscribe) =>
+          sessions.withClient(server, credential, (session) => subscribeEvents(session, server.endpoint, subscribe))
+      )
+
+      const unsubscribeEventsFn = Effect.fn("McpClient.unsubscribeEvents")(
+        (server: McpServer, credential: Option.Option<McpCredential>, unsubscribe: EventUnsubscribe) =>
+          sessions.withClient(server, credential, (session) => unsubscribeEvents(session, server.endpoint, unsubscribe))
+      )
+
       return {
         probe,
         listTools,
@@ -602,6 +654,9 @@ export class McpClient extends Context.Service<
         getPrompt,
         listSkills,
         getSkill,
+        pollEvents: pollEventsFn,
+        subscribeEvents: subscribeEventsFn,
+        unsubscribeEvents: unsubscribeEventsFn,
         callTool
       }
     })

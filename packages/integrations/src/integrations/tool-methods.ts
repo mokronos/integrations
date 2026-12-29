@@ -7,6 +7,7 @@ import {
   parseToolAddress,
   ToolCallFailed,
   ToolGone,
+  ToolName,
   whenPresent
 } from "@integragents/contracts"
 import type { ToolCallFailure } from "@integragents/contracts"
@@ -26,6 +27,8 @@ import { CatalogStore } from "../catalog/store.ts"
 import type { ConnectionRecord, ConnectionReference, IntegrationRecord, ToolFilter } from "../catalog/store.ts"
 import { InvocationError } from "../errors.ts"
 import type { StorageError } from "../errors.ts"
+import { HostToolError, HostTools } from "../host-tools.ts"
+import type { ToolCallContext } from "../host-tools.ts"
 import { McpClient } from "../mcp/client.ts"
 import { normalizeToolResult } from "../mcp/result.ts"
 import { callOperation } from "../openapi/invoke.ts"
@@ -118,7 +121,7 @@ const callFailed = (
   })
 
 /** What a call can fail with before `asCallFailure` tells it the way callers read it. */
-type AttemptFailure = IntegrationFailure | InvocationError
+type AttemptFailure = IntegrationFailure | InvocationError | HostToolError
 
 /** A failure of the call itself, told the way every caller of a tool reads it. */
 const asCallFailure =
@@ -140,6 +143,8 @@ const asCallFailure =
               connection: tool.connection,
               scopes: failure.requiredScopes
             })
+      case "HostToolError":
+        return callFailed(tool, "tool_error", failure.message)
       default:
         return failure
     }
@@ -154,6 +159,7 @@ export const toolMethods = (
     const mcp = yield* McpClient
     const client = yield* HttpClient.HttpClient
     const blobs = yield* BlobStore
+    const hostTools = yield* Effect.serviceOption(HostTools)
     const { requireIntegration, requireConnection, withCredential } = access
 
     const listTools = Effect.fn("Integrations.listTools")(function* (filter: ToolFilter = {}) {
@@ -231,13 +237,32 @@ export const toolMethods = (
     const execute = Effect.fn("Integrations.execute")(function* (
       address: ToolAddress,
       input: Json,
-      answer?: InputAnswer
+      answer?: InputAnswer,
+      context: ToolCallContext = {}
     ): Effect.fn.Return<ToolExecution, IntegrationFailure> {
       const found = yield* store.findTool(address)
       if (Option.isNone(found)) return yield* Effect.flatMap(missingTool(address), Effect.fail)
       const tool = found.value
       const call = tool.call
       return yield* Effect.gen(function* (): Effect.fn.Return<ToolExecution, AttemptFailure> {
+        if (call.kind === "host") {
+          if (Option.isNone(hostTools)) {
+            return yield* new HostToolError({
+              handler: call.handler,
+              detail: `${tool.integration} is run by its host, and no executor for host tools is installed`
+            })
+          }
+          const result = yield* hostTools.value.execute({
+            address,
+            integration: tool.integration,
+            connection: tool.connection,
+            tool: ToolName.make(tool.name),
+            handler: call.handler,
+            arguments: input,
+            context
+          })
+          return { kind: "complete", result, attachments: [] }
+        }
         const integration = yield* requireIntegration(tool.integration)
         const connection = yield* requireConnection({
           owner: tool.owner,

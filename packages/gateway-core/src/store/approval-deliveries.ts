@@ -290,7 +290,7 @@ export const approvalDeliveryStore = (db: StoreQueries): ApprovalDeliveryStore =
           const rows = yield* db.all(
             DeliveryJobRow,
             // A group's delivery names its oldest call that still waits: the
-            // first one, unless it was already decided. A
+            // first one, unless a reviewer or a human already decided it. A
             // group decided since the claim has nothing left to announce.
             `SELECT delivery.*, destination.name AS destination_name, destination.url,
                 destination.signing_secret, approval.id AS waiting_id, approval.tenant_id, approval.group_id,

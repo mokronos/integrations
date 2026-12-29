@@ -30,6 +30,7 @@ import { AuthTemplateSlug, Integrations, provisionIntegration } from "@integrage
 import type { InputAsked, IntegrationFailure, IntegrationServices, StorageError } from "@integragents/integrations"
 import {
   approvalLink,
+  coreInvokeDependencies,
   deliverDueApprovalNotifications,
   GatewayEvents,
   GatewayStoreService,
@@ -96,10 +97,7 @@ export const invokeDependencies: Effect.Effect<
   const store = yield* GatewayStoreService
   const config = yield* GatewayConfig
   const background = yield* BackgroundScope
-  return {
-    store,
-    integrations: yield* Integrations,
-    oauth: yield* OAuthFlowSessions,
+  return yield* coreInvokeDependencies({
     argumentRetentionDays: config.retentionDays,
     approvalUrlOf: (approvalId) => approvalLink(config.dashboardUrl?.(), approvalId),
     onApprovalCreated: () =>
@@ -109,7 +107,7 @@ export const invokeDependencies: Effect.Effect<
           ...whenPresent("dashboardUrl", config.dashboardUrl?.())
         })
       ).pipe(Effect.catchCause(undeclaredFailure), Effect.forkIn(background), Effect.asVoid)
-  }
+  })
 })
 
 type AuthMethodChoice = { readonly id: string; readonly template: string; readonly kind: string }

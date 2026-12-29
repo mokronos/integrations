@@ -39,6 +39,7 @@ export const stubIntegrationsContext = (
       listPrompts: () => Effect.succeed([]),
       listSkills: () => Effect.succeed([]),
       getSkill: () => Effect.succeed(Option.none()),
+      listEventTypes: () => Effect.succeed([]),
       ...overrides
     }),
     Layer.mock(CatalogStore, {

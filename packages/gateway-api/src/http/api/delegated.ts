@@ -1,8 +1,11 @@
 import {
+  EventPoll,
+  EventPollResult,
   InputResponses,
   longestApprovalWaitSeconds,
   IntegrationError,
   NotFound,
+  ProfileEventType,
   ResourceContents,
   ResourceEntry,
   SkillEntry,
@@ -12,6 +15,7 @@ import { Effect, Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api"
 import { ApprovalId, BlobId, CredentialIdentity, IdempotencyKey, PendingApproval } from "@integragents/contracts"
 import {
+  Alias,
   BooleanFromString,
   ConnectionName,
   EffectiveTool,
@@ -40,6 +44,9 @@ const ExecuteBody = Schema.Struct({
 const ApprovalWaitSeconds = Schema.NumberFromString.check(
   Schema.isBetween({ minimum: 0, maximum: longestApprovalWaitSeconds })
 )
+
+/** One `events/poll` on the connection the alias names: the whole subscription, every time. */
+const PollEventsBody = Schema.Struct({ alias: Alias, ...EventPoll.fields })
 
 const InvokedOk = Schema.Union([
   InvocationSucceeded,
@@ -98,6 +105,18 @@ export const DelegatedGroup = HttpApiGroup.make("delegated")
   .add(
     HttpApiEndpoint.get("listSkills", "/v1/skills", {
       success: Schema.Struct({ skills: Schema.Array(SkillEntry) }),
+      error: IntegrationError.members
+    }).annotate(RequiredAccess, "delegated")
+  )
+  .add(
+    HttpApiEndpoint.get("listEventTypes", "/v1/event-types", {
+      success: Schema.Struct({ eventTypes: Schema.Array(ProfileEventType) })
+    }).annotate(RequiredAccess, "delegated")
+  )
+  .add(
+    HttpApiEndpoint.post("pollEvents", "/v1/event-types/poll", {
+      payload: PollEventsBody,
+      success: EventPollResult,
       error: IntegrationError.members
     }).annotate(RequiredAccess, "delegated")
   )

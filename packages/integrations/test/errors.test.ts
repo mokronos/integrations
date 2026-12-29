@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { McpError, SpecError } from "../src/errors.ts"
+import { EventsRefused, SpecError } from "../src/errors.ts"
 
 describe("a failure's message", () => {
   it("leaves out the credentials of the URL it is about", () => {
@@ -8,11 +8,17 @@ describe("a failure's message", () => {
         source: "https://user:hunter2@api.example.com/openapi.json?api_key=sk-live",
         detail: "HTTP 500"
       }),
-      new McpError({ endpoint: "https://user:hunter2@mcp.example.com/mcp", reason: "refused", detail: "no" })
+      new EventsRefused({
+        endpoint: "https://user:hunter2@mcp.example.com/mcp",
+        method: "events/poll",
+        refusal: "forbidden",
+        code: -32024,
+        detail: "no"
+      })
     ]
     expect(failures.map((failure) => failure.message)).toEqual([
       "Could not load specification https://api.example.com/openapi.json?api_key=redacted: HTTP 500",
-      "MCP server mcp.example.com: no"
+      "events/poll on mcp.example.com was refused (forbidden): no"
     ])
   })
 })

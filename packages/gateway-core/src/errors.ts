@@ -1,4 +1,4 @@
-import { McpServerFailed, OAuthFailed, SpecInvalid, whenPresent } from "@integragents/contracts"
+import { InvalidInput, McpServerFailed, OAuthFailed, SpecInvalid, whenPresent } from "@integragents/contracts"
 import type { DiscoveryFailed, IntegrationError, RegistryUnavailable } from "@integragents/contracts"
 import { fromOAuthError, unrelayableInputMessage } from "@integragents/integrations"
 import type { IntegrationFailure, StorageError } from "@integragents/integrations"
@@ -32,6 +32,19 @@ export const toGatewayError = (failure: CallerFailure, integration?: string): In
         endpoint: failure.endpoint,
         reason: "refused",
         detail: unrelayableInputMessage(failure.round.inputRequests)
+      })
+    case "EventsRefused":
+      // The server judged the subscription's arguments: they are the caller's to change.
+      if (failure.refusal === "invalid_params") {
+        return new InvalidInput({
+          field: "arguments",
+          problem: `${failure.method} refused them: ${failure.detail}`
+        })
+      }
+      return new McpServerFailed({
+        endpoint: failure.endpoint,
+        reason: failure.refusal === "forbidden" ? "forbidden" : "refused",
+        detail: `${failure.method} (${failure.refusal}): ${failure.detail}`
       })
     case "OAuthError":
       return fromOAuthError(failure, integration ?? "the integration")

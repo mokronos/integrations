@@ -33,7 +33,8 @@ const integrations = connections.map((entry) => ({
   authMethods: [],
   savedOAuthClients: [],
   connections: [entry],
-  tools: []
+  tools: [],
+  eventTypes: []
 }))
 
 const Listed = Schema.fromJsonString(

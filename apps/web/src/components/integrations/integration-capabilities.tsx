@@ -1,7 +1,7 @@
-import { BookOpen, ChevronRight, Search, Wrench } from "lucide-react"
+import { BookOpen, ChevronRight, Radio, Search, Wrench } from "lucide-react"
 import { useMemo, useState } from "react"
 import type { ReactNode } from "react"
-import type { ConnectionSkill, IntegrationOverview, ToolSummary } from "@integragents/contracts"
+import type { ConnectionSkill, EventType, IntegrationOverview, ToolSummary } from "@integragents/contracts"
 
 import { ErrorNotice } from "@/components/error-notice"
 import { SchemaView } from "@/components/schema-view"
@@ -13,7 +13,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useIntegrationSkills, useTool } from "@/lib/queries"
 import { cn } from "@/lib/utils"
 
-type Capability = "tools" | "skills"
+type Capability = "tools" | "skills" | "events"
 
 function Expandable({
   title,
@@ -114,6 +114,32 @@ function SkillCard({ entry }: { readonly entry: ConnectionSkill }) {
   )
 }
 
+function EventTypeCard({ eventType }: { readonly eventType: EventType }) {
+  return (
+    <Expandable
+      title={eventType.name}
+      description={eventType.description}
+      badges={
+        <>
+          <Badge variant="outline" className="shrink-0">
+            {eventType.connection}
+          </Badge>
+          {eventType.delivery.map((mode) => (
+            <Badge key={mode} variant="secondary" className="shrink-0">
+              {mode}
+            </Badge>
+          ))}
+        </>
+      }
+    >
+      <div className="grid min-w-0 gap-2 xl:grid-cols-2">
+        <SchemaView schema={eventType.inputSchema} label="subscription arguments" />
+        <SchemaView schema={eventType.payloadSchema} label="payload" />
+      </div>
+    </Expandable>
+  )
+}
+
 const matches = (needle: string, ...fields: ReadonlyArray<string>): boolean =>
   needle.length === 0 || fields.join(" ").toLowerCase().includes(needle)
 
@@ -145,6 +171,10 @@ export function IntegrationCapabilities({ integration }: { readonly integration:
     () => integration.tools.filter((tool) => matches(needle, tool.name, tool.address, tool.description)),
     [needle, integration.tools]
   )
+  const eventTypes = useMemo(
+    () => integration.eventTypes.filter((eventType) => matches(needle, eventType.name, eventType.description)),
+    [needle, integration.eventTypes]
+  )
   const skillEntries = useMemo(
     () =>
       (skillsData?.skills ?? []).filter((entry) =>
@@ -170,6 +200,10 @@ export function IntegrationCapabilities({ integration }: { readonly integration:
                 <span className="text-muted-foreground tabular-nums">
                   {listsSkills ? (skillsData === undefined ? "…" : skillsData.skills.length) : 0}
                 </span>
+              </TabsTrigger>
+              <TabsTrigger value="events" disabled={!mcp}>
+                <Radio />
+                Events <span className="text-muted-foreground tabular-nums">{integration.eventTypes.length}</span>
               </TabsTrigger>
             </TabsList>
             <div className="relative w-full sm:w-64">
@@ -213,6 +247,19 @@ export function IntegrationCapabilities({ integration }: { readonly integration:
                 }
               />
             )}
+          </TabsContent>
+          <TabsContent value="events" className="space-y-2">
+            <Listing
+              items={eventTypes}
+              render={(eventType) => (
+                <EventTypeCard key={`${eventType.connection}:${eventType.name}`} eventType={eventType} />
+              )}
+              empty={
+                integration.eventTypes.length > 0
+                  ? "Nothing matches that filter."
+                  : (nothingYet ?? "Its server offers no events to subscribe to.")
+              }
+            />
           </TabsContent>
         </CardContent>
       </Tabs>

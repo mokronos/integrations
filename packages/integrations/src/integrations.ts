@@ -4,6 +4,12 @@ import type { HttpClient } from "effect/http"
 import type {
   Connection,
   ConnectionOwner,
+  EventPoll,
+  EventPollResult,
+  EventSubscribe,
+  EventSubscription,
+  EventType,
+  EventUnsubscribe,
   FilledPrompt,
   InputAnswer,
   Integration,
@@ -23,6 +29,7 @@ import { CatalogStore } from "./catalog/store.ts"
 import type { ConnectionReference, ToolFilter } from "./catalog/store.ts"
 import type { StorageError } from "./errors.ts"
 import type { NotFound, ToolGone } from "@integragents/contracts"
+import type { HostIntegrationDefinition, ToolCallContext } from "./host-tools.ts"
 import { BlobStore } from "./storage/blobs.ts"
 import { McpClient } from "./mcp/client.ts"
 import { OAuthFlows } from "./oauth/flows.ts"
@@ -36,6 +43,7 @@ import type { AddMcpOptions, AddOpenApiOptions } from "./integrations/integratio
 import { toolLists } from "./integrations/tool-lists.ts"
 import { toolMethods } from "./integrations/tool-methods.ts"
 import { resourceMethods } from "./integrations/resource-methods.ts"
+import { eventMethods } from "./integrations/event-methods.ts"
 import type { ToolExecution, ToolTarget } from "./integrations/tool-methods.ts"
 
 export class Integrations extends Context.Service<
@@ -71,6 +79,15 @@ export class Integrations extends Context.Service<
       template: AuthTemplateSlug
     ) => Effect.Effect<Option.Option<string>, StorageError>
 
+    /**
+     * Catalogs, or re-catalogs, an integration whose tools the embedding host
+     * executes through `HostTools`. Hosts call it on every start; tools no
+     * longer in the definition leave the catalog.
+     */
+    readonly registerHostIntegration: (
+      definition: HostIntegrationDefinition
+    ) => Effect.Effect<ReadonlyArray<Tool>, IntegrationFailure>
+
     /** A connection's resources as its server lists them; none for an integration that is not MCP. */
     readonly listResources: (
       reference: ConnectionReference
@@ -102,6 +119,23 @@ export class Integrations extends Context.Service<
       reference: ConnectionReference,
       uri: string
     ) => Effect.Effect<Option.Option<SkillEntry>, IntegrationFailure>
+    /**
+     * The event types (MCP Events) connections' servers listed, from the
+     * catalog: captured with each connection's tools and refreshed with them.
+     */
+    readonly listEventTypes: (filter?: ToolFilter) => Effect.Effect<ReadonlyArray<EventType>, StorageError>
+    readonly pollEvents: (
+      reference: ConnectionReference,
+      poll: EventPoll
+    ) => Effect.Effect<EventPollResult, IntegrationFailure>
+    readonly subscribeEvents: (
+      reference: ConnectionReference,
+      subscribe: EventSubscribe
+    ) => Effect.Effect<EventSubscription, IntegrationFailure>
+    readonly unsubscribeEvents: (
+      reference: ConnectionReference,
+      unsubscribe: EventUnsubscribe
+    ) => Effect.Effect<void, IntegrationFailure>
     readonly toolSummaries: (filter?: ToolFilter) => Effect.Effect<ReadonlyArray<ToolSummary>, StorageError>
     /** The organisation's tools, and one copy of each tool that several people's connections of one name hold. */
     readonly offeredToolSummaries: () => Effect.Effect<ReadonlyArray<ToolSummary>, StorageError>
@@ -109,11 +143,15 @@ export class Integrations extends Context.Service<
     readonly describeTool: (target: ToolAddress | ToolTarget) => Effect.Effect<Tool, StorageError | NotFound | ToolGone>
     /** Those of these tools the catalog holds. */
     readonly describeTools: (addresses: ReadonlyArray<ToolAddress>) => Effect.Effect<ReadonlyArray<Tool>, StorageError>
-    /** One round of a call; `answer` continues a round an earlier call ended with. */
+    /**
+     * One round of a call; `answer` continues a round an earlier call ended
+     * with. `context` says who the call is made for, which host tools receive.
+     */
     readonly execute: (
       address: ToolAddress,
       input: Json,
-      answer?: InputAnswer
+      answer?: InputAnswer,
+      context?: ToolCallContext
     ) => Effect.Effect<ToolExecution, IntegrationFailure>
   }
 >()("@integragents/integrations/Integrations") {
@@ -127,10 +165,11 @@ export class Integrations extends Context.Service<
       const access = yield* connectionAccess
       const lists = yield* toolLists
       const connections = yield* connectionMethods(access, lists)
-      const integrations = yield* integrationMethods(connections.removeConnection)
+      const integrations = yield* integrationMethods(connections.removeConnection, lists)
       const tools = yield* toolMethods(access, connections.refreshStaleTools)
       const resources = yield* resourceMethods(access)
-      return { ...integrations, ...connections, ...tools, ...resources }
+      const events = yield* eventMethods(access)
+      return { ...integrations, ...connections, ...tools, ...resources, ...events }
     })
   )
 }

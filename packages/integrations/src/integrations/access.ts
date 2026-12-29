@@ -8,7 +8,15 @@ import type { ResolvedCredential } from "../catalog/auth-methods.ts"
 import { OAuthClientSlug } from "../catalog/ids.ts"
 import { CatalogStore } from "../catalog/store.ts"
 import type { ConnectionRecord, ConnectionReference, IntegrationRecord } from "../catalog/store.ts"
-import type { InputAsked, InvocationError, McpError, OAuthError, SpecError, StorageError } from "../errors.ts"
+import type {
+  EventsRefused,
+  InputAsked,
+  InvocationError,
+  McpError,
+  OAuthError,
+  SpecError,
+  StorageError
+} from "../errors.ts"
 import type { McpCredential, McpServer } from "../mcp/client.ts"
 import { OAuthFlows } from "../oauth/flows.ts"
 import { connectionCredentialKey, CredentialStore } from "../storage/credentials.ts"
@@ -20,6 +28,7 @@ export type IntegrationFailure =
   | SpecError
   | McpError
   | InputAsked
+  | EventsRefused
   | OAuthError
   | ToolCallFailed
   | ToolGone

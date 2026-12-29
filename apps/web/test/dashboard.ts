@@ -43,7 +43,8 @@ export const integration = Schema.decodeUnknownSync(IntegrationOverview)({
       idempotent: true,
       openWorld: false
     }
-  ]
+  ],
+  eventTypes: []
 })
 
 export const connection = (fields: Partial<typeof Connection.Encoded>) =>

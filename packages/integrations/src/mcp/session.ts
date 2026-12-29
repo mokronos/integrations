@@ -14,8 +14,16 @@ import { Clock, Context, Data, Duration, Effect, Exit, Option, Predicate, Random
 import { McpError } from "../errors.ts"
 import { gatewayUserAgent } from "../egress/egress.ts"
 import { hostOf, refusedDestination, transportCode } from "../unreachable.ts"
-import { gatewayVersion, mcpAppMimeType, mcpAppsExtension, whenPresent, whenTrue } from "@integragents/contracts"
-import type { JsonObject, McpEra, UpstreamFailure } from "@integragents/contracts"
+import {
+  asJson,
+  gatewayVersion,
+  mcpAppMimeType,
+  mcpAppsExtension,
+  mcpEventsExtension,
+  whenPresent,
+  whenTrue
+} from "@integragents/contracts"
+import type { Json, JsonObject, McpEra, UpstreamFailure } from "@integragents/contracts"
 import { tracedFetch } from "@integragents/observability"
 
 export const PROTOCOL_VERSION = "2026-07-28"
@@ -138,6 +146,13 @@ const sessionFetch =
     return new Response(text, { status: response.status, statusText: response.statusText, headers: response.headers })
   }
 
+/** A JSON-RPC error the server answered with. */
+interface RpcRefusal {
+  readonly code: number
+  readonly message: string
+  readonly data: Option.Option<Json>
+}
+
 export class SessionFailure extends Data.TaggedError("SessionFailure")<{
   readonly reason: UpstreamFailure
   readonly detail: string
@@ -148,8 +163,8 @@ export class SessionFailure extends Data.TaggedError("SessionFailure")<{
   readonly diagnostic: Option.Option<string>
   /** What an `insufficient_scope` challenge said the call needs. */
   readonly requiredScopes: ReadonlyArray<string>
-  /** The code of the JSON-RPC error the server answered with. */
-  readonly rpcCode: Option.Option<number>
+  /** The JSON-RPC error the server answered with. */
+  readonly rpc: Option.Option<RpcRefusal>
   /** The client capabilities the server says the request lacked. */
   readonly requiredCapabilities: Option.Option<JsonObject>
 }> {}
@@ -162,7 +177,7 @@ export const failure = (
     readonly refusal?: string
     readonly diagnostic?: Option.Option<string>
     readonly requiredScopes?: ReadonlyArray<string>
-    readonly rpcCode?: number
+    readonly rpc?: RpcRefusal
     readonly requiredCapabilities?: Option.Option<JsonObject>
   } = {}
 ) =>
@@ -173,7 +188,7 @@ export const failure = (
     refusal: Option.fromNullishOr(fields.refusal),
     diagnostic: fields.diagnostic ?? Option.none(),
     requiredScopes: fields.requiredScopes ?? [],
-    rpcCode: Option.fromNullishOr(fields.rpcCode),
+    rpc: Option.fromNullishOr(fields.rpc),
     requiredCapabilities: fields.requiredCapabilities ?? Option.none()
   })
 
@@ -244,7 +259,11 @@ const classify =
         `the server refused it (JSON-RPC ${cause.code})${said.length === 0 ? "" : `: ${excerpt(said)}`}`,
         {
           refusal: said.length === 0 ? `The server refused the call (JSON-RPC ${cause.code})` : excerpt(said),
-          rpcCode: cause.code,
+          rpc: {
+            code: cause.code,
+            message: excerpt(said),
+            data: cause.data === undefined ? Option.none() : Option.some(asJson(cause.data))
+          },
           requiredCapabilities: Option.map(decodeMissingCapabilities(cause), ({ data }) => data.requiredCapabilities)
         }
       )
@@ -325,8 +344,11 @@ const release = (client: Client, transport: StreamableHTTPClientTransport | SSEC
 
 /** What the gateway itself does as a client, whoever it calls for. */
 export const gatewayCapabilities = {
-  // The gateway relays App views to the hosts that render them, so a server that lists its UI tools only for such clients lists them.
-  extensions: { [mcpAppsExtension]: { mimeTypes: [mcpAppMimeType] } }
+  extensions: {
+    // The gateway relays App views to the hosts that render them, so a server that lists its UI tools only for such clients lists them.
+    [mcpAppsExtension]: { mimeTypes: [mcpAppMimeType] },
+    [mcpEventsExtension]: {}
+  }
 }
 
 const openSession = (

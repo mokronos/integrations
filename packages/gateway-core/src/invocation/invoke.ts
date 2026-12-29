@@ -19,6 +19,7 @@ import type {
   ApprovalId,
   Authorized,
   CallOrigin,
+  PendingApproval,
   Profile,
   ProfileId,
   SubjectId,
@@ -26,10 +27,12 @@ import type {
   ToolName
 } from "../domain.ts"
 import { approvalOutcome, outcomeFor } from "../approvals/decided.ts"
-import { settleApproved } from "../approvals/decide.ts"
+import { approveApproval, denyApproval, settleApproved } from "../approvals/decide.ts"
 import { auditFor, boundToolAddress, executeAuthorized, savingOutcome } from "./execute.ts"
 import { openRound } from "./input-rounds.ts"
 import { newApprovalId, newAuditId } from "../keys.ts"
+import { consultReviewer, reviewerIdentity } from "../approvals/reviewer.ts"
+import type { ApprovalReviewer, ApprovalReviewRequest } from "../approvals/reviewer.ts"
 import type {
   ApprovalStore,
   AuditStore,
@@ -53,6 +56,8 @@ export interface InvokeDependencies {
     readonly expiresAt: Date | null
     readonly approvalUrl?: string
   }) => Effect.Effect<void, never, HttpClient.HttpClient>
+  /** Consulted on every new call that asks, before a human is notified. See `ApprovalReviewer`. */
+  readonly reviewer?: ApprovalReviewer["Service"]
 }
 
 /**
@@ -76,6 +81,33 @@ const approvalExpiry = (profile: Profile): Effect.Effect<Date | null> =>
     : Effect.map(DateTime.now, (now) =>
         DateTime.toDateUtc(DateTime.addDuration(now, Duration.minutes(profile.approvalExpiryMinutes ?? 0)))
       )
+
+/** The frozen call, and what the catalog knows of its tool, for a reviewer to judge. */
+const reviewRequest = Effect.fn("Invocation.reviewRequest")(function* (
+  integrations: Integrations["Service"],
+  authorization: Authorized,
+  approval: PendingApproval
+) {
+  const described = yield* integrations
+    .describeTool(boundToolAddress(authorization.connection, authorization.profileTool.tool))
+    .pipe(Effect.option)
+  const tool = Option.getOrUndefined(described)
+  return {
+    tenantId: authorization.profile.tenantId,
+    approval,
+    profile: authorization.profile,
+    connection: authorization.connection,
+    tool: {
+      alias: authorization.alias,
+      name: authorization.profileTool.tool,
+      ...whenPresent("description", tool?.description),
+      ...whenPresent("inputSchema", tool?.inputSchema),
+      ...whenPresent("readOnly", tool?.readOnly),
+      ...whenPresent("destructive", tool?.destructive),
+      ...whenPresent("idempotent", tool?.idempotent)
+    }
+  } satisfies ApprovalReviewRequest
+})
 
 /** A call waiting on a human, with the link to decide it when the profile hands one out. */
 const pendingOutcome = (
@@ -149,7 +181,8 @@ const freezeOrCollect = Effect.fn("Invocation.freezeOrCollect")(function* (
     yield* Effect.annotateCurrentSpan("approval.rule", rule.id)
     return yield* executeAuthorized(dependencies, authorization, argumentsValue, origin, {
       approved: { approval: "saved_approval", message: `saved approval ${rule.id}` },
-      relay
+      relay,
+      ...whenPresent("idempotencyKey", idempotencyKey)
     })
   }
 
@@ -184,9 +217,61 @@ const freezeOrCollect = Effect.fn("Invocation.freezeOrCollect")(function* (
     expiresAt: yield* approvalExpiry(authorization.profile)
   })
   if (approval.id !== id) return pending(approval.id, approval.expiresAt)
+  const reviewer = dependencies.reviewer
+  const review =
+    reviewer === undefined
+      ? undefined
+      : {
+          by: reviewerIdentity(reviewer),
+          verdict: yield* consultReviewer(
+            reviewer,
+            yield* reviewRequest(dependencies.integrations, authorization, approval)
+          )
+        }
+  const escalation =
+    review?.verdict.verdict === "escalate"
+      ? `; ${review.by} left it to a human${review.verdict.reason === undefined ? "" : `: ${review.verdict.reason}`}`
+      : ""
   yield* store.recordAudit(
-    yield* auditFor(authorization, "pending", `approval ${approval.id}`, argumentsValue, retentionDays, origin)
+    yield* auditFor(
+      authorization,
+      "pending",
+      `approval ${approval.id}${escalation}`,
+      argumentsValue,
+      retentionDays,
+      origin
+    )
   )
+  const tenantId = authorization.profile.tenantId
+  const decision = { tenantId, id: approval.id, decidedBy: review?.by ?? null }
+  /** Another decision got there first; the call is whatever that made of it. */
+  const raced = () => Effect.succeed(pending(approval.id, approval.expiresAt))
+  if (review?.verdict.verdict === "approve") {
+    const decided = yield* approveApproval(
+      dependencies,
+      { ...decision, ...whenPresent("reason", review.verdict.reason) },
+      "approved",
+      { relay }
+    ).pipe(
+      Effect.map(({ outcome }): InvocationOutcome => outcome),
+      Effect.catchTags({ NotFound: raced, ApprovalConflict: raced, InvalidInput: raced })
+    )
+    if (decided.status === "succeeded" || decided.status === "failed")
+      yield* store.collectApproval(tenantId, approval.id).pipe(savingOutcome(authorization.profileTool.tool, decided))
+    return decided
+  }
+  if (review?.verdict.verdict === "deny") {
+    const denied = yield* denyApproval(store, { ...decision, ...whenPresent("reason", review.verdict.reason) }).pipe(
+      Effect.map(({ approval: settled }) => approvalOutcome(settled)),
+      Effect.catchTags({ NotFound: raced, ApprovalConflict: raced })
+    )
+    if (denied === undefined || denied.status !== "denied") return denied ?? pending(approval.id, approval.expiresAt)
+    yield* store.recordAudit(
+      yield* auditFor(authorization, "denied", denied.reason, argumentsValue, retentionDays, origin)
+    )
+    yield* store.collectApproval(tenantId, approval.id)
+    return denied
+  }
   const outcome = pending(approval.id, approval.expiresAt)
   if (dependencies.onApprovalCreated !== undefined) {
     yield* dependencies.onApprovalCreated({
@@ -344,7 +429,8 @@ const continueRound = Effect.fn("Invocation.continueRound")(function* (
     const outcome = yield* executeAuthorized(dependencies, authorization, edited ?? input.arguments, input.origin, {
       ...round,
       approvalId,
-      ...whenPresent("calledWith", edited === null ? undefined : input.arguments)
+      ...whenPresent("calledWith", edited === null ? undefined : input.arguments),
+      ...whenPresent("idempotencyKey", resumed.idempotencyKey ?? undefined)
     })
     const saving = savingOutcome(authorization.profileTool.tool, outcome)
     yield* saving(settleApproved(store, { tenantId, id: approvalId, decidedBy: resumed.decidedBy }, outcome))
@@ -466,7 +552,7 @@ const stepUpScopes = Effect.fn("Invocation.stepUpScopes")(function* (
 })
 
 /**
- * An invocation on behalf of a profile the caller already identified: the same
+ * An invocation on behalf of a profile the host already identified: the same
  * decision, approval, and audit path, with no key to present or check.
  */
 export const invokeAsProfile = Effect.fn("Invocation.invokeAsProfile")(
@@ -539,7 +625,8 @@ export const invokeAsProfile = Effect.fn("Invocation.invokeAsProfile")(
       authorization.decision === "require_approval"
         ? freezeOrCollect(running, authorization, input.arguments, input.origin, interaction.relay, idempotencyKey)
         : executeAuthorized(running, authorization, input.arguments, input.origin, {
-            relay: interaction.relay
+            relay: interaction.relay,
+            ...whenPresent("idempotencyKey", idempotencyKey)
           })
 
     const key = input.idempotencyKey

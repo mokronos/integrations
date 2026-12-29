@@ -56,7 +56,8 @@ export const authorizedTool = (
 }
 
 /**
- * The decision for a profile the caller has already identified.
+ * The decision for a profile the caller has already identified, as an
+ * embedding host does when the agent loop and the gateway share a process.
  *
  * A delegated tool is enabled on a template, a user-owned connection with no
  * subject. It resolves to the connection of the subject the call names, so the

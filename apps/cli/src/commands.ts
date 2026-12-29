@@ -3,7 +3,14 @@ import { discoverCommand, integrationsCommand, schemaCommand, searchCommand, too
 import { connectCommand, connectionsCommand, disconnectCommand } from "./commands/connections.ts"
 import { answerCommand, executeCommand } from "./commands/invocation.ts"
 import { agentLoginCommand, agentLogoutCommand, whoamiCommand } from "./commands/login.ts"
-import { appCommand, resourceCommand, resourcesCommand, skillsCommand } from "./commands/resources.ts"
+import {
+  appCommand,
+  eventsCommand,
+  pollCommand,
+  resourceCommand,
+  resourcesCommand,
+  skillsCommand
+} from "./commands/resources.ts"
 import { gatewayTask } from "./tasks.ts"
 import type { GatewayTask } from "./tasks.ts"
 
@@ -23,6 +30,8 @@ export const sharedSubcommands = (task: GatewayTask) =>
     resourcesCommand,
     resourceCommand,
     skillsCommand,
+    eventsCommand,
+    pollCommand,
     appCommand
   ] as const
 
