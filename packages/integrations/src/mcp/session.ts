@@ -386,8 +386,9 @@ const openSession = (
     }
   })
 
-const fallsBackToSse = (failed: ConnectFailure): boolean =>
-  Option.exists(failed.failure.status, (status) => status === 404 || status === 405)
+/** The statuses, without a JSON-RPC error, that say the endpoint may speak another transport than the one it was asked in. */
+const otherTransport = (failed: ConnectFailure): boolean =>
+  Option.exists(failed.failure.status, (status) => status === 400 || status === 404 || status === 405)
 
 /** How long an unused session is kept for the next operation on the same server with the same credential. */
 const idleSession = Duration.seconds(60)
@@ -453,13 +454,18 @@ export const sessionPool = (send: FetchLike): Effect.Effect<SessionPool, never, 
       })
 
     /**
-     * A server that answers the Streamable HTTP handshake with 404 or 405 only speaks the older HTTP+SSE transport.
-     * Only the handshake falls back; whatever an operation sends is never sent twice.
+     * A server that does not take the Streamable HTTP handshake may only speak the older HTTP+SSE transport; one that
+     * does not take that either is reported by its first answer. Only the handshake falls back; whatever an operation
+     * sends is never sent twice.
      */
     const open = (server: McpServer, credential: Option.Option<McpCredential>, scope: Scope.Closeable) =>
       openSession(send, server, credential, "streamable-http").pipe(
         Effect.catchTag("ConnectFailure", (failed) =>
-          fallsBackToSse(failed) ? openSession(send, server, credential, "sse") : Effect.fail(failed)
+          otherTransport(failed)
+            ? openSession(send, server, credential, "sse").pipe(
+                Effect.mapError((older) => (otherTransport(older) ? failed : older))
+              )
+            : Effect.fail(failed)
         ),
         Effect.catchTag("ConnectFailure", (failed) => asMcpError(server.endpoint, Option.none())(failed.failure)),
         Scope.provide(scope)

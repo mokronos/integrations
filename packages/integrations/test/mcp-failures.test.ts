@@ -47,47 +47,51 @@ const modern = (callTool: (id: JsonRpcRequest["id"]) => Response) =>
 
 /**
  * A server that only speaks the 2024-11-05 HTTP+SSE transport: POST to the
- * endpoint is 404, GET opens the event stream, and answers arrive on it.
+ * endpoint is refused, GET opens the event stream, and answers arrive on it.
  */
-const legacySse = serve(
-  (() => {
-    const encoder = new TextEncoder()
-    let stream: ReadableStreamDefaultController<Uint8Array> | undefined
-    const send = (event: string, data: string) => stream?.enqueue(encoder.encode(`event: ${event}\ndata: ${data}\n\n`))
-    return (request: Request, body: Option.Option<JsonRpcRequest>) => {
-      const url = new URL(request.url)
-      if (url.pathname === "/mcp" && request.method === "GET") {
-        return new Response(
-          new ReadableStream<Uint8Array>({
-            start(controller) {
-              stream = controller
-              send("endpoint", "/messages")
-            }
-          }),
-          { headers: { "content-type": "text/event-stream" } }
-        )
+const legacySse = (refusal: number) =>
+  serve(
+    (() => {
+      const encoder = new TextEncoder()
+      let stream: ReadableStreamDefaultController<Uint8Array> | undefined
+      const send = (event: string, data: string) =>
+        stream?.enqueue(encoder.encode(`event: ${event}\ndata: ${data}\n\n`))
+      return (request: Request, body: Option.Option<JsonRpcRequest>) => {
+        const url = new URL(request.url)
+        if (url.pathname === "/mcp" && request.method === "GET") {
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                stream = controller
+                send("endpoint", "/messages")
+              }
+            }),
+            { headers: { "content-type": "text/event-stream" } }
+          )
+        }
+        if (url.pathname !== "/messages" || Option.isNone(body)) {
+          return new Response("no such endpoint", { status: refusal })
+        }
+        const message = body.value
+        const result =
+          message.method === "initialize"
+            ? {
+                protocolVersion: property(message.params ?? null, "protocolVersion") ?? "2025-06-18",
+                capabilities: { tools: {} },
+                serverInfo: { name: "LegacySse", version: "1" }
+              }
+            : message.method === "tools/list"
+              ? { tools: [tool] }
+              : message.method === "tools/call"
+                ? { content: [{ type: "text", text: "paid" }] }
+                : undefined
+        if (message.id !== undefined && result !== undefined) {
+          send("message", JSON.stringify({ jsonrpc: "2.0", id: message.id, result }))
+        }
+        return new Response(null, { status: 202 })
       }
-      if (url.pathname !== "/messages" || Option.isNone(body)) return new Response("not found", { status: 404 })
-      const message = body.value
-      const result =
-        message.method === "initialize"
-          ? {
-              protocolVersion: property(message.params ?? null, "protocolVersion") ?? "2025-06-18",
-              capabilities: { tools: {} },
-              serverInfo: { name: "LegacySse", version: "1" }
-            }
-          : message.method === "tools/list"
-            ? { tools: [tool] }
-            : message.method === "tools/call"
-              ? { content: [{ type: "text", text: "paid" }] }
-              : undefined
-      if (message.id !== undefined && result !== undefined) {
-        send("message", JSON.stringify({ jsonrpc: "2.0", id: message.id, result }))
-      }
-      return new Response(null, { status: 202 })
-    }
-  })()
-)
+    })()
+  )
 
 /** A 2025-era server with sessions; `forget` drops them the way a restart does. */
 const sessionful = Effect.fnUntraced(function* (unknownSession: (id: JsonRpcRequest["id"]) => Response) {
@@ -199,9 +203,9 @@ describe("MCP upstream failures", () => {
     }).pipe(Effect.provide(services))
   )
 
-  it.live("falls back to HTTP+SSE when Streamable HTTP is not served, calling the tool once", () =>
+  it.live.each([400, 404, 405])("falls back to HTTP+SSE when a POST is answered %i, calling the tool once", (status) =>
     Effect.gen(function* () {
-      const fixture = yield* legacySse
+      const fixture = yield* legacySse(status)
 
       const listing = yield* listTools(fixture.endpoint)
       expect(listing.era).toBe("legacy")
@@ -214,6 +218,18 @@ describe("MCP upstream failures", () => {
         toolsChanged: false
       })
       expect(fixture.toolCalls()).toBe(1)
+    }).pipe(Effect.provide(services))
+  )
+
+  it.live("tells why a server refused the connection, not that it has no HTTP+SSE either", () =>
+    Effect.gen(function* () {
+      const { endpoint } = yield* serve((request) =>
+        request.method === "POST"
+          ? Response.json({ message: "Pick a workspace first" }, { status: 400 })
+          : new Response(null, { status: 405 })
+      )
+      const failed = yield* Effect.flip(callTool(endpoint))
+      expect(failed.message).toContain("Pick a workspace first")
     }).pipe(Effect.provide(services))
   )
 
