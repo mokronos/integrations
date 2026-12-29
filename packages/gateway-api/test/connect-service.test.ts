@@ -1,9 +1,9 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Layer, Schema } from "effect"
+import { Effect, Fiber, Layer, Option, Schema, Stream } from "effect"
 import { FetchHttpClient } from "effect/http"
 import path from "node:path"
 import { createMcpHandler, fromJsonSchema, McpServer } from "@modelcontextprotocol/server"
-import { BlobStore, defaultUrlPolicy, Egress } from "@integragents/integrations"
+import { BlobStore, CatalogStore, defaultUrlPolicy, Egress } from "@integragents/integrations"
 import type { IntegrationServices } from "@integragents/integrations"
 import { nativeConnect } from "@integragents/integrations/native-egress"
 import { temporaryDirectory, testEncryption, testServices } from "./fixtures.ts"
@@ -16,7 +16,7 @@ import {
   libsqlLayer,
   OAuthFlowSessions
 } from "./gateway.ts"
-import { SubjectId } from "@integragents/contracts"
+import { IntegrationSlug, SubjectId } from "@integragents/contracts"
 import { mcpClient, mcpJson, profileWithKey } from "./http-support.ts"
 
 const publicUrl = "http://gateway.test"
@@ -56,7 +56,7 @@ const metadataOf = (origin: string, pathname: string): Response | undefined => {
 }
 
 /** An outside service: an MCP server with one tool that reads and one that writes. */
-const service = (entry: Entry) =>
+const service = (entry: Entry, signIns: { ended: boolean } = { ended: false }) =>
   Effect.acquireRelease(
     Effect.sync(() => {
       const mcp = createMcpHandler(() => {
@@ -78,7 +78,8 @@ const service = (entry: Entry) =>
         fetch: (request) => {
           const { origin, pathname } = new URL(request.url)
           const wanted = entry === "oauth" ? signedIn : keyed
-          if (pathname === "/mcp" && entry !== "open" && request.headers.get("authorization") !== wanted) {
+          const refused = signIns.ended || request.headers.get("authorization") !== wanted
+          if (pathname === "/mcp" && entry !== "open" && refused) {
             const challenge = entry === "oauth" ? `Bearer resource_metadata="${origin}/resource"` : "Bearer"
             return new Response(null, { status: 401, headers: { "www-authenticate": challenge } })
           }
@@ -317,6 +318,85 @@ describe("an agent connecting a service", () => {
       expect(yield* accountsSeenBy(graces, slug)).toMatchObject([
         { accounts: [{ account: "team", shared: true, status: "not_allowed" }] }
       ])
+    }).pipe(Effect.provide(core))
+  )
+
+  it.effect("hides the tools of an account whose sign-in ended, and says why it needs a new one", () =>
+    Effect.gen(function* () {
+      const signIns = { ended: false }
+      const url = yield* service("oauth", signIns)
+      const { agent, handle, signIn } = yield* gateway()
+      const { secret } = yield* agent("coder")
+      const connecting = yield* mcpClient(handle, secret, {
+        action: "accept",
+        asked: [],
+        modes: { form: false, url: true },
+        open: signIn
+      })
+      const { service: slug } = decodeConnection(yield* mcpJson(connecting, "connect_service", { service: url }))
+      const toolsListed = Effect.map(
+        Effect.promise(() => connecting.listTools()),
+        ({ tools }) => tools.map(({ name }) => name).filter((name) => name.startsWith(slug))
+      )
+      expect(yield* toolsListed).toHaveLength(2)
+
+      const changes = yield* (yield* GatewayEvents).subscribe(defaultTenantId)
+      const announced = yield* Effect.forkChild(
+        Stream.runHead(Stream.filter(changes, ({ resource }) => resource === "integrations"))
+      )
+      signIns.ended = true
+      yield* Effect.promise(() => connecting.callTool({ name: `${slug}__private__list_notes`, arguments: {} }))
+      expect(Option.isSome(yield* Fiber.join(announced))).toBe(true)
+
+      const reason = "The provider rejected the access token"
+      expect(yield* toolsListed).toEqual([])
+      const client = yield* mcpClient(handle, secret)
+      expect(client.getInstructions()).toContain(reason)
+      expect(client.getInstructions()).not.toContain(`Tools: \`${slug}__private__*\``)
+      expect(yield* mcpJson(client, "search_services", { query: slug })).toMatchObject({
+        known: [
+          { accounts: [{ account: "private", status: "needs_sign_in", reason: expect.stringContaining(reason) }] }
+        ]
+      })
+      expect(yield* mcpJson(client, "connect_service", { service: slug })).toMatchObject({
+        status: "waiting_for_user",
+        reason: expect.stringContaining(reason)
+      })
+    }).pipe(Effect.provide(core))
+  )
+
+  it.effect("tells the agent what to register when a service signs nobody in without an OAuth app", () =>
+    Effect.gen(function* () {
+      const { agent, handle } = yield* gateway()
+      const { secret } = yield* agent("coder")
+      const slug = IntegrationSlug.make("mail")
+      yield* (yield* CatalogStore).putIntegration({
+        slug,
+        name: "Mail",
+        description: "",
+        kind: "openapi",
+        authMethods: [
+          {
+            id: "oauth",
+            label: "OAuth",
+            kind: "oauth",
+            template: "oauth",
+            oauth: {
+              authorizationUrl: "https://accounts.example.com/authorize",
+              tokenUrl: "https://accounts.example.com/token",
+              scopes: ["mail.read"]
+            }
+          }
+        ],
+        createdAt: 0
+      })
+      const client = yield* mcpClient(handle, secret)
+
+      expect(yield* mcpJson(client, "connect_service", { service: slug })).toMatchObject({
+        status: "waiting_for_user",
+        url: expect.stringContaining("?setup="),
+        setup: expect.stringContaining(`${publicUrl}/v1/oauth/callback`)
+      })
     }).pipe(Effect.provide(core))
   )
 

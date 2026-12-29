@@ -62,12 +62,12 @@ const toolBriefs = (tools: ReadonlyArray<EffectiveTool>): ReadonlyArray<typeof T
     needsApproval: tool.decision === "require_approval"
   }))
 
-/** An account of a service; `shared` when everyone on the gateway uses it rather than only this user. */
+/** An account of a service; `shared` when everyone on the gateway uses it, though a login could make it one user's own. */
 const accountFields = { account: Schema.String, shared: Schema.optional(Schema.Boolean) }
 
 const accountView = ({ owner, name }: Account) => ({
   account: name,
-  ...whenTrue(owner === "org", () => ({ shared: true }))
+  ...whenTrue(owner === "org" && name !== onlyAccount, () => ({ shared: true }))
 })
 
 export const ServiceSearch = Schema.Struct({
@@ -78,7 +78,12 @@ export const ServiceSearch = Schema.Struct({
       name: Schema.String,
       description: Schema.String,
       accounts: Schema.Array(
-        Schema.Struct({ ...accountFields, status: Schema.Literals(["connected", "not_allowed", "needs_sign_in"]) })
+        Schema.Struct({
+          ...accountFields,
+          status: Schema.Literals(["connected", "not_allowed", "needs_sign_in"]),
+          /** Why the account needs a new sign-in. */
+          reason: Schema.optional(Schema.String)
+        })
       )
     })
   ),
@@ -162,7 +167,8 @@ export const searchServices = Effect.fn("Gateway.searchServices")(function* (
               ? ("needs_sign_in" as const)
               : reached(connection)
                 ? ("connected" as const)
-                : ("not_allowed" as const)
+                : ("not_allowed" as const),
+          ...whenPresent("reason", connection.error)
         }))
     })),
     found: registry.results.flatMap((result) =>
@@ -182,6 +188,10 @@ export const ServiceConnection = Schema.Struct({
   ...accountFields,
   /** What the connection lets you call, once it is connected. */
   tools: Schema.optional(Schema.Array(ToolBrief)),
+  /** Why an account that worked before needs a new sign-in. */
+  reason: Schema.optional(Schema.String),
+  /** What has to exist at the provider before anyone can sign in, with the values to enter there. */
+  setup: Schema.optional(Schema.String),
   /** Where the user finishes connecting. */
   url: Schema.optional(Schema.String),
   next: Schema.String
@@ -202,12 +212,13 @@ const resolveService = Effect.fn("Gateway.resolveService")(function* ({ profile,
 
 type Standing =
   /** The profile holds tools on the connection. */
-  | "allowed"
+  | { readonly kind: "allowed" }
   /** The connection works and has nothing to call, or its tools are still being read. */
-  | "empty"
+  | { readonly kind: "empty" }
   /** The connection works, and this profile has none of its tools. */
-  | "not_allowed"
-  | "disconnected"
+  | { readonly kind: "not_allowed" }
+  /** Nobody signed in to it yet or, with a reason, the sign-in ended. */
+  | { readonly kind: "disconnected"; readonly reason: string | undefined }
 
 const standingOf = Effect.fn("Gateway.standingOf")(function* (
   reach: Reach,
@@ -218,12 +229,14 @@ const standingOf = Effect.fn("Gateway.standingOf")(function* (
   const held = (yield* capture(integrations.listConnections({ integration, owner: account.owner }))).find(
     (connection) => connection.name === account.name
   )
-  if (held === undefined || held.status === "reauthorization_required") return "disconnected"
-  if ((yield* reachedConnections(reach))(held)) return "allowed"
+  if (held === undefined || held.status === "reauthorization_required") {
+    return { kind: "disconnected", reason: held?.error }
+  }
+  if ((yield* reachedConnections(reach))(held)) return { kind: "allowed" }
   const offered = yield* capture(
     integrations.toolSummaries({ integration, owner: account.owner, connection: account.name })
   )
-  return offered.length === 0 ? "empty" : "not_allowed"
+  return { kind: offered.length === 0 ? "empty" : "not_allowed" }
 })
 
 /**
@@ -313,8 +326,8 @@ export const connectService = Effect.fn("Gateway.connectService")(function* (
     read,
     concerns: ({ resource }) => resource === "integrations" || resource === "profiles",
     settled: (current) =>
-      current.standing === "allowed" ||
-      (current.standing === "disconnected" && current.session?.state.status === "failed")
+      current.standing.kind === "allowed" ||
+      (current.standing.kind === "disconnected" && current.session?.state.status === "failed")
   })
 
   const connected = Effect.gen(function* () {
@@ -337,13 +350,18 @@ export const connectService = Effect.fn("Gateway.connectService")(function* (
           : "These tools are in your tool list now. Calls to those with needsApproval wait for your user."
     } satisfies ServiceConnection
   })
-  const waiting = (reason: string, url: string | undefined): ServiceConnection => ({
+  const waiting = (
+    need: string,
+    url: string | undefined,
+    why: Pick<ServiceConnection, "reason" | "setup"> = {}
+  ): ServiceConnection => ({
     status: "waiting_for_user",
     service: slug,
     ...accountView(account),
+    ...why,
     ...whenPresent("url", url),
     next: [
-      reason,
+      need,
       ...(input.wait ? ["They have not finished yet."] : []),
       url === undefined
         ? "They do that in the gateway's dashboard. Tell them, and end your turn."
@@ -353,27 +371,40 @@ export const connectService = Effect.fn("Gateway.connectService")(function* (
   })
   const dashboardLink = dashboardLinkOf(config.dashboardUrl?.(), profile, slug, account)
 
-  if (standing === "allowed" || standing === "empty") return yield* connected
-  if (standing === "not_allowed") {
+  if (standing.kind === "allowed" || standing.kind === "empty") return yield* connected
+  if (standing.kind === "not_allowed") {
     return waiting(`${name} is connected, but your user has not allowed this profile to use it.`, dashboardLink)
   }
   if (!integration.authMethods.some((method) => method.kind === "oauth")) {
     return waiting(`Your user has to connect ${name} themselves, with a credential you must never see.`, dashboardLink)
   }
-  const signIn = `Your user has to sign in to ${name}.`
+  const signIn = ({ state }: Pick<OAuthSession, "state">): ServiceConnection => {
+    const reason = whenPresent("reason", standing.reason)
+    return state.status === "needs-client"
+      ? waiting(
+          `${name} lets nobody sign in without an OAuth app registered there. Tell your user what \`setup\` asks for; ` +
+            "they enter the app's client ID and secret behind the link, then sign in.",
+          sessionLink(state),
+          { ...reason, setup: state.guidance }
+        )
+      : waiting(`Your user has to sign in to ${name}.`, sessionLink(state), reason)
+  }
   if (input.wait && session?.state.status === "failed") {
     return {
       status: "failed",
       service: slug,
       ...accountView(account),
-      next: `${session.state.message}. To start over, call connect_service again without wait.`
+      next: [
+        session.state.message,
+        ...(session.state.error?.hint === undefined ? [] : [session.state.error.hint]),
+        "To start over, call connect_service again without wait."
+      ].join(". ")
     } satisfies ServiceConnection
   }
-  const open = input.wait && session !== undefined ? sessionLink(session.state) : undefined
-  if (open !== undefined) return waiting(signIn, open)
+  if (input.wait && session !== undefined && sessionLink(session.state) !== undefined) return signIn(session)
   const started = yield* startOAuthConnection(
     { tenantId: profile.tenantId, profileId: profile.id, subject },
     { integration: slug, connection: account.name, shared }
   )
-  return started.state.status === "connected" ? yield* connected : waiting(signIn, sessionLink(started.state))
+  return started.state.status === "connected" ? yield* connected : signIn(started)
 })

@@ -25,6 +25,7 @@ import {
   aliasForConnection,
   ApprovalId,
   asJson,
+  connectionRefKey,
   describeError,
   GatewayError,
   gatewayVersion,
@@ -67,12 +68,13 @@ import {
 import { qualifiedName } from "./agent-services.ts"
 import { outcomeResult, valueResult } from "./mcp-results.ts"
 import { relayedAnswers, relayedRequests } from "./mcp-rounds.ts"
-import { instructionsFor } from "./mcp-instructions.ts"
+import { instructionsFor, shownAccounts } from "./mcp-instructions.ts"
 import { serveResources } from "./mcp-resources.ts"
 import { servePrompts } from "./mcp-prompts.ts"
 import { profileSkills } from "./mcp-skills.ts"
 import { serveTasks, taskOf, tasksExtension } from "./mcp-tasks.ts"
 import type { ResourceRun } from "./mcp-resources.ts"
+import { heldAccounts } from "./resources.ts"
 import type { Reach } from "./resources.ts"
 import type { AgentTool, ApprovalPrompt, McpCaller, ToolOutput } from "./mcp-tools.ts"
 import { capture, ErrorCapture, undeclaredFailure } from "./observability.ts"
@@ -543,17 +545,20 @@ const askedTools = Effect.fnUntraced(function* (reach: Reach, tools: Asked["tool
   if (tools !== "all") return yield* calledTool(reach, tools.called)
   const store = yield* GatewayStoreService
   const integrations = yield* Integrations
-  return yield* capture(
-    listEffectiveTools(store, reach.profile.id, { schemas: true, integrations, subject: reach.subject })
+  const [listed, accounts] = yield* Effect.all(
+    [
+      capture(listEffectiveTools(store, reach.profile.id, { schemas: true, integrations, subject: reach.subject })),
+      heldAccounts(reach)
+    ],
+    { concurrency: "unbounded" }
   )
+  const shown = new Set(shownAccounts(reach.profile, accounts).map(({ held }) => connectionRefKey(held)))
+  return listed.filter(({ connection }) => shown.has(connectionRefKey(connection)))
 })
 
-const profileInstructions = Effect.fnUntraced(function* ({ profile, subject }: Reach) {
-  const store = yield* GatewayStoreService
+const profileInstructions = Effect.fnUntraced(function* (reach: Reach) {
   const integrations = yield* Integrations
-  const connections = yield* capture(store.listHeldConnections(profile.id))
-  const reachable = connections.filter((connection) => reachableBy(subject)({ connection }))
-  return instructionsFor(profile, reachable, yield* capture(integrations.listIntegrations()))
+  return instructionsFor(reach.profile, yield* heldAccounts(reach), yield* capture(integrations.listIntegrations()))
 })
 
 const accountLabel = ({ owner, integration, name }: ConnectionRef): string => {

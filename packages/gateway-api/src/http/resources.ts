@@ -5,6 +5,8 @@ import {
   blobResourceUri,
   connectionFor,
   connectionOwner,
+  connectionRefKey,
+  connectionRefOf,
   connectionResourceTemplate,
   connectionResourceUri,
   connectionSkillUri,
@@ -17,6 +19,8 @@ import {
 import type {
   Alias,
   BlobId,
+  Connection,
+  ConnectionRef,
   IntegrationError,
   Profile,
   ResourceContents,
@@ -43,6 +47,36 @@ export interface Reach {
   readonly profile: Profile
   readonly subject: SubjectId | undefined
 }
+
+/** A connection the profile has a tool on, and the account behind it: none when its person never connected one. */
+export interface HeldAccount {
+  readonly held: ConnectionRef
+  readonly account: Connection | undefined
+}
+
+export const isConnected = ({ account }: HeldAccount): boolean => account?.status === "connected"
+
+export const heldAccounts = Effect.fnUntraced(function* ({ profile, subject }: Reach) {
+  const store = yield* GatewayStoreService
+  const integrations = yield* Integrations
+  const reached = (yield* capture(store.listHeldConnections(profile.id))).flatMap((held) => {
+    const connection = connectionFor(held, subject)
+    return connection === undefined ? [] : [{ held, connection }]
+  })
+  const owners = new Set(reached.map(({ connection }) => connectionOwner(connection)))
+  const accounts = yield* Effect.forEach(owners, (owner) => capture(integrations.listConnections({ owner })), {
+    concurrency: "unbounded"
+  })
+  const byKey = new Map(
+    accounts
+      .flat()
+      .map((account) => [connectionRefKey(connectionRefOf(account.owner, account.integration, account.name)), account])
+  )
+  return reached.map(({ held, connection }): HeldAccount => ({
+    held,
+    account: byKey.get(connectionRefKey(connection))
+  }))
+})
 
 /** The connections a profile has a tool on, but for those of a person who has not connected them. */
 export const profileConnections = Effect.fnUntraced(function* ({ profile, subject }: Reach) {

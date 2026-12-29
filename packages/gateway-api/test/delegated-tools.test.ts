@@ -20,11 +20,12 @@ import {
   defaultTenantId,
   generateApiKey,
   IntegrationSlug,
+  newProfileId,
   SubjectId,
   ToolName
 } from "./gateway.ts"
 import type { ConnectionRef } from "./gateway.ts"
-import { profileWithKey, rawMcp } from "./http-support.ts"
+import { rawMcp } from "./http-support.ts"
 
 interface Held {
   readonly owner: ConnectionOwner
@@ -128,10 +129,13 @@ const gateway = Effect.fnUntraced(function* (
     httpClient: egress,
     retentionDays: 30
   })
-  const { profile } = yield* profileWithKey(store, "assistant", [
-    ...allowing(template, allowed.delegated),
-    ...allowing(shared, allowed.shared ?? [])
-  ])
+  const profile = yield* store.createProfile({
+    id: yield* newProfileId,
+    tenantId: defaultTenantId,
+    name: "assistant",
+    capabilities: [],
+    tools: [...allowing(template, allowed.delegated), ...allowing(shared, allowed.shared ?? [])]
+  })
   yield* store.createSubject({ id: alice, tenantId: defaultTenantId })
   const key = yield* generateApiKey
   yield* store.addApiKey({ id: key.id, profileId: profile.id, name: "alice", hash: key.hash, subjectId: alice })

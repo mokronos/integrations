@@ -67,7 +67,14 @@ const gateway = Effect.fnUntraced(function* () {
     catalogued(workArchive, "send"),
     catalogued(connection, "send")
   ]
-  const served = yield* setup({ catalog, connections: [{ integration: "gmail", name: "work" }] })
+  const served = yield* setup({
+    catalog,
+    connections: [
+      { integration: "gmail", name: "work" },
+      { integration: "gmail", name: "work", owner: "org" },
+      { integration: "gmail", name: "work-archive", owner: "org" }
+    ]
+  })
   const { profile, key } = yield* profileWithKey(served.store, "assistant", [
     allowed(work, "send"),
     allowed(work, "_send__later"),

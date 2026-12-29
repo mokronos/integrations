@@ -93,6 +93,7 @@ interface StubBehaviour {
   readonly beforeExecute?: () => Promise<void>
   /** The catalog's storage breaks under every connection listing. */
   readonly storageFails?: boolean
+  /** Sebastian's own mail account when absent, unless the test names what offers OAuth. */
   readonly connections?: ReadonlyArray<StubConnection>
   /** Integrations known to the catalog that offer OAuth, connected or not. */
   readonly oauthIntegrations?: ReadonlyArray<string>
@@ -116,6 +117,9 @@ interface StubBehaviour {
 }
 
 const stubIntegrations = (behaviour: StubBehaviour) => {
+  const connections =
+    behaviour.connections ??
+    (behaviour.oauthIntegrations === undefined ? [{ integration: connection.integration, name: connection.name }] : [])
   const describedTool = (address: string): Tool => ({
     ...stubTool({ address, name: address.split(".").at(-1) ?? "tool" }),
     inputSchema: {
@@ -137,7 +141,7 @@ const stubIntegrations = (behaviour: StubBehaviour) => {
   const renamed: Array<{ readonly slug: string; readonly name: string }> = []
   const polls: Array<{ readonly connection: ConnectionReference; readonly poll: EventPoll }> = []
   const oauthCapable = new Set(behaviour.oauthIntegrations ?? [])
-  const known = new Set([...(behaviour.connections ?? []).map((connection) => connection.integration), ...oauthCapable])
+  const known = new Set([...connections.map((held) => held.integration), ...oauthCapable])
   const integrationServices = stubIntegrationsContext(
     {
       execute: (address, input) => {
@@ -185,7 +189,7 @@ const stubIntegrations = (behaviour: StubBehaviour) => {
         behaviour.storageFails === true
           ? Effect.fail(new StorageError({ message: "listConnections" }))
           : Effect.succeed(
-              (behaviour.connections ?? [])
+              connections
                 .map(stubConnection)
                 .filter(
                   (held) =>

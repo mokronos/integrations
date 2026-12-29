@@ -5,7 +5,17 @@ import { BlobStore } from "@integragents/integrations"
 import { SkillsClient } from "@modelcontextprotocol/client/ext/skills"
 import { testServices } from "./fixtures.ts"
 import { defaultTenantId, ToolName } from "./gateway.ts"
-import { connection, keyFor, setup, mcpText, mcpClient, mcpJson, JsonBody, rawMcp } from "./http-support.ts"
+import {
+  connection,
+  keyFor,
+  profileWithKey,
+  setup,
+  mcpText,
+  mcpClient,
+  mcpJson,
+  JsonBody,
+  rawMcp
+} from "./http-support.ts"
 
 const decodeStructuredError = Schema.decodeUnknownSync(
   Schema.Struct({ structuredContent: Schema.Struct({ error: Schema.Json }) })
@@ -779,7 +789,8 @@ describe("gateway http surface", () => {
 
   it.effect("tells an agent a gateway failure by its trace id, not as an unreadable object", () =>
     Effect.gen(function* () {
-      const { handle, key } = yield* setup({ storageFails: true })
+      const { handle, store } = yield* setup({ storageFails: true })
+      const { key } = yield* profileWithKey(store, "without tools", [])
       const client = yield* mcpClient(handle, key.secret)
 
       const failed = yield* Effect.promise(() =>

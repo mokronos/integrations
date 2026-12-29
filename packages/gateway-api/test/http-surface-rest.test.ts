@@ -651,6 +651,7 @@ describe("gateway http surface", () => {
   it.effect("summarizes dashboard readiness without per-profile requests", () =>
     Effect.gen(function* () {
       const { call } = yield* setup({
+        connections: [],
         capabilities: ["provision_connections", "administer_gateway"]
       })
       const response = yield* call("GET", "/v1/overview")
