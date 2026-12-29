@@ -98,6 +98,67 @@ const authorizeCimd = Effect.fnUntraced(function* (
 })
 
 describe("MCP OAuth authorization server", () => {
+  it.effect(
+    "takes a client document written for every authorization server, on whichever loopback port it listens",
+    () =>
+      Effect.gen(function* () {
+        const clientIdentifier = "https://editor.example/oauth/client-metadata.json"
+        const gateway = yield* setup(
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  request,
+                  Response.json({
+                    client_id: clientIdentifier,
+                    client_name: "Editor",
+                    redirect_uris: ["http://127.0.0.1:33418/", "https://editor.example/redirect"],
+                    grant_types: [
+                      "authorization_code",
+                      "refresh_token",
+                      "urn:ietf:params:oauth:grant-type:device_code"
+                    ],
+                    response_types: ["code"],
+                    token_endpoint_auth_method: "none"
+                  })
+                )
+              )
+            )
+          )
+        )
+
+        const authorization = yield* authorizeCimd(gateway.handle, clientIdentifier, "http://127.0.0.1:33419/")
+
+        expect(authorization.status).toBe(302)
+      }).pipe(Effect.provide(testServices))
+  )
+
+  it.effect("registers a client by what it supports of what the client asks for", () =>
+    Effect.gen(function* () {
+      const gateway = yield* setup()
+
+      const registered = yield* request(gateway.handle, "/oauth/register", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          redirect_uris: ["https://app.example/callback"],
+          grant_types: ["authorization_code", "refresh_token", "client_credentials"],
+          response_types: ["code", "token"],
+          token_endpoint_auth_method: "client_secret_post"
+        })
+      })
+
+      expect(registered.status).toBe(201)
+      expect(yield* Effect.promise(() => registered.json())).toMatchObject({
+        client_name: "app.example",
+        grant_types: ["authorization_code", "refresh_token"],
+        response_types: ["code"],
+        token_endpoint_auth_method: "none"
+      })
+    }).pipe(Effect.provide(testServices))
+  )
+
   it.effect("stops reading an oversized body on every endpoint that takes one, declared or not", () =>
     Effect.gen(function* () {
       const gateway = yield* setup()

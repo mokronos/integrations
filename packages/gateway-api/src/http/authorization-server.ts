@@ -18,8 +18,10 @@ import { DateTime, Duration, Effect, Exit, Layer, ManagedRuntime, Option, Schema
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http"
 import type { GatewaySettings } from "./services.ts"
 
+const ClientName = Schema.String.check(Schema.isMinLength(1))
+
 const DcrMetadata = Schema.Struct({
-  client_name: Schema.String.check(Schema.isMinLength(1)),
+  client_name: Schema.optionalKey(ClientName),
   redirect_uris: Schema.optionalKey(Schema.Array(Schema.String)),
   client_uri: Schema.optionalKey(Schema.String),
   logo_uri: Schema.optionalKey(Schema.String),
@@ -29,7 +31,8 @@ const DcrMetadata = Schema.Struct({
   application_type: Schema.optionalKey(Schema.String)
 })
 
-const ClientMetadata = Schema.Struct({ client_id: Schema.optionalKey(Schema.String), ...DcrMetadata.fields })
+/** A client ID metadata document, which names its client. */
+const ClientDocument = Schema.Struct({ ...DcrMetadata.fields, client_id: Schema.String, client_name: ClientName })
 
 class OAuthClientMetadataError extends Schema.TaggedError<OAuthClientMetadataError>()("OAuthClientMetadataError", {
   message: Schema.String
@@ -56,12 +59,17 @@ const oauthError = (error: string, description: string, status = 400): Response 
 
 const validRedirectUri = (value: string): boolean => parseEndpoint(value, defaultUrlPolicy) !== undefined
 
+/** Compared exactly, but for the port of a loopback address, which a native app picks as it starts (RFC 8252). */
 const redirectUriRegistered = (registered: ReadonlyArray<string>, requested: string): boolean => {
   if (registered.includes(requested)) return true
-  const url = parseEndpoint(requested, defaultUrlPolicy)
-  if (url?.protocol !== "http:") return false
-  url.port = ""
-  return registered.includes(url.toString())
+  const withoutPort = (value: string): string | undefined => {
+    const url = parseEndpoint(value, defaultUrlPolicy)
+    if (url?.protocol !== "http:") return undefined
+    url.port = ""
+    return url.href
+  }
+  const asked = withoutPort(requested)
+  return asked !== undefined && registered.some((value) => withoutPort(value) === asked)
 }
 
 /** A client ID metadata document URL: HTTPS to a public host, with a path. */
@@ -100,35 +108,42 @@ const requestText = ({ body }: Request) =>
         })
       )
 
-const decodeClientMetadata = Schema.decodeUnknownEffect(Schema.fromJsonString(ClientMetadata))
+const decodeClientMetadata = Schema.decodeUnknownEffect(Schema.fromJsonString(ClientDocument))
 
 export const deviceCodeGrantType = "urn:ietf:params:oauth:grant-type:device_code"
 
 /**
- * A public client that either redirects a browser back with a code, or (a
- * device with no browser of its own, such as `i`) polls while a person
- * confirms its user code elsewhere. Never both.
+ * What this server registers of the metadata a client gave, which may be written for every authorization server: a
+ * public client that redirects a browser back with a code, or else (a device with no browser of its own, such as `i`)
+ * polls while a person confirms its user code elsewhere. Nothing when it can do neither here.
  */
-const safeMetadata = (metadata: typeof ClientMetadata.Type): boolean => {
-  if (metadata.token_endpoint_auth_method !== undefined && metadata.token_endpoint_auth_method !== "none") return false
-  const grants = metadata.grant_types ?? ["authorization_code"]
-  const redirectUris = metadata.redirect_uris ?? []
-  if (grants.includes(deviceCodeGrantType)) {
-    return (
-      grants.every((type) => type === deviceCodeGrantType || type === "refresh_token") &&
-      redirectUris.length === 0 &&
-      (metadata.response_types ?? []).length === 0
-    )
+const supportedMetadata = (asked: typeof DcrMetadata.Type) => {
+  const { grant_types: grants = ["authorization_code"], redirect_uris: redirectUris = [] } = asked
+  const refresh = grants.filter((type) => type === "refresh_token")
+  if (grants.includes("authorization_code")) {
+    if (redirectUris.length === 0 || !redirectUris.every(validRedirectUri)) return undefined
+    if (asked.response_types?.includes("code") === false) return undefined
+    return {
+      ...asked,
+      redirect_uris: redirectUris,
+      grant_types: ["authorization_code", ...refresh],
+      response_types: ["code"],
+      token_endpoint_auth_method: "none"
+    }
   }
-  return (
-    redirectUris.length > 0 &&
-    redirectUris.every(validRedirectUri) &&
-    (metadata.response_types === undefined ||
-      (metadata.response_types.includes("code") && metadata.response_types.every((type) => type === "code"))) &&
-    grants.includes("authorization_code") &&
-    grants.every((type) => type === "authorization_code" || type === "refresh_token")
-  )
+  if (!grants.includes(deviceCodeGrantType)) return undefined
+  return {
+    ...asked,
+    redirect_uris: [],
+    grant_types: [deviceCodeGrantType, ...refresh],
+    response_types: [],
+    token_endpoint_auth_method: "none"
+  }
 }
+
+/** What a person is shown of a client that did not name itself. */
+const unnamedClient = (redirectUris: ReadonlyArray<string>): string =>
+  URL.parse(redirectUris[0] ?? "")?.hostname ?? "Unnamed app"
 
 const GrantTypes = Schema.Struct({ grant_types: Schema.optional(Schema.Array(Schema.String)) })
 const decodeGrantTypes = Schema.decodeUnknownOption(GrantTypes)
@@ -248,14 +263,16 @@ export const createMcpOAuthHandler = (options: {
     const cimdUrl = validCimdIdentifier(clientIdentifier)
     if (cimdUrl === undefined) return yield* store.findOAuthApplication(clientIdentifier)
     const http = yield* HttpClient.HttpClient
-    const metadata = yield* http.get(cimdUrl).pipe(
+    const document = yield* http.get(cimdUrl).pipe(
       Effect.flatMap(HttpClientResponse.filterStatusOk),
       Effect.flatMap(({ stream }) => cappedText(stream)),
       Effect.flatMap(decodeClientMetadata),
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
       Effect.timeout("5 seconds")
     )
-    if (metadata.client_id !== clientIdentifier || !safeMetadata(metadata)) {
+    const publicClient = (document.token_endpoint_auth_method ?? "none") === "none"
+    const metadata = supportedMetadata(document)
+    if (document.client_id !== clientIdentifier || !publicClient || metadata === undefined) {
       return yield* new OAuthClientMetadataError({
         message: "Client metadata is not valid for this authorization server"
       })
@@ -265,8 +282,8 @@ export const createMcpOAuthHandler = (options: {
       id: existing?.id ?? (yield* newOAuthApplicationId),
       kind: "cimd",
       clientIdentifier,
-      name: metadata.client_name,
-      redirectUris: metadata.redirect_uris ?? [],
+      name: document.client_name,
+      redirectUris: metadata.redirect_uris,
       metadata
     })
   })
@@ -297,25 +314,30 @@ export const createMcpOAuthHandler = (options: {
 
   const register = Effect.fnUntraced(function* (request: Request) {
     const decoded = Schema.decodeUnknownExit(Schema.fromJsonString(DcrMetadata))(yield* requestText(request))
-    if (Exit.isFailure(decoded) || !safeMetadata(decoded.value)) {
-      return oauthError("invalid_client_metadata", "Client metadata is not valid")
+    if (Exit.isFailure(decoded)) return oauthError("invalid_client_metadata", "Client metadata is not valid")
+    const supported = supportedMetadata(decoded.value)
+    if (supported === undefined) {
+      return oauthError(
+        "invalid_client_metadata",
+        "A client needs the authorization_code grant with HTTPS or loopback redirect_uris, or the device code grant"
+      )
     }
     const id = yield* newOAuthApplicationId
     const clientIdentifier = `igo_client_${id}`
     const application = yield* store.upsertOAuthApplication({
       id,
       kind: "dcr",
+    const metadata = { ...supported, client_name: supported.client_name ?? unnamedClient(supported.redirect_uris) }
       clientIdentifier,
-      name: decoded.value.client_name,
-      redirectUris: decoded.value.redirect_uris ?? [],
-      metadata: decoded.value
+      name: metadata.client_name,
+      redirectUris: metadata.redirect_uris,
+      metadata
     })
     return json(
       {
-        ...decoded.value,
+        ...metadata,
         client_id: application.clientIdentifier,
-        client_id_issued_at: Math.floor(application.createdAt.getTime() / 1_000),
-        token_endpoint_auth_method: "none"
+        client_id_issued_at: Math.floor(application.createdAt.getTime() / 1_000)
       },
       201
     )
