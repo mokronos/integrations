@@ -830,9 +830,12 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
   }
 }
 
-export type Protocol = ReturnType<typeof makeProtocol>
+export interface Protocol extends ReturnType<typeof makeProtocol> {
+  /** `discoverServer` for a sign-in: what was read as the server was added serves once, as the server may move on. */
+  readonly takeServer: ReturnType<typeof makeProtocol>["discoverServer"]
+}
 
-/** Discovery is read when a server is added and again when someone connects to it, usually moments later. */
+/** A server is mostly connected to moments after it was added. */
 const discoveryFreshness = Duration.minutes(5)
 
 export class OAuthProtocol extends Context.Service<OAuthProtocol, Protocol>()(
@@ -846,7 +849,13 @@ export class OAuthProtocol extends Context.Service<OAuthProtocol, Protocol>()(
         capacity: 256,
         timeToLive: (exit) => (Exit.isSuccess(exit) ? discoveryFreshness : Duration.zero)
       })
-      return { ...protocol, discoverServer: (discoveryUrl: string) => Cache.get(servers, discoveryUrl) }
+      const discoverServer = (discoveryUrl: string) => Cache.get(servers, discoveryUrl)
+      return {
+        ...protocol,
+        discoverServer,
+        takeServer: (discoveryUrl: string) =>
+          Effect.ensuring(discoverServer(discoveryUrl), Cache.invalidate(servers, discoveryUrl))
+      }
     })
   )
 }

@@ -202,7 +202,7 @@ export class OAuthFlows extends Context.Service<
             scopes: boundScopes(settings.scopes ?? [])
           } satisfies OAuthSetup
         }
-        const found = yield* protocol.discoverServer(settings.discoveryUrl)
+        const found = yield* protocol.takeServer(settings.discoveryUrl)
         const resource = Option.getOrUndefined(found.resource)
         const challenge = Option.getOrUndefined(found.challenge)
         const methods = found.server.code_challenge_methods_supported

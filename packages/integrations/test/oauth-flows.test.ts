@@ -199,6 +199,23 @@ describe("discovery", () => {
     }).pipe(Effect.provide(services))
   )
 
+  it.effect("signs in at the authorization server an endpoint names now, not the one it named before", () =>
+    Effect.gen(function* () {
+      const oauth = yield* OAuthFlows
+      const next = yield* serverAnswering(publishedAt(rootMetadata, notFound))
+      let moved = false
+      const { origin } = yield* serverAnswering((path, method, own) =>
+        path === pathMetadata && moved
+          ? Response.json({ resource: `${own}/mcp`, authorization_servers: [next.origin] })
+          : publishedAt(pathMetadata, notFound)(path, method, own)
+      )
+      const issuer = Effect.map(oauth.discover({ discoveryUrl: `${origin}/mcp` }), ({ server }) => server.issuer)
+      expect(yield* issuer).toBe(origin)
+      moved = true
+      expect(yield* issuer).toBe(next.origin)
+    }).pipe(Effect.provide(services))
+  )
+
   it.effect("reads the challenge of a server that lets anyone initialize and protects the rest", () =>
     Effect.gen(function* () {
       const { origin } = yield* serverAnswering(
