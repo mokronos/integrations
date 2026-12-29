@@ -39,21 +39,16 @@ export class OAuthFlowError extends Schema.TaggedError<OAuthFlowError>()("OAuthF
 const reasonOf = (cause: { readonly message: string }): OAuthFailureReason =>
   cause instanceof OAuthError ? cause.reason : "request"
 
+const failedStep =
+  (stage: OAuthStage, detail: string) =>
+  (cause: { readonly message: string }): OAuthFlowError =>
+    new OAuthFlowError({ stage, reason: reasonOf(cause), detail: `${detail}: ${cause.message}`, cause })
+
 export const oauthStep = <A, E extends { readonly message: string }, R>(
   stage: OAuthStage,
   detail: string,
   effect: Effect.Effect<A, E, R>
-): Effect.Effect<A, OAuthFlowError, R> =>
-  Effect.mapError(
-    effect,
-    (cause) =>
-      new OAuthFlowError({
-        stage,
-        reason: reasonOf(cause),
-        detail: `${detail}: ${cause.message}`,
-        cause
-      })
-  )
+): Effect.Effect<A, OAuthFlowError, R> => Effect.mapError(effect, failedStep(stage, detail))
 
 export const AuthorizationRequest = Schema.Struct({
   integration: Schema.String,
@@ -200,21 +195,21 @@ export const prepareFlow = Effect.fn("OAuth.prepareFlow")(function* (
         })
       )
     }
-    if (setup.server.registration_endpoint === undefined) {
-      return yield* new OAuthFlowError({
+    const ownClientNeeded = (why: string) =>
+      new OAuthFlowError({
         stage: "configure",
         reason: "client_required",
-        detail: oauthSetupGuidance({
-          integration: input.integration,
-          method: input.authMethod,
-          redirectUri
-        })
+        detail: oauthSetupGuidance({ integration: input.integration, why, method: input.authMethod, redirectUri })
       })
+    if (setup.server.registration_endpoint === undefined) {
+      return yield* ownClientNeeded("does not support dynamic client registration")
     }
-    return yield* oauthStep(
-      "register",
-      `${input.integration} refused dynamic client registration`,
-      registerOAuthClient({ slug, integration: input.integration, setup, redirectUri })
+    return yield* registerOAuthClient({ slug, integration: input.integration, setup, redirectUri }).pipe(
+      Effect.mapError((cause) =>
+        cause instanceof OAuthError && cause.reason === "client_required"
+          ? ownClientNeeded(`does not let this gateway register itself (${cause.detail})`)
+          : failedStep("register", `Could not register with ${input.integration}`)(cause)
+      )
     )
   })
   return yield* oauthStep(

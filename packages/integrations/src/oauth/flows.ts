@@ -321,8 +321,7 @@ export class OAuthFlows extends Context.Service<
           client: client.credentials,
           redirectUri: options.redirectUri,
           scopes: options.scopes,
-          resource: client.record.resource,
-          withNonce: client.record.issuer !== undefined && options.scopes.includes("openid")
+          resource: client.record.resource
         })
         const state = OAuthState.make(began.state)
         yield* store.putOAuthFlow({
@@ -336,8 +335,7 @@ export class OAuthFlows extends Context.Service<
           codeVerifier: began.codeVerifier,
           redirectUri: options.redirectUri,
           ...whenPresent("resource", client.record.resource),
-          scopes: options.scopes,
-          ...whenPresent("nonce", began.nonce)
+          scopes: options.scopes
         })
         return { authorizationUrl: began.authorizationUrl, state }
       })
@@ -393,8 +391,7 @@ export class OAuthFlows extends Context.Service<
           state,
           redirectUri: flow.redirectUri,
           codeVerifier: flow.codeVerifier,
-          resource: flow.resource,
-          nonce: flow.nonce
+          resource: flow.resource
         })
         const tokens = yield* persistTokens(response, Option.none())
         const address = connectionAddress({

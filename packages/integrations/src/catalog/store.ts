@@ -81,8 +81,7 @@ export const OAuthFlowRecord = Schema.Struct({
   codeVerifier: Schema.String,
   redirectUri: Schema.String,
   resource: Schema.optional(Schema.String),
-  scopes: Schema.Array(Schema.String),
-  nonce: Schema.optional(Schema.String)
+  scopes: Schema.Array(Schema.String)
 })
 export type OAuthFlowRecord = typeof OAuthFlowRecord.Type
 
@@ -290,8 +289,7 @@ const decodeOAuthFlowRow = Effect.fnUntraced(function* (row: SqlRow) {
     codeVerifier: text(row, "code_verifier"),
     redirectUri: text(row, "redirect_uri"),
     ...whenPresent("resource", optionalText(row, "resource")),
-    scopes,
-    ...whenPresent("nonce", optionalText(row, "nonce"))
+    scopes
   }).pipe(Effect.mapError((cause) => new StorageError({ message: "Malformed oauth_flow row", cause })))
 })
 
@@ -682,8 +680,8 @@ export class CatalogStore extends Context.Service<
         writeQuietly({
           sql: `INSERT INTO oauth_flow
                     (state, owner, integration, connection, template, client_owner,
-                     client_slug, code_verifier, redirect_uri, resource, scopes, nonce, created_at)
-                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                     client_slug, code_verifier, redirect_uri, resource, scopes, created_at)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           params: [
             record.state,
             record.owner,
@@ -696,7 +694,6 @@ export class CatalogStore extends Context.Service<
             record.redirectUri,
             nullable(record.resource),
             JSON.stringify(record.scopes),
-            nullable(record.nonce),
             Date.now()
           ]
         })

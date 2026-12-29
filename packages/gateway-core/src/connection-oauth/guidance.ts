@@ -4,6 +4,8 @@ const hostOf = (url: string | undefined): string | undefined => URL.parse(url ??
 
 export const oauthSetupGuidance = (input: {
   readonly integration: string
+  /** What stops the gateway from registering itself, after the service's name. */
+  readonly why: string
   readonly method: AuthMethod
   readonly redirectUri: string
 }): string => {
@@ -19,8 +21,7 @@ export const oauthSetupGuidance = (input: {
     `Unattended alternative, when the secret is already in the environment:\n` +
     `  i connect ${input.integration} --client-id <client-id> --client-secret-env <ENV_VAR_NAME>`
   const preamble =
-    `${input.integration} does not support dynamic client registration, so an ` +
-    `OAuth application has to exist at the provider before authorizing.\n\n` +
+    `${input.integration} ${input.why}, so an OAuth application has to exist at the provider before authorizing.\n\n` +
     `Register this redirect URI exactly (scheme, host, port, path):\n  ${input.redirectUri}\n`
 
   if (host !== undefined && (host.endsWith("googleapis.com") || host.endsWith("google.com"))) {

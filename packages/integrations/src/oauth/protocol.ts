@@ -6,14 +6,13 @@ import {
   parseJsonString,
   property,
   whenPresent,
-  whenPresentFields,
   whenPresentMap
 } from "@integragents/contracts"
 import type { Json, JsonObject } from "@integragents/contracts"
 import { tracedFetch } from "@integragents/observability"
 import { Cache, Context, Duration, Effect, Exit, Fiber, Layer, Option, Schema } from "effect"
 import * as oauth from "oauth4webapi"
-import type { ClientAuthMethod } from "../catalog/store.ts"
+import { ClientAuthMethod } from "../catalog/store.ts"
 import { DestinationRefused, Egress, gatewayUserAgent } from "../egress/egress.ts"
 import type { FetchLike } from "../egress/egress.ts"
 import { isLoopbackHostname, parseDestination } from "../egress/url-policy.ts"
@@ -148,38 +147,35 @@ const decodeSlackEnvelope = Schema.decodeUnknownOption(
 /**
  * Slack answers with `token_type: "bot" | "user"`, which names the account,
  * not an HTTP scheme, and may put a user-only grant under `authed_user`.
- * Everything else passes through, minus an ID token nobody asked to validate.
+ * Everything else passes through, minus the ID token: the gateway needs access, not who signed in.
  */
-const tokenBody =
-  (keepIdToken: boolean) =>
-  (body: JsonObject): JsonObject => {
-    const { id_token: _idToken, ...withoutIdToken } = body
-    const base: JsonObject = keepIdToken ? body : withoutIdToken
-    const envelope = decodeSlackEnvelope(body)
-    if (Option.isNone(envelope)) return base
-    const user = envelope.value.authed_user
-    const grant =
-      user?.access_token !== undefined &&
-      (envelope.value.access_token === undefined || envelope.value.scope?.trim() === "")
-        ? user
-        : envelope.value
-    if (grant.access_token === undefined || (grant.token_type !== "bot" && grant.token_type !== "user")) return base
-    const scope = grant.scope
-      ?.split(/[\s,]+/)
-      .filter((entry) => entry.length > 0)
-      .join(" ")
-    return {
-      access_token: grant.access_token,
-      token_type: "Bearer",
-      ...whenPresent("refresh_token", grant.refresh_token),
-      ...whenPresent("expires_in", grant.expires_in),
-      ...whenPresent("scope", scope === "" ? undefined : scope)
-    }
+const tokenBody = (body: JsonObject): JsonObject => {
+  const { id_token: _idToken, ...base } = body
+  const envelope = decodeSlackEnvelope(body)
+  if (Option.isNone(envelope)) return base
+  const user = envelope.value.authed_user
+  const grant =
+    user?.access_token !== undefined &&
+    (envelope.value.access_token === undefined || envelope.value.scope?.trim() === "")
+      ? user
+      : envelope.value
+  if (grant.access_token === undefined || (grant.token_type !== "bot" && grant.token_type !== "user")) return base
+  const scope = grant.scope
+    ?.split(/[\s,]+/)
+    .filter((entry) => entry.length > 0)
+    .join(" ")
+  return {
+    access_token: grant.access_token,
+    token_type: "Bearer",
+    ...whenPresent("refresh_token", grant.refresh_token),
+    ...whenPresent("expires_in", grant.expires_in),
+    ...whenPresent("scope", scope === "" ? undefined : scope)
   }
+}
 
 /** Slack and GitHub refuse with 200 and an `error` in the body, which RFC 6749 answers with 400. */
-const tokenResponse = async (response: Response, keepIdToken: boolean): Promise<Response> => {
-  const normalized = await withNormalizedResponse(response, tokenBody(keepIdToken))
+const tokenResponse = async (response: Response): Promise<Response> => {
+  const normalized = await withNormalizedResponse(response, tokenBody)
   if (!normalized.ok) return normalized
   const body = parseJsonString(await normalized.clone().text())
   return Option.exists(body, (found) => isJsonString(property(found, "error")))
@@ -203,7 +199,7 @@ const RegisteredClient = Schema.Struct({
   client_id: Schema.String,
   client_secret: Schema.optional(Schema.String),
   client_secret_expires_at: Schema.optional(Schema.Number),
-  token_endpoint_auth_method: Schema.optional(Schema.String)
+  token_endpoint_auth_method: Schema.optional(ClientAuthMethod)
 })
 
 export type AuthorizingServer = oauth.AuthorizationServer & { readonly authorization_endpoint: string }
@@ -633,6 +629,16 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
             },
             settings
           )
+          if (response.status >= 400 && response.status < 500 && response.status !== 429) {
+            const code = Option.flatMapNullishOr(parseJsonString(await response.text()), (body) =>
+              property(body, "error")
+            )
+            throw new OAuthError({
+              stage: "register",
+              reason: "client_required",
+              detail: `its registration answered ${Option.getOrElse(Option.filter(code, isJsonString), () => `HTTP ${response.status}`)}`
+            })
+          }
           const normalized = await withNormalizedResponse(response, registrationBody)
           return oauth.processDynamicClientRegistrationResponse(
             normalized.status === 200
@@ -650,16 +656,6 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
               })
           )
         )
-        if (
-          decoded.token_endpoint_auth_method !== undefined &&
-          decoded.token_endpoint_auth_method !== input.tokenAuthMethod
-        ) {
-          return yield* new OAuthError({
-            stage: "register",
-            reason: "invalid_response",
-            detail: `the provider registered ${decoded.token_endpoint_auth_method} instead of ${input.tokenAuthMethod}`
-          })
-        }
         return {
           clientId: decoded.client_id,
           clientSecret: decoded.client_secret,
@@ -667,7 +663,8 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
             decoded.client_secret_expires_at === undefined || decoded.client_secret_expires_at === 0
               ? undefined
               : decoded.client_secret_expires_at * 1000,
-          tokenAuthMethod: input.tokenAuthMethod
+          // The provider may register another method than it was asked for (RFC 7591, 3.2.1).
+          tokenAuthMethod: decoded.token_endpoint_auth_method ?? input.tokenAuthMethod
         }
       }).pipe(Effect.withSpan("OAuth.register")),
 
@@ -677,12 +674,10 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
       readonly redirectUri: string
       readonly scopes: ReadonlyArray<string>
       readonly resource: string | undefined
-      readonly withNonce: boolean
     }) =>
       Effect.gen(function* () {
         const state = oauth.generateRandomState()
         const codeVerifier = oauth.generateRandomCodeVerifier()
-        const nonce = input.withNonce ? oauth.generateRandomNonce() : undefined
         const codeChallenge = yield* request("start", () => oauth.calculatePKCECodeChallenge(codeVerifier))
         const url = new URL(input.server.authorization_endpoint)
         url.searchParams.set("response_type", "code")
@@ -693,11 +688,10 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
         url.searchParams.set("code_challenge_method", "S256")
         if (input.scopes.length > 0) url.searchParams.set("scope", input.scopes.join(" "))
         if (input.resource !== undefined) url.searchParams.set("resource", input.resource)
-        if (nonce !== undefined) url.searchParams.set("nonce", nonce)
         for (const [name, value] of providerAuthorizeExtras.get(url.host) ?? []) {
           url.searchParams.set(name, value)
         }
-        return { authorizationUrl: url.href, state, codeVerifier, nonce }
+        return { authorizationUrl: url.href, state, codeVerifier }
       }),
 
     exchange: (input: {
@@ -708,7 +702,6 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
       readonly redirectUri: string
       readonly codeVerifier: string
       readonly resource: string | undefined
-      readonly nonce: string | undefined
     }) =>
       request("complete", async (settings) => {
         const client = clientOf(input.client)
@@ -725,12 +718,7 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
             ...whenPresentMap("additionalParameters", input.resource, (resource) => ({ resource }))
           }
         )
-        return oauth.processAuthorizationCodeResponse(
-          input.server,
-          client,
-          await tokenResponse(response, input.nonce !== undefined),
-          whenPresentFields(input.nonce, (expectedNonce) => ({ expectedNonce, requireIdToken: true }))
-        )
+        return oauth.processAuthorizationCodeResponse(input.server, client, await tokenResponse(response))
       }).pipe(Effect.withSpan("OAuth.exchange")),
 
     refresh: (input: {
@@ -751,7 +739,7 @@ const makeProtocol = (egress: { readonly policy: UrlPolicy; readonly fetch: Fetc
             ...whenPresentMap("additionalParameters", input.resource, (resource) => ({ resource }))
           }
         )
-        return oauth.processRefreshTokenResponse(input.server, client, await tokenResponse(response, false))
+        return oauth.processRefreshTokenResponse(input.server, client, await tokenResponse(response))
       }).pipe(Effect.withSpan("OAuth.refresh"))
   }
 }
