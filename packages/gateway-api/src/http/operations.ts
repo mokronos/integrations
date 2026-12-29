@@ -2,6 +2,7 @@ import { Duration, Effect, Option, Schema, Stream } from "effect"
 import type { HttpClient } from "effect/http"
 import {
   connectionRefOf,
+  connectionSubject,
   customHeadersTemplate,
   IntegrationSlug,
   InvalidInput,
@@ -15,6 +16,7 @@ import {
 } from "@integragents/contracts"
 import type {
   ApprovalId,
+  Connection,
   ConnectionName,
   ConnectionOwner,
   IntegrationError,
@@ -309,6 +311,31 @@ export const startOAuthConnection = Effect.fn("Gateway.startOAuth")(function* (
     .pipe((started) => asCallerFailure(started, integration.slug))
 })
 
+/** Which of these connections a tenant may know of: every one but the private accounts of another tenant's people. */
+export const knownToTenant = Effect.fn("Gateway.knownToTenant")(function* (
+  tenantId: TenantId,
+  connections: ReadonlyArray<Connection>
+) {
+  const store = yield* GatewayStoreService
+  const people = new Set(
+    connections.flatMap(
+      ({ owner, integration, name }) => connectionSubject(connectionRefOf(owner, integration, name)) ?? []
+    )
+  )
+  const subjects = yield* Effect.forEach(people, (subject) => capture(store.findSubjectById(subject)))
+  const elsewhere = new Set(
+    subjects.flatMap((subject) =>
+      subject === undefined || subject.tenantId === tenantId ? [] : [userOwner(subject.id)]
+    )
+  )
+  return ({ owner }: Connection): boolean => !elsewhere.has(owner)
+})
+
+export const tenantConnections = Effect.fn("Gateway.tenantConnections")(function* (tenantId: TenantId) {
+  const connections = yield* capture((yield* Integrations).listConnections())
+  return connections.filter(yield* knownToTenant(tenantId, connections))
+})
+
 export const removeConnectionByName = Effect.fn("Gateway.removeConnection")(function* (
   tenantId: TenantId,
   requested: { readonly owner: ConnectionOwner; readonly integration: string; readonly name: string }
@@ -316,7 +343,7 @@ export const removeConnectionByName = Effect.fn("Gateway.removeConnection")(func
   const store = yield* GatewayStoreService
   const integrations = yield* Integrations
   const { owner, integration, name } = requested
-  const connections = (yield* capture(integrations.listConnections())).filter(
+  const connections = (yield* tenantConnections(tenantId)).filter(
     (connection) => connection.integration === integration
   )
   const match = connections.find((connection) => connection.owner === owner && connection.name === name)

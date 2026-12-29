@@ -50,6 +50,7 @@ import { GatewayApi } from "../api.ts"
 import { callerSubject, decidedBy, requireTenant } from "../identity.ts"
 import { GatewayConfig } from "../services.ts"
 import { capture } from "../observability.ts"
+import { tenantConnections } from "../operations.ts"
 
 /** Under Bun's ten-second idle timeout, and often enough for a client to notice a dead stream. */
 const heartbeatInterval = Duration.seconds(5)
@@ -163,7 +164,7 @@ export const AdministrativeLayer = HttpApiBuilder.group(GatewayApi, "administrat
           const tenantId = yield* requireTenant
           const [counts, connections, recentActivity] = yield* Effect.all([
             capture(store.overviewCounts(tenantId)),
-            capture(integrations.listConnections()),
+            tenantConnections(tenantId),
             capture(
               store.listAudit(tenantId, {
                 limit: PositiveInt.make(5),

@@ -18,7 +18,9 @@ import {
   asCallerFailure,
   connectWithCredentials,
   discoverIntegration,
+  knownToTenant,
   removeConnectionByName,
+  tenantConnections,
   requireIntegration,
   requireSlug,
   startOAuthConnection
@@ -35,9 +37,16 @@ export const ProvisioningLayer = HttpApiBuilder.group(GatewayApi, "provisioning"
     return handlers
       .handle("listIntegrations", () =>
         Effect.gen(function* () {
-          const integrations = yield* capture(listIntegrationOverviews())
+          const overviews = yield* capture(listIntegrationOverviews())
+          const known = yield* knownToTenant(
+            yield* requireTenant,
+            overviews.flatMap(({ connections }) => connections)
+          )
           return {
-            integrations,
+            integrations: overviews.map((overview) => ({
+              ...overview,
+              connections: overview.connections.filter(known)
+            })),
             ...whenPresent("oauthCallbackUrl", config.oauthCallbackUrl?.())
           }
         })
@@ -95,7 +104,7 @@ export const ProvisioningLayer = HttpApiBuilder.group(GatewayApi, "provisioning"
       .handle("listConnections", () =>
         Effect.gen(function* () {
           const subject = (yield* callerSubject) ?? null
-          return { connections: yield* capture(integrations.listConnections()), subject }
+          return { connections: yield* tenantConnections(yield* requireTenant), subject }
         })
       )
       .handle("connect", (request) =>

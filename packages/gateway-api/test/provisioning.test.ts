@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { testServices } from "./fixtures.ts"
-import { generateApiKey, newProfileId, TenantId } from "./gateway.ts"
+import { defaultTenantId, generateApiKey, newProfileId, SubjectId, TenantId } from "./gateway.ts"
 import { JsonBody, connection, setup, profileWithKey, sendEmailOn } from "./http-support.ts"
 
 describe("provisioning surface", () => {
@@ -42,6 +42,31 @@ describe("provisioning surface", () => {
       expect(removed.map(({ owner }) => owner)).toEqual(["user:alice", "org"])
       expect(missing.status).toBe(404)
       expect(missing.body["known"]).toEqual(["default", "default (user:alice)"])
+    }).pipe(Effect.provide(testServices))
+  )
+
+  it.effect("neither shows nor removes the private accounts of another tenant's people", () =>
+    Effect.gen(function* () {
+      const { call, removed, store } = yield* setup({
+        connections: [
+          { owner: "org", integration: "gmail", name: "default" },
+          { owner: "user:colleague", integration: "gmail", name: "default" },
+          { owner: "user:stranger", integration: "gmail", name: "secret" }
+        ]
+      })
+      const elsewhere = yield* store.createTenant({ id: TenantId.make("elsewhere"), name: "Elsewhere" })
+      yield* store.createSubject({ id: SubjectId.make("colleague"), tenantId: defaultTenantId })
+      yield* store.createSubject({ id: SubjectId.make("stranger"), tenantId: elsewhere.id })
+
+      const listed = yield* call("GET", "/v1/connections")
+      const refused = yield* call("DELETE", "/v1/connections/gmail/secret?owner=user:stranger")
+      const colleagues = yield* call("DELETE", "/v1/connections/gmail/default?owner=user:colleague")
+
+      expect(listed.body["connections"]).toMatchObject([{ owner: "org" }, { owner: "user:colleague" }])
+      expect(refused.status).toBe(404)
+      expect(JSON.stringify(refused.body["known"])).not.toContain("secret")
+      expect(colleagues.status).toBe(200)
+      expect(removed.map(({ owner }) => owner)).toEqual(["user:colleague"])
     }).pipe(Effect.provide(testServices))
   )
 
