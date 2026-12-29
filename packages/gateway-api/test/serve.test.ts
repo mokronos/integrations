@@ -9,7 +9,14 @@ import {
   readOperatorGatewayConfig,
   resolveOperatorConnection
 } from "@integragents/contracts/gateway-config"
-import { Alias, defaultTenantId, newApprovalId, ToolName, unattributedOrigin } from "@integragents/gateway-core"
+import {
+  Alias,
+  defaultTenantId,
+  generateApiKey,
+  newApprovalId,
+  ToolName,
+  unattributedOrigin
+} from "@integragents/gateway-core"
 import { localAgentProfileName, localProfileName, serveGateway } from "../src/index.ts"
 import { nativeConnect } from "@integragents/integrations/native-egress"
 import { temporaryDirectory, testEncryption, testServices } from "./fixtures.ts"
@@ -69,6 +76,31 @@ describe("gateway service", { concurrent: true }, () => {
         headers: { authorization: `Bearer ${operatorConfig?.apiKey ?? ""}` }
       })
       expect(allowed.status).toBe(200)
+    }).pipe(Effect.provide(services))
+  )
+
+  it.live("replaces its own key on a restart, and leaves alone the key an app was given", () =>
+    Effect.gen(function* () {
+      const home = yield* temporaryDirectory("gateway-restart-")
+      const started = gatewayAt(home, { encryption: testEncryption })
+      const appKey = yield* generateApiKey
+      const ownKey = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const { store } = (yield* started).service
+          const agent = yield* store.findProfileByName(defaultTenantId, localAgentProfileName)
+          if (agent === undefined) throw new Error("the gateway made no agent profile")
+          yield* store.addApiKey({ id: appKey.id, profileId: agent.id, name: "Claude Code", hash: appKey.hash })
+          return (yield* Effect.promise(() => readGatewayConfig(home)))?.apiKey ?? ""
+        })
+      )
+
+      const { url } = yield* started
+      const statusWith = (secret: string) =>
+        Effect.map(
+          HttpClient.get(`${url}/v1/whoami`, { headers: { authorization: `Bearer ${secret}` } }),
+          ({ status }) => status
+        )
+      expect({ app: yield* statusWith(appKey.secret), own: yield* statusWith(ownKey) }).toEqual({ app: 200, own: 401 })
     }).pipe(Effect.provide(services))
   )
 

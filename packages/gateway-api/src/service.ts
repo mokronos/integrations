@@ -353,7 +353,7 @@ export const ensureLocalCredential = Effect.fn("Gateway.ensureLocalCredential")(
           })
         : yield* store.updateProfileSettings(defaultTenantId, existing.id, { ...existing, capabilities })
     for (const key of yield* store.listApiKeys(profile.id)) {
-      if (key.revokedAt === null) yield* store.revokeApiKey(defaultTenantId, key.id)
+      if (key.name === localKeyName && key.revokedAt === null) yield* store.revokeApiKey(defaultTenantId, key.id)
     }
     const key = yield* generateApiKey
     yield* store.addApiKey({
