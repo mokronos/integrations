@@ -31,7 +31,7 @@ import { HostToolError, HostTools } from "../host-tools.ts"
 import type { ToolCallContext } from "../host-tools.ts"
 import { McpClient } from "../mcp/client.ts"
 import { normalizeToolResult } from "../mcp/result.ts"
-import { callOperation } from "../openapi/invoke.ts"
+import { callOperation } from "../openapi/index.ts"
 import { BlobStore } from "../storage/blobs.ts"
 import { mcpCredential, requireMcpServer } from "./access.ts"
 import type { ConnectionAccess, IntegrationFailure } from "./access.ts"
@@ -93,7 +93,7 @@ const fromInvocationError = (
       return new InvalidInput({
         field: "arguments",
         problem: failure.detail,
-        issues: argumentIssues(failure.arguments, "cannot be used in the path")
+        issues: argumentIssues(failure.arguments, "cannot be sent")
       })
     case "network":
     case "timeout":

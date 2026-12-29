@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { randomBytes } from "node:crypto"
-import { Clock, Effect, Layer, Schema } from "effect"
+import { Clock, Effect, Layer, Schema, Stream } from "effect"
 import { SqlClient } from "effect/sql"
 import {
   BlobHandle,
@@ -19,6 +19,7 @@ import { Egress } from "../src/egress/egress.ts"
 import { defaultUrlPolicy } from "../src/egress/url-policy.ts"
 import { Integrations } from "../src/integrations.ts"
 import { integrationLayer, temporarySqlLayer } from "../src/runtime.ts"
+import { openApiAuthMethods } from "../src/openapi/auth-methods.ts"
 import { BlobStore } from "../src/storage/blobs.ts"
 import { connectionCredentialKey, CredentialStore, encodeTokens } from "../src/storage/credentials.ts"
 import { Database } from "../src/storage/database.ts"
@@ -69,7 +70,28 @@ const petsDocument = {
       get: { operationId: "photo", responses: { "200": { description: "ok" } } },
       put: {
         operationId: "uploadPhoto",
-        requestBody: { content: { "image/png": { schema: { type: "string", format: "binary" } } } },
+        requestBody: { required: true, content: { "image/*": { schema: { type: "string", format: "binary" } } } },
+        responses: { "200": { description: "ok" } }
+      }
+    },
+    "/album": {
+      post: {
+        operationId: "addToAlbum",
+        requestBody: { content: { "multipart/form-data": { schema: { $ref: "#/components/schemas/Album" } } } },
+        responses: { "200": { description: "ok" } }
+      }
+    },
+    "/adopt": {
+      post: {
+        operationId: "adopt",
+        requestBody: {
+          content: {
+            "application/x-www-form-urlencoded": {
+              schema: { type: "object" },
+              encoding: { home: { style: "deepObject", explode: true } }
+            }
+          }
+        },
         responses: { "200": { description: "ok" } }
       }
     },
@@ -79,6 +101,13 @@ const petsDocument = {
   components: {
     parameters: { owner: { name: "owner", in: "path", required: true, schema: { type: "string" } } },
     schemas: {
+      Album: {
+        type: "object",
+        properties: {
+          title: { type: "string" },
+          photos: { type: "array", items: { type: "string", format: "binary" } }
+        }
+      },
       Pet: {
         type: "object",
         required: ["name"],
@@ -124,7 +153,23 @@ const petsServer = loopbackServer(async (request) => {
       return new Response("two pets")
     case "/v1/large":
       return new Response("pet,".repeat(30_000), { headers: { "content-type": "text/csv" } })
+    case "/v1/album": {
+      const form = await request.formData()
+      return Response.json(
+        await Promise.all(
+          [...form].map(async ([name, value]) =>
+            value instanceof File
+              ? [name, value.name, value.type, (await value.arrayBuffer()).byteLength]
+              : [name, value]
+          )
+        )
+      )
+    }
     case "/v1/photo":
+      if (request.method === "PUT") {
+        const bytes = new Uint8Array(await request.arrayBuffer())
+        return Response.json({ type: request.headers.get("content-type"), intact: Buffer.from(bytes).equals(photo) })
+      }
       return new Response(photo, { headers: { "content-type": "image/png" } })
     case "/v1/gone":
       return new Response(null, { status: 204 })
@@ -182,9 +227,18 @@ describe("an OpenAPI document", () => {
       ])
 
       const tools = new Map((yield* host.listTools({ integration: pets })).map((tool) => [String(tool.name), tool]))
-      expect([...tools.keys()].toSorted()).toEqual(
-        ["addPet", "broken", "get_text", "large", "listPets", "photo", "remove"].toSorted()
-      )
+      expect([...tools.keys()].toSorted()).toEqual([
+        "addPet",
+        "addToAlbum",
+        "adopt",
+        "broken",
+        "get_text",
+        "large",
+        "listPets",
+        "photo",
+        "remove",
+        "uploadPhoto"
+      ])
       expect(tools.get("listPets")).toMatchObject({
         readOnly: true,
         inputSchema: {
@@ -226,6 +280,19 @@ describe("an OpenAPI document", () => {
       })
     }).pipe(Effect.provide(services), Effect.scoped)
   )
+})
+
+describe("the security schemes of an OpenAPI document", () => {
+  it.each([
+    ["an API key in a cookie", { type: "apiKey", in: "cookie", name: "session" }],
+    ["digest authentication", { type: "http", scheme: "digest" }],
+    [
+      "an OAuth flow without a token endpoint",
+      { type: "oauth2", flows: { implicit: { authorizationUrl: "https://a.example", scopes: {} } } }
+    ]
+  ])("offer nothing for %s", (_, scheme) => {
+    expect(openApiAuthMethods([["scheme", scheme]]).map(({ kind }) => kind)).toEqual(["none"])
+  })
 })
 
 describe("calling an OpenAPI operation", () => {
@@ -291,6 +358,29 @@ describe("calling an OpenAPI operation", () => {
     }).pipe(Effect.provide(services), Effect.scoped)
   )
 
+  it.live("sends a file as the body or in a form, and a form without one", () =>
+    Effect.gen(function* () {
+      yield* connect(`${yield* petsServer}/openapi.json`, "bearer", "secret")
+      const blobs = yield* BlobStore
+      const { id } = yield* blobs.write({ contentType: "image/png", filename: "rex.png" }, Stream.succeed(photo))
+      const file = { [blobHandleKey]: id }
+
+      expect(yield* call("uploadPhoto", { body: file })).toEqual({ type: "image/png", intact: true })
+      expect(yield* call("addToAlbum", { body: { title: "Rex", photos: [file, file] } })).toEqual([
+        ["title", "Rex"],
+        ["photos", "rex.png", "image/png", photo.length],
+        ["photos", "rex.png", "image/png", photo.length]
+      ])
+      expect(yield* call("adopt", { body: { pet: ["rex", "tom"], home: { garden: { size: 3 } } } })).toMatchObject({
+        body: "pet=rex&pet=tom&home%5Bgarden%5D%5Bsize%5D=3"
+      })
+      expect(yield* Effect.flip(call("uploadPhoto", { body: { [blobHandleKey]: "gone" } }))).toMatchObject({
+        _tag: "InvalidInput",
+        problem: expect.stringContaining("send it again")
+      })
+    }).pipe(Effect.provide(services), Effect.scoped)
+  )
+
   it.live("explains what went wrong, without the credential", () =>
     Effect.gen(function* () {
       const origin = yield* petsServer
@@ -332,7 +422,7 @@ describe("OpenAPI tools captured by an earlier release", () => {
         output_schema = '{"$ref":"#/$defs/Pet"}' WHERE address = ${address}`
     })
 
-  it.live("keep running, except those that send something other than JSON", () =>
+  it.live("keep running", () =>
     Effect.gen(function* () {
       yield* connect(`${yield* petsServer}/openapi.json`, "bearer", "secret")
       const host = yield* Integrations
@@ -351,16 +441,6 @@ describe("OpenAPI tools captured by an earlier release", () => {
 
       yield* store(address, stored)
       expect(yield* call("addPet", { owner: "ann", body: { name: "Rex" } })).toMatchObject({ body: '{"name":"Rex"}' })
-
-      yield* store(address, {
-        ...stored,
-        contentType: "multipart/form-data",
-        encoding: { file: { contentType: "image/png" } }
-      })
-      expect(yield* Effect.flip(call("addPet", { owner: "ann", body: { name: "Rex" } }))).toMatchObject({
-        _tag: "InvalidInput",
-        problem: expect.stringContaining("multipart/form-data")
-      })
     }).pipe(Effect.provide(services), Effect.scoped)
   )
 })
@@ -374,6 +454,7 @@ describe("a Google Discovery document", () => {
         path: url.pathname,
         query: [...url.searchParams],
         authorization: request.headers.get("authorization"),
+        type: request.headers.get("content-type"),
         body: await request.text()
       })
     }
@@ -411,7 +492,11 @@ describe("a Google Discovery document", () => {
                   path: "gmail/v1/users/{userId}/messages/send",
                   httpMethod: "POST",
                   parameters: { userId },
-                  request: { $ref: "Message" }
+                  request: { $ref: "Message" },
+                  mediaUpload: {
+                    accept: ["message/*"],
+                    protocols: { simple: { path: "/upload/gmail/v1/users/{userId}/messages/send" } }
+                  }
                 }
               }
             },
@@ -469,6 +554,7 @@ describe("a Google Discovery document", () => {
       expect(tools.map(({ name }) => String(name)).toSorted()).toEqual([
         "gmail.users.messages.list",
         "gmail.users.messages.send",
+        "gmail.users.messages.sendMedia",
         "gmail.users.settings.get"
       ])
       expect(tools.find(({ name }) => String(name) === "gmail.users.messages.send")?.inputSchema).toMatchObject({
@@ -490,11 +576,21 @@ describe("a Google Discovery document", () => {
           ["labelIds", "UNREAD"]
         ],
         authorization: "Bearer google-token",
+        type: null,
         body: ""
       })
       expect(yield* call("gmail.users.messages.send", { userId: "me", body: { raw: "SGk" } })).toMatchObject({
         path: "/gmail/v1/users/me/messages/send",
         body: '{"raw":"SGk"}'
+      })
+      expect(yield* call("gmail.users.messages.sendMedia", { userId: "me", body: "Subject: Hi" })).toMatchObject({
+        path: "/upload/gmail/v1/users/me/messages/send",
+        query: [["uploadType", "media"]],
+        type: "message/rfc822",
+        body: "Subject: Hi"
+      })
+      expect(yield* Effect.flip(call("gmail.users.messages.sendMedia", { userId: "..", body: "" }))).toMatchObject({
+        _tag: "InvalidInput"
       })
       expect(yield* call("gmail.users.settings.get", { usersId: "me" })).toMatchObject({
         path: "/gmail/v1/users/me/settings"

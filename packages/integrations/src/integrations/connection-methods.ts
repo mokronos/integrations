@@ -10,7 +10,7 @@ import type {
 } from "@integragents/contracts"
 import { findAuthMethod } from "../catalog/auth-methods.ts"
 import type { ResolvedCredential } from "../catalog/auth-methods.ts"
-import { captureMcpTools, captureOpenApiTools } from "../catalog/capture.ts"
+import { captureTools, describeMcpTools } from "../catalog/capture.ts"
 import { AuthTemplateSlug, gatewayOAuthClientSlug } from "../catalog/ids.ts"
 import { CatalogStore } from "../catalog/store.ts"
 import type { ConnectionRecord, ConnectionReference, IntegrationRecord } from "../catalog/store.ts"
@@ -18,7 +18,7 @@ import { fromOAuthError } from "../errors.ts"
 import type { OAuthError, StorageError } from "../errors.ts"
 import { McpClient } from "../mcp/client.ts"
 import { OAuthFlows } from "../oauth/flows.ts"
-import { loadSpec } from "../openapi/document.ts"
+import { loadSpec } from "../openapi/index.ts"
 import { connectionCredentialKey, CredentialStore } from "../storage/credentials.ts"
 import { mcpCredential, requireMcpServer, resolveSecret } from "./access.ts"
 import type { ConnectionAccess } from "./access.ts"
@@ -106,11 +106,11 @@ export const connectionMethods = (access: ConnectionAccess, toolLists: ToolLists
       const reference = { owner: connection.owner, integration: integration.slug, name: connection.name }
       if (integration.specSource !== undefined) {
         const spec = yield* loadSpec(integration.specSource).pipe(Effect.provideService(HttpClient.HttpClient, client))
-        const tools = yield* captureOpenApiTools(target, spec, capturedAt)
+        const tools = yield* captureTools(target, spec.tools, capturedAt)
         return { tools, store: toolLists.replace(reference, tools) }
       }
       const listing = yield* listMcpTools(integration, credential)
-      const tools = yield* captureMcpTools(target, listing.tools, capturedAt)
+      const tools = yield* captureTools(target, describeMcpTools(listing.tools), capturedAt)
       return {
         tools,
         store: Effect.gen(function* () {

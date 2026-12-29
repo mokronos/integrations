@@ -7,7 +7,7 @@ import { classify } from "../src/classify.ts"
 import { Egress } from "../src/egress/egress.ts"
 import { defaultUrlPolicy } from "../src/egress/url-policy.ts"
 import { McpClient } from "../src/mcp/client.ts"
-import { loadSpec } from "../src/openapi/document.ts"
+import { loadSpec } from "../src/openapi/index.ts"
 import { temporarySqlLayer } from "../src/runtime.ts"
 import { Database } from "../src/storage/database.ts"
 

@@ -5,7 +5,7 @@ import type { EndpointClassification } from "@integragents/contracts"
 import { withoutTypedCredentials } from "./errors.ts"
 import type { McpError, SpecError } from "./errors.ts"
 import { McpClient } from "./mcp/client.ts"
-import { loadSpec } from "./openapi/document.ts"
+import { loadSpec } from "./openapi/index.ts"
 
 const asMcp = Effect.fnUntraced(function* (url: string): Effect.fn.Return<EndpointClassification, McpError, McpClient> {
   const mcp = yield* McpClient

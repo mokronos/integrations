@@ -1,14 +1,16 @@
-import { Effect, Option, Stream } from "effect"
+import { Effect, Option, Schema, Stream } from "effect"
 import { Base64 } from "effect/encoding"
 import { HttpClient, HttpClientRequest } from "effect/http"
 import type { HttpClientError, HttpClientResponse } from "effect/http"
 import {
   binaryNote,
   blobHandleKey,
+  BlobRef,
   defaultMaxInlineBytes,
   isJsonObject,
   isJsonString,
   isTextualContentType,
+  objectEntries,
   oversizeNote,
   parseJsonString,
   property,
@@ -19,9 +21,10 @@ import type { ResolvedCredential } from "../catalog/auth-methods.ts"
 import { InvocationError, savingResultOf } from "../errors.ts"
 import type { StorageError } from "../errors.ts"
 import { BlobStore } from "../storage/blobs.ts"
-import type { CallParameter, HttpCall } from "../tool.ts"
 import { hostOf, refusedDestination, transportCode } from "../unreachable.ts"
+import type { CallParameter, HttpCall } from "./call.ts"
 import { jsonContentType } from "./compile.ts"
+import { multipartType, urlEncodedType } from "./files.ts"
 
 interface OpenApiCall {
   readonly integration: string
@@ -41,15 +44,21 @@ const previewLength = 600
 
 const textOf = (value: Json): string => (isJsonString(value) ? value : value === null ? "" : JSON.stringify(value))
 
-const queryPairs = ({ name, style, explode }: CallParameter, value: Json): ReadonlyArray<readonly [string, string]> => {
+const bracketed = (name: string, value: Json): ReadonlyArray<readonly [string, string]> =>
+  Array.isArray(value) || isJsonObject(value)
+    ? Object.entries(value).flatMap(([key, entry]) => bracketed(`${name}[${key}]`, entry))
+    : [[name, textOf(value)]]
+
+const pairsOf = (
+  { name, style, explode }: Pick<CallParameter, "name" | "style" | "explode">,
+  value: Json
+): ReadonlyArray<readonly [string, string]> => {
+  if (style === "deepObject") return bracketed(name, value)
   if (Array.isArray(value)) {
     return explode ? value.map((entry: Json) => [name, textOf(entry)]) : [[name, value.map(textOf).join(",")]]
   }
   if (isJsonObject(value)) {
-    return Object.entries(value).map(([key, entry]) => [
-      style === "deepObject" ? `${name}[${key}]` : key,
-      textOf(entry)
-    ])
+    return Object.entries(value).map(([key, entry]) => [key, textOf(entry)])
   }
   return [[name, textOf(value)]]
 }
@@ -58,6 +67,67 @@ const listed = (value: Json, encode = textOf): string =>
   Array.isArray(value) ? value.map((entry: Json) => encode(entry)).join(",") : encode(value)
 
 const pathText = (value: Json): string => encodeURIComponent(textOf(value))
+
+const decodeFile = Schema.decodeUnknownOption(BlobRef)
+
+const fileOf = Effect.fnUntraced(
+  function* (_tool: string, { [blobHandleKey]: id }: BlobRef) {
+    const blobs = yield* BlobStore
+    const { metadata } = yield* blobs.open(id)
+    return new File([new Uint8Array(yield* blobs.readAll(id))], metadata.filename ?? id, { type: metadata.contentType })
+  },
+  (reading, tool, { [blobHandleKey]: id }) =>
+    Effect.catchTag(reading, "NotFound", () =>
+      Effect.fail(
+        new InvocationError({
+          code: "invalid_argument",
+          detail: `${tool} was given the file ${id}, which the gateway does not hold or no longer holds: send it again`,
+          arguments: ["body"]
+        })
+      )
+    )
+)
+
+const withBody = Effect.fnUntraced(function* (
+  request: HttpClientRequest.HttpClientRequest,
+  tool: string,
+  { contentType = "application/json", encoding }: HttpCall,
+  body: Json
+) {
+  if (jsonContentType.test(contentType)) {
+    return HttpClientRequest.bodyText(request, JSON.stringify(body), contentType)
+  }
+  if (urlEncodedType.test(contentType)) {
+    return HttpClientRequest.bodyUrlParams(
+      request,
+      Object.entries(objectEntries(body)).flatMap(([name, value]) =>
+        pairsOf({ name, style: encoding?.[name]?.style ?? "form", explode: encoding?.[name]?.explode ?? true }, value)
+      )
+    )
+  }
+  if (multipartType.test(contentType)) {
+    const form = new FormData()
+    for (const [name, value] of Object.entries(objectEntries(body))) {
+      for (const entry of Array.isArray(value) ? value : [value]) {
+        const file = decodeFile(entry)
+        form.append(name, Option.isSome(file) ? yield* fileOf(tool, file.value) : textOf(entry))
+      }
+    }
+    return HttpClientRequest.bodyFormData(request, form)
+  }
+  const declared = contentType.includes("*") ? undefined : contentType
+  const referenced = decodeFile(body)
+  if (Option.isNone(referenced)) {
+    return HttpClientRequest.bodyText(request, textOf(body), declared ?? "text/plain")
+  }
+  const file = yield* fileOf(tool, referenced.value)
+  const known = file.type === "application/octet-stream" ? declared : file.type
+  return HttpClientRequest.bodyUint8Array(
+    request,
+    new Uint8Array(yield* Effect.promise(() => file.arrayBuffer())),
+    known ?? file.type
+  )
+})
 
 const dotSegment = /^(?:\.|%2e){1,2}$/i
 
@@ -72,12 +142,6 @@ const requestOf = Effect.fnUntraced(function* ({ call, tool, server, input }: Op
     required && !given.has(argument) ? [argument] : []
   )
   if (missing.length > 0) return yield* refused("missing_argument", "requires", missing)
-  if (call.contentType !== undefined && !jsonContentType.test(call.contentType)) {
-    return yield* new InvocationError({
-      code: "invalid_argument",
-      detail: `${tool} takes ${call.contentType}, and the gateway sends an OpenAPI operation nothing but JSON`
-    })
-  }
 
   const query = new URLSearchParams()
   const headers = new Map([["accept", "application/json, */*"]])
@@ -90,7 +154,7 @@ const requestOf = Effect.fnUntraced(function* ({ call, tool, server, input }: Op
         path = path.replaceAll(`{${parameter.name}}`, () => listed(value, pathText))
         break
       case "query":
-        for (const [key, text] of queryPairs(parameter, value)) query.append(key, text)
+        for (const [key, text] of pairsOf(parameter, value)) query.append(key, text)
         break
       case "header":
         headers.set(parameter.name, listed(value))
@@ -100,7 +164,7 @@ const requestOf = Effect.fnUntraced(function* ({ call, tool, server, input }: Op
         break
     }
   }
-  if (path.split("/").some((segment) => dotSegment.test(segment))) {
+  if (path.split(/[/?]/).some((segment) => dotSegment.test(segment))) {
     const inPath = call.parameters.flatMap(({ argument, location }) => (location === "path" ? [argument] : []))
     return yield* refused("invalid_argument", 'cannot use "." or ".." in its path', inPath)
   }
@@ -110,9 +174,7 @@ const requestOf = Effect.fnUntraced(function* ({ call, tool, server, input }: Op
   const request = HttpClientRequest[call.method](url, { headers: Object.fromEntries(headers) }).pipe(
     HttpClientRequest.appendUrlParams(query)
   )
-  return body === undefined
-    ? request
-    : HttpClientRequest.bodyText(request, JSON.stringify(body), call.contentType ?? "application/json")
+  return body === undefined ? request : yield* withBody(request, tool, call, body)
 })
 
 /** `user:password` as HTTP basic authentication sends it; a value without a colon is encoded already. */

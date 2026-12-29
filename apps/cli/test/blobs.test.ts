@@ -3,7 +3,7 @@ import path from "node:path"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { temporaryDirectory, testServices } from "./fixtures.ts"
-import { runCli, stubGateway } from "./stub-gateway.ts"
+import { runCli, stubGateway, unreachableGateway } from "./stub-gateway.ts"
 
 const blobId = "a".repeat(32)
 
@@ -80,4 +80,45 @@ describe("a file a call returned", { concurrent: true }, () => {
       }).pipe(Effect.provide(testServices))
     )
   }
+})
+
+describe("a file sent with a call", () => {
+  it.live("is uploaded, and the call carries the gateway's handle in its place", () =>
+    Effect.gen(function* () {
+      const home = yield* temporaryDirectory("integrations-cli-")
+      writeFileSync(path.join(home, "Übersicht.pdf"), "content")
+      const received: Array<ReadonlyArray<string | null>> = []
+      const url = yield* stubGateway(async (request) => {
+        const { pathname, searchParams } = new URL(request.url)
+        const body = await request.text()
+        received.push([pathname, searchParams.get("filename"), searchParams.get("contentType"), body])
+        return Response.json(
+          pathname === "/v1/blobs"
+            ? { "@integrations/blob": blobId }
+            : { status: "succeeded", invocationId: "inv_1", result: null }
+        )
+      })
+      const argument = JSON.stringify({ body: { files: [{ "@integrations/file": "Übersicht.pdf" }] } })
+      const sent = yield* runCli("i", ["execute", "a", "t", argument], url, { home })
+
+      expect(sent.exitCode, sent.stderr).toBe(0)
+      expect(received[0]).toEqual(["/v1/blobs", "Übersicht.pdf", "application/pdf", "content"])
+      expect(JSON.parse(received[1]?.[3] ?? "")).toMatchObject({
+        arguments: { body: { files: [{ "@integrations/blob": blobId }] } }
+      })
+    }).pipe(Effect.provide(testServices))
+  )
+
+  it.live("that does not exist is refused by name, before anything is called", () =>
+    Effect.gen(function* () {
+      const failed = yield* runCli(
+        "i",
+        ["execute", "a", "t", '{"file":{"@integrations/file":"nowhere.txt"}}'],
+        unreachableGateway
+      )
+
+      expect(JSON.parse(failed.stderr).error.message).toContain("nowhere.txt")
+      expect(failed.exitCode).toBe(2)
+    }).pipe(Effect.provide(testServices))
+  )
 })

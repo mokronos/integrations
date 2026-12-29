@@ -1,7 +1,16 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { asJson, delegationTemplateOf, OAuthScopeRequired, ToolCallFailed, whenPresent } from "@integragents/contracts"
-import { EventsRefused } from "@integragents/integrations"
+import {
+  asJson,
+  blobHandleKey,
+  BlobRef,
+  delegationTemplateOf,
+  maxUploadBytes,
+  OAuthScopeRequired,
+  ToolCallFailed,
+  whenPresent
+} from "@integragents/contracts"
+import { BlobStore, EventsRefused } from "@integragents/integrations"
 import { testServices } from "./fixtures.ts"
 import { ConnectionName, defaultTenantId, generateApiKey, IntegrationSlug, ProfileId, ToolName } from "./gateway.ts"
 import type { ConnectionRef } from "./gateway.ts"
@@ -631,6 +640,53 @@ describe("gateway http surface", () => {
       expect(pulled.length).toBeLessThan(100)
       expect(yield* store.listProfiles(defaultTenantId)).toHaveLength(1)
     }).pipe(Effect.provide(testServices))
+  )
+
+  it.effect("keeps an uploaded file for the key's calls, and none past the size limit", () =>
+    Effect.gen(function* () {
+      const blobs = yield* BlobStore
+      const { handle, key } = yield* setup({ blobs, maxBodyBytes: 64 })
+      const send = (method: string, path: string, init: RequestInit = {}) =>
+        Effect.promise(() =>
+          handle(
+            new Request(`http://gateway.test${path}`, {
+              method,
+              headers: { "content-type": "application/octet-stream", authorization: `Bearer ${key.secret}` },
+              ...init
+            })
+          )
+        )
+
+      const content = new Uint8Array(200_000).map((_, index) => index % 251)
+      const query = new URLSearchParams({ filename: "Übersicht.pdf", contentType: "application/pdf" })
+      const uploaded = yield* send("POST", `/v1/blobs?${query}`, { body: content })
+      expect(uploaded.status).toBe(200)
+      const { [blobHandleKey]: id } = yield* Effect.promise(() => uploaded.json()).pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(BlobRef))
+      )
+      expect((yield* blobs.open(id)).metadata).toEqual({
+        filename: "Übersicht.pdf",
+        contentType: "application/pdf",
+        bytes: content.length
+      })
+      expect(yield* blobs.readAll(id)).toEqual(content)
+
+      const piece = new Uint8Array(1024 * 1024)
+      let sent = 0
+      const endless = new ReadableStream<Uint8Array>({
+        pull: (controller) => {
+          sent += piece.length
+          controller.enqueue(piece)
+        }
+      })
+      const refused = yield* send("POST", "/v1/blobs", { body: endless })
+      expect(refused.status).toBe(413)
+      expect(yield* Effect.promise(() => refused.json())).toMatchObject({
+        _tag: "PayloadTooLarge",
+        limitBytes: maxUploadBytes
+      })
+      expect(sent).toBeLessThan(maxUploadBytes * 2)
+    }).pipe(Effect.provide([testServices, BlobStore.temporaryLayer]))
   )
 
   it.effect("provisioning does not imply gateway administration", () =>

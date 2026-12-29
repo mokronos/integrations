@@ -9,6 +9,17 @@
     }
   ],
   "rules": {
+    "no-restricted-imports": [
+      "error",
+      {
+        "patterns": [
+          {
+            "group": ["**/openapi/*", "!**/openapi/index.ts"],
+            "message": "OpenAPI is legacy and leaves in one piece: import only openapi/index.ts."
+          }
+        ]
+      }
+    ],
     "no-restricted-properties": [
       "error",
       {
@@ -36,5 +47,8 @@
     "anti-slop/no-unsafe-dictionary-type": "error",
     "anti-slop/require-safety-comment-for-type-assertion": "error",
     "anti-slop-effect/no-service-constructor-imports": "error"
-  }
+  },
+  "overrides": [
+    { "files": ["packages/integrations/test/openapi.test.ts"], "rules": { "no-restricted-imports": "off" } }
+  ]
 }

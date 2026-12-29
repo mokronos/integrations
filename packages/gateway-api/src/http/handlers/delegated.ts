@@ -1,7 +1,7 @@
-import { whenPresent, withoutReply } from "@integragents/contracts"
+import { blobHandleKey, maxUploadBytes, PayloadTooLarge, whenPresent, withoutReply } from "@integragents/contracts"
 import type { CredentialIdentity } from "@integragents/contracts"
 import { BlobStore, Integrations } from "@integragents/integrations"
-import { Effect } from "effect"
+import { Effect, Stream } from "effect"
 import { HttpApiBuilder } from "effect/http-api"
 import {
   invokeAsProfile,
@@ -117,6 +117,20 @@ export const DelegatedLayer = HttpApiBuilder.group(GatewayApi, "delegated", (han
         Effect.gen(function* () {
           const opened = yield* capture(blobs.open(request.params["id"]))
           return opened.content
+        })
+      )
+      .handle("uploadBlob", ({ query, payload }) =>
+        Effect.gen(function* () {
+          const stored = yield* capture(
+            blobs.write(
+              {
+                contentType: query["contentType"] ?? "application/octet-stream",
+                filename: query["filename"]
+              },
+              Stream.mapError(payload, () => new PayloadTooLarge({ limitBytes: maxUploadBytes }))
+            )
+          )
+          return { [blobHandleKey]: stored.id }
         })
       )
       .handle("approval", (request) =>

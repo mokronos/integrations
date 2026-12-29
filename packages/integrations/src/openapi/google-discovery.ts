@@ -33,7 +33,13 @@ const Method = Schema.Struct({
   httpMethod: Schema.String,
   description: Schema.optional(Schema.String),
   parameters: Schema.optional(Schema.Record(Schema.String, Parameter)),
-  request: Schema.optional(Reference)
+  request: Schema.optional(Reference),
+  mediaUpload: Schema.optional(
+    Schema.Struct({
+      accept: Schema.optional(Schema.Array(Schema.String)),
+      protocols: Schema.Struct({ simple: Schema.Struct({ path: Schema.String }) })
+    })
+  )
 })
 type Method = typeof Method.Type
 
@@ -114,15 +120,41 @@ const operationOf = (method: Method, path: string, shared: Readonly<Record<strin
   }
 }
 
+/** The method again, sending a file in place of JSON; Google serves it at an address of its own. */
+const uploadOf = (method: Method, root: string, shared: Readonly<Record<string, Parameter>>) => {
+  if (method.mediaUpload === undefined) return undefined
+  const { accept = [], protocols } = method.mediaUpload
+  const { path } = protocols.simple
+  const sendsMail = accept.includes("message/*")
+  const upload = {
+    ...method,
+    id: `${method.id}Media`,
+    description: `${method.description ?? ""} (media upload)`.trim()
+  }
+  return {
+    path: `${path}?uploadType=media`,
+    operation: {
+      ...objectEntries(operationOf(upload, path, shared)),
+      servers: [{ url: root }],
+      requestBody: { required: true, content: { [sendsMail ? "message/rfc822" : "*/*"]: {} } }
+    }
+  }
+}
+
 export const googleDiscoveryToOpenApi = (source: Json): Json => {
   const document = decodeDocument(source)
   const paths: Record<string, Record<string, Json>> = {}
+  const shared = document.parameters ?? {}
   for (const method of methodsOf(source)) {
     const spelledOut = method.path.includes("{+") ? (method.flatPath ?? method.path) : method.path
     const path = `/${spelledOut.replaceAll("{+", "{").replace(/^\//, "")}`
     paths[path] = {
       ...paths[path],
-      [method.httpMethod.toLowerCase()]: operationOf(method, path, document.parameters ?? {})
+      [method.httpMethod.toLowerCase()]: operationOf(method, path, shared)
+    }
+    const upload = uploadOf(method, document.rootUrl, shared)
+    if (upload !== undefined) {
+      paths[upload.path] = { ...paths[upload.path], [method.httpMethod.toLowerCase()]: upload.operation }
     }
   }
   const scopes = document.auth?.oauth2.scopes

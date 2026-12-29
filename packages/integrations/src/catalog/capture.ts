@@ -5,7 +5,6 @@ import { StorageError } from "../errors.ts"
 import type { McpToolDefinition } from "../mcp/client.ts"
 import { normalizeOutputSchema } from "../mcp/result.ts"
 import type { HostToolDefinition } from "../host-tools.ts"
-import type { CompiledSpec } from "../openapi/compile.ts"
 import { ToolListing } from "../tool.ts"
 import type { Tool as IntegrationTool } from "../tool.ts"
 
@@ -15,10 +14,13 @@ interface CaptureTarget {
   readonly connection: ConnectionName
 }
 
+/** What an upstream says of a tool, before a connection has it. */
+export type ToolDescription = Omit<IntegrationTool, keyof CaptureTarget | "address" | "capturedAt">
+
 const record = (
   target: CaptureTarget,
   capturedAt: number,
-  tool: Omit<IntegrationTool, keyof CaptureTarget | "address" | "capturedAt">
+  tool: ToolDescription
 ): Effect.Effect<IntegrationTool, StorageError> =>
   Schema.decodeUnknownEffect(ToolListing)({
     ...tool,
@@ -31,31 +33,29 @@ const record = (
   )
 
 /** The tools the catalog can hold: one an upstream describes in a way it cannot costs only itself. */
-const holdable = (
-  captures: ReadonlyArray<Effect.Effect<IntegrationTool, StorageError>>
+export const captureTools = (
+  target: CaptureTarget,
+  tools: ReadonlyArray<ToolDescription>,
+  capturedAt: number
 ): Effect.Effect<ReadonlyArray<IntegrationTool>> =>
   Effect.map(
-    Effect.forEach(captures, (capture) =>
-      capture.pipe(
+    Effect.forEach(tools, (tool) =>
+      record(target, capturedAt, tool).pipe(
         Effect.tapError((failure) => Effect.logWarning(`Left out a tool: ${failure.message}`)),
         Effect.option
       )
     ),
-    (tools) => tools.flatMap(Option.toArray)
+    (captured) => captured.flatMap(Option.toArray)
   )
 
-export const captureMcpTools = (
-  target: CaptureTarget,
-  definitions: ReadonlyArray<McpToolDefinition>,
-  capturedAt: number
-): Effect.Effect<ReadonlyArray<IntegrationTool>> => {
+export const describeMcpTools = (definitions: ReadonlyArray<McpToolDefinition>): ReadonlyArray<ToolDescription> => {
   const taken = new Set<string>()
-  const captures = definitions.flatMap((definition) => {
+  return definitions.flatMap((definition) => {
     if (taken.has(definition.name)) return []
     taken.add(definition.name)
     const readOnly = definition.annotations?.readOnlyHint === true
     // MCP's own defaults: a tool that writes may destroy, and is not safe to repeat, unless it says otherwise.
-    return record(target, capturedAt, {
+    return {
       name: definition.name,
       title: definition.title ?? definition.annotations?.title,
       description: definition.description ?? "",
@@ -68,13 +68,9 @@ export const captureMcpTools = (
       inputSchema: definition.inputSchema,
       outputSchema: definition.outputSchema === undefined ? undefined : normalizeOutputSchema(definition.outputSchema),
       call: { kind: "mcp", tool: definition.name }
-    })
+    }
   })
-  return holdable(captures)
 }
-
-const safeMethods = new Set(["get", "head", "options", "trace"])
-const idempotentMethods = new Set(["put", "delete"])
 
 export const captureHostTools = (
   target: CaptureTarget,
@@ -95,23 +91,3 @@ export const captureHostTools = (
       call: { kind: "host", handler: definition.handler ?? definition.name }
     })
   })
-
-export const captureOpenApiTools = (
-  target: CaptureTarget,
-  spec: CompiledSpec,
-  capturedAt: number
-): Effect.Effect<ReadonlyArray<IntegrationTool>> =>
-  holdable(
-    spec.operations.map(({ call, ...operation }) => {
-      const readOnly = safeMethods.has(call.method)
-      return record(target, capturedAt, {
-        ...operation,
-        call,
-        readOnly,
-        // HTTP says what repeating a method does; it says nothing about what a write destroys, so every write may.
-        destructive: !readOnly,
-        idempotent: readOnly || idempotentMethods.has(call.method),
-        openWorld: true
-      })
-    })
-  )

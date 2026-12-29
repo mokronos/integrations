@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { mcpAuthMethods, openApiAuthMethods, requiresAuthentication } from "../src/catalog/auth-methods.ts"
+import { mcpAuthMethods, requiresAuthentication } from "../src/catalog/auth-methods.ts"
 import type { McpProbe } from "@integragents/contracts"
 
 const probe = (overrides: Partial<McpProbe>): McpProbe => ({
@@ -33,18 +33,5 @@ describe("MCP auth methods", () => {
     expect(methods[0]?.oauth?.scopes).toEqual(["read"])
     expect(methods.map((method) => method.template)).toEqual(["oauth2", "bearer", "headers"])
     expect(requiresAuthentication(methods)).toBe(true)
-  })
-})
-
-describe("OpenAPI auth methods", () => {
-  it.each([
-    ["an API key in a cookie", { type: "apiKey", in: "cookie", name: "session" }],
-    ["digest authentication", { type: "http", scheme: "digest" }],
-    [
-      "an OAuth flow without a token endpoint",
-      { type: "oauth2", flows: { implicit: { authorizationUrl: "https://a.example", scopes: {} } } }
-    ]
-  ])("offers nothing for %s", (_, scheme) => {
-    expect(openApiAuthMethods([["scheme", scheme]]).map(({ kind }) => kind)).toEqual(["none"])
   })
 })

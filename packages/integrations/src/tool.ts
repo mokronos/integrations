@@ -1,40 +1,15 @@
 import { Schema, Struct } from "effect"
 import {
   ConnectionName,
-  HttpMethod,
   IntegrationSlug,
   ConnectionOwner,
-  ParameterLocation,
   ToolAddress,
   ToolIcon,
   ToolMeta
 } from "@integragents/contracts"
+import { HttpCall } from "./openapi/index.ts"
 
 const McpCall = Schema.Struct({ kind: Schema.Literal("mcp"), tool: Schema.String })
-
-export const WireLocation = Schema.Literals(["path", "query", "header", "cookie"])
-
-export const CallParameter = Schema.Struct({
-  argument: Schema.String,
-  name: Schema.String,
-  location: WireLocation,
-  style: Schema.String,
-  explode: Schema.Boolean,
-  required: Schema.Boolean
-})
-export type CallParameter = typeof CallParameter.Type
-
-export const HttpCall = Schema.Struct({
-  kind: Schema.Literal("http"),
-  method: HttpMethod,
-  path: Schema.String,
-  parameters: Schema.Array(CallParameter),
-  locations: Schema.Record(Schema.String, ParameterLocation),
-  contentType: Schema.optional(Schema.String),
-  /** Overrides the integration's base URL when the document gave this operation one. */
-  server: Schema.optional(Schema.String)
-})
-export type HttpCall = typeof HttpCall.Type
 
 /** A tool the embedding host runs itself; `handler` is what its executor dispatches on. */
 const HostCall = Schema.Struct({ kind: Schema.Literal("host"), handler: Schema.String })

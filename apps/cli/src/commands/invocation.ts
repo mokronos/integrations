@@ -22,7 +22,7 @@ import {
 import type { IntegrationsCliError } from "../connection.ts"
 import { attempt, cliError, thrownMessage } from "../connection.ts"
 import { jsonOutput, withNext, writeStdoutLine } from "../output.ts"
-import { requireSaved, saveFiles } from "../blobs.ts"
+import { requireSaved, saveFiles, sendFiles } from "../blobs.ts"
 import {
   acceptedResponses,
   answerTemplate,
@@ -147,7 +147,8 @@ const invoke = (
           Effect.flatMap(execute({ payload }), (outcome) =>
             settleOutcome(client, outcome, Option.getOrUndefined(options.out))
           )
-        let payload = yield* prepare
+        const prepared = yield* prepare
+        let payload: Prepared = { ...prepared, arguments: yield* sendFiles(client, prepared.arguments) }
         let settled = yield* call(payload)
         const { pages } = options
         if (pages === undefined) return report(payload, settled, options.verbose)

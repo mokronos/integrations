@@ -51,8 +51,14 @@ experimental: the local and self-hosted paths are the ones to rely on.
 ## OpenAPI (legacy)
 
 The gateway connects MCP servers. It can still add a plain HTTP API by the URL
-of its OpenAPI 3 or Google Discovery document, but that is a legacy feature:
-unsupported, and limited to operations that take JSON or no body.
+of its OpenAPI 3 or Google Discovery document, but that is a legacy feature and
+unsupported. It covers the basics: operations that take JSON, a form or a file.
+`i` uploads a local file named as `{"@integrations/file":"./report.pdf"}` in the
+arguments; other clients send it to `POST /v1/blobs` and pass on the handle.
+
+All of it lives in `packages/integrations/src/openapi/`, and the rest of the
+gateway imports only its `index.ts`, so that it can be removed once the services
+that matter have an MCP server.
 
 ## Dashboard
 

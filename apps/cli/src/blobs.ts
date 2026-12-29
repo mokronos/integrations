@@ -9,6 +9,8 @@ import {
   blobResourceUri,
   handlesIn,
   isJsonObject,
+  localFileKey,
+  LocalFileRef,
   whenPresent
 } from "@integragents/contracts"
 import type { Attachment, Json, JsonObject } from "@integragents/contracts"
@@ -16,6 +18,7 @@ import { integrationsHome } from "@integragents/contracts/gateway-config"
 import { cliError, thrownMessage, type IntegrationsCliError } from "./connection.ts"
 
 const decodeHandle = Schema.decodeUnknownOption(BlobHandle)
+const decodeLocalFile = Schema.decodeUnknownOption(LocalFileRef)
 
 /** Rebuilds a value with every object `replace` answers for swapped for its result. */
 const mapObjects = <E, R>(
@@ -33,6 +36,29 @@ const mapObjects = <E, R>(
     )
   )
 }
+
+/** Uploads every local file the arguments name, and puts the gateway's handle in its place. */
+export const sendFiles = (client: GatewayTransport, arguments_: Json) =>
+  mapObjects(arguments_, (object) =>
+    Option.map(
+      decodeLocalFile(object),
+      Effect.fnUntraced(function* ({ [localFileKey]: file }) {
+        const fs = yield* FileSystem.FileSystem
+        yield* fs
+          .access(file, { readable: true })
+          .pipe(Effect.mapError(() => cliError(`Could not read the file ${path.resolve(file)}`)))
+        const upload = yield* HttpApiClient.endpoint(AgentApi, {
+          ...client,
+          group: "delegated",
+          endpoint: "uploadBlob"
+        })
+        return yield* upload({
+          query: { filename: path.basename(file), contentType: Bun.file(file).type },
+          payload: fs.stream(file)
+        })
+      })
+    )
+  )
 
 /**
  * Where each of `count` files goes, by its name: in the download directory, or

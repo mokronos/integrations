@@ -10,25 +10,19 @@ import {
   whenTrue
 } from "@integragents/contracts"
 import type { AuthMethod, Json, JsonObject, ParameterLocation } from "@integragents/contracts"
-import { openApiAuthMethods } from "../catalog/auth-methods.ts"
+import type { ToolDescription } from "../catalog/capture.ts"
 import { completeWith } from "../definitions.ts"
-import { WireLocation } from "../tool.ts"
-import type { CallParameter, HttpCall } from "../tool.ts"
-
-interface CompiledOperation {
-  readonly name: string
-  readonly title: string | undefined
-  readonly description: string
-  readonly inputSchema: Json
-  readonly call: HttpCall
-}
+import { openApiAuthMethods } from "./auth-methods.ts"
+import { HttpCall, WireLocation } from "./call.ts"
+import type { CallParameter } from "./call.ts"
+import { fileBody, multipartType, urlEncodedType, withFiles } from "./files.ts"
 
 export interface CompiledSpec {
   readonly title: string | undefined
   readonly description: string
   readonly server: string
   readonly authMethods: ReadonlyArray<AuthMethod>
-  readonly operations: ReadonlyArray<CompiledOperation>
+  readonly tools: ReadonlyArray<ToolDescription>
 }
 
 export const jsonContentType = /^application\/(?:[\w.+-]+\+)?json\b/i
@@ -50,6 +44,7 @@ const Server = Schema.Struct({
 })
 
 const decodeParameter = Schema.decodeUnknownOption(Parameter)
+const decodeEncoding = Schema.decodeUnknownOption(HttpCall.fields.encoding)
 const decodeServers = Schema.decodeUnknownOption(Schema.NonEmptyArray(Server))
 
 const textAt = (value: Json, key: string): string | undefined => {
@@ -79,6 +74,9 @@ const firstServer = (value: Json, source: string): string | undefined => {
   const url = server.url.replace(/\{([^{}]+)\}/g, (whole, name: string) => server.variables?.[name]?.default ?? whole)
   return new URL(url, source).toString()
 }
+
+const safeMethods = new Set<HttpMethod>(["get", "head", "options", "trace"])
+const idempotentMethods = new Set<HttpMethod>(["put", "delete"])
 
 /** The OpenAPI specification reserves these headers: what sends the request sets them. */
 const reservedHeaders = new Set(["accept", "content-type", "authorization"])
@@ -134,7 +132,10 @@ const convertSchema = (schema: JsonObject, isOpenApi30: boolean) =>
 export const compileDocument = (document: Json, source: string): CompiledSpec => {
   const components = property(document, "components")
   const isOpenApi30 = textAt(document, "openapi")?.startsWith("3.0") === true
-  const schemaOf = (value: Json): Json => (isJsonObject(value) ? asJson(convertSchema(value, isOpenApi30).schema) : {})
+  const schemaOf = (value: Json): Json => {
+    const schema = withFiles(value)
+    return isJsonObject(schema) ? asJson(convertSchema(schema, isOpenApi30).schema) : {}
+  }
   const complete = completeWith(
     Object.fromEntries(
       Object.entries(objectEntries(property(components, "schemas"))).map(([name, schema]) => [name, schemaOf(schema)])
@@ -149,13 +150,15 @@ export const compileDocument = (document: Json, source: string): CompiledSpec =>
     return [...new Map(declared.map((parameter) => [`${parameter.in}:${parameter.name}`, parameter])).values()]
   }
 
-  const compileOperation = (path: string, pathItem: Json, method: HttpMethod): CompiledOperation | undefined => {
+  const compileOperation = (path: string, pathItem: Json, method: HttpMethod): ToolDescription | undefined => {
     const operation = property(pathItem, method)
     if (!isJsonObject(operation)) return undefined
     const body = method === "get" ? null : resolved(document, property(operation, "requestBody"))
     const contents = Object.entries(objectEntries(property(body, "content")))
-    const json = contents.find(([contentType]) => jsonContentType.test(contentType))
-    if (contents.length > 0 && json === undefined) return undefined
+    const [contentType, content = null] =
+      [jsonContentType, multipartType, urlEncodedType, /./]
+        .map((kind) => contents.find(([offered]) => kind.test(offered)))
+        .find((offered) => offered !== undefined) ?? []
 
     const ownServer = firstServer(operation, source) ?? firstServer(pathItem, source)
     const properties = new Map<string, Json>()
@@ -184,15 +187,23 @@ export const compileDocument = (document: Json, source: string): CompiledSpec =>
         required: isRequired
       })
     }
-    if (json !== undefined) {
-      accept("body", "body", property(body, "required") === true, schemaOf(property(json[1], "schema")))
+    if (contentType !== undefined) {
+      const hasFields = [jsonContentType, multipartType, urlEncodedType].some((kind) => kind.test(contentType))
+      const schema = hasFields ? schemaOf(property(content, "schema")) : fileBody
+      accept("body", "body", property(body, "required") === true, schema)
     }
 
     const summary = textAt(operation, "summary")
+    const readOnly = safeMethods.has(method)
     return {
       name: textAt(operation, "operationId") ?? derivedName(method, path),
       title: summary,
       description: textAt(operation, "description") ?? summary ?? "",
+      readOnly,
+      // HTTP says what repeating a method does; it says nothing about what a write destroys, so every write may.
+      destructive: !readOnly,
+      idempotent: readOnly || idempotentMethods.has(method),
+      openWorld: true,
       inputSchema: complete({
         type: "object",
         properties: Object.fromEntries(properties),
@@ -205,13 +216,14 @@ export const compileDocument = (document: Json, source: string): CompiledSpec =>
         path,
         parameters,
         locations,
-        ...whenPresent("contentType", json?.[0]),
+        ...whenPresent("contentType", contentType),
+        ...whenPresent("encoding", Option.getOrUndefined(decodeEncoding(property(content, "encoding")))),
         ...whenPresent("server", ownServer)
       }
     }
   }
 
-  const operations = new Map<string, CompiledOperation>()
+  const operations = new Map<string, ToolDescription>()
   for (const [path, declared] of Object.entries(objectEntries(property(document, "paths")))) {
     const pathItem = resolved(document, declared)
     for (const method of HttpMethod.literals) {
@@ -231,6 +243,6 @@ export const compileDocument = (document: Json, source: string): CompiledSpec =>
     authMethods: openApiAuthMethods(
       Object.entries(securitySchemes).map(([name, scheme]) => [name, resolved(document, scheme)])
     ),
-    operations: [...operations.values()]
+    tools: [...operations.values()]
   }
 }

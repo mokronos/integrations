@@ -3,6 +3,7 @@ import {
   EventPollResult,
   InputResponses,
   longestApprovalWaitSeconds,
+  maxUploadBytes,
   IntegrationError,
   NotFound,
   ProfileEventType,
@@ -13,7 +14,14 @@ import {
 } from "@integragents/contracts"
 import { Effect, Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api"
-import { ApprovalId, BlobId, CredentialIdentity, IdempotencyKey, PendingApproval } from "@integragents/contracts"
+import {
+  ApprovalId,
+  BlobId,
+  BlobRef,
+  CredentialIdentity,
+  IdempotencyKey,
+  PendingApproval
+} from "@integragents/contracts"
 import {
   Alias,
   BooleanFromString,
@@ -125,6 +133,16 @@ export const DelegatedGroup = HttpApiGroup.make("delegated")
       params: { id: BlobId },
       success: HttpApiSchema.StreamUint8Array(),
       error: NotFound
+    }).annotate(RequiredAccess, "delegated")
+  )
+  .add(
+    HttpApiEndpoint.post("uploadBlob", "/v1/blobs", {
+      query: {
+        filename: Schema.optional(Schema.String),
+        contentType: Schema.optional(Schema.String)
+      },
+      payload: HttpApiSchema.StreamUint8Array({ maxBytes: maxUploadBytes }),
+      success: BlobRef
     }).annotate(RequiredAccess, "delegated")
   )
   .middleware(Authority)

@@ -13,6 +13,7 @@ import {
 import { HttpApiBuilder } from "effect/http-api"
 import { HttpApiSchemaError } from "effect/http-api/HttpApiError"
 import { GatewayApi } from "./api.ts"
+import { DelegatedGroup } from "./api/delegated.ts"
 import { authorityLayer, CurrentRequestContext } from "./authority.ts"
 import type { Authority } from "./middleware.ts"
 import type { RateLimits, RequestContext } from "./authority.ts"
@@ -27,7 +28,7 @@ import { BackgroundScope, ControlPlaneAssets, GatewayConfig, SessionPolicy } fro
 import { ErrorCapture, undeclaredFailure } from "./observability.ts"
 import { errorResponse } from "./error-response.ts"
 import { gzipReads } from "./compression.ts"
-import { InvalidInput, PayloadTooLarge } from "@integragents/contracts"
+import { InvalidInput, maxUploadBytes, PayloadTooLarge } from "@integragents/contracts"
 import type { ErrorSink } from "./observability.ts"
 import type { GatewaySettings, SignInPolicy } from "./services.ts"
 import { NonNegativeIntFromString, whenPresent } from "@integragents/contracts"
@@ -80,10 +81,14 @@ export interface GatewayHandlerOptions extends GatewaySettings {
   readonly errorCapture?: ErrorSink
 }
 
-const bodyLimitLayer = (limitBytes: number) =>
+const uploadPath = DelegatedGroup.endpoints.uploadBlob.path
+
+const bodyLimitLayer = (maxBodyBytes: number) =>
   HttpRouter.use((router) =>
     router.addGlobalMiddleware((httpEffect) =>
       Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) => {
+        const limitBytes =
+          new URL(request.url, "http://localhost").pathname === uploadPath ? maxUploadBytes : maxBodyBytes
         const declared = Schema.decodeUnknownOption(NonNegativeIntFromString)(request.headers["content-length"])
         return Option.getOrElse(declared, () => 0) > limitBytes
           ? Effect.succeed(errorResponse(new PayloadTooLarge({ limitBytes })))
