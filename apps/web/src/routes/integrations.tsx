@@ -100,7 +100,6 @@ export function IntegrationsRoute() {
                 <Item
                   key={integration.slug}
                   variant="outline"
-                  size="sm"
                   data-active={selected?.slug === integration.slug}
                   render={<button type="button" onClick={() => void navigate(`/integrations/${integration.slug}`)} />}
                   className="cursor-pointer select-none hover:bg-muted data-[active=true]:border-primary data-[active=true]:bg-accent/50"

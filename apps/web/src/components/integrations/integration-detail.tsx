@@ -104,7 +104,7 @@ function ConnectionRow({
   const shared = connection.owner === "org"
   return (
     <li className="min-w-0">
-      <Item variant="outline" size="sm">
+      <Item variant="outline">
         <ItemContent>
           <ItemTitle>
             <ConnectionIdentity

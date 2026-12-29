@@ -27,7 +27,7 @@ function SetupStep({
   readonly to: string
 }) {
   return (
-    <Item variant="outline" size="sm" render={<Link to={to} />}>
+    <Item variant="outline" render={<Link to={to} />}>
       <ItemMedia>
         {complete ? (
           <span className="bg-primary text-primary-foreground rounded-full p-1">

@@ -78,16 +78,13 @@ function SchemaRow({
     <li className="min-w-0">
       {expandable ? (
         <Item
-          size="sm"
           render={<button type="button" aria-expanded={open} onClick={() => setOpen(!open)} />}
           className="cursor-pointer select-none hover:bg-muted"
         >
           {body}
         </Item>
       ) : (
-        <Item size="sm" className="items-start">
-          {body}
-        </Item>
+        <Item className="items-start">{body}</Item>
       )}
 
       {open && expandable ? (
