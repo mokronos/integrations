@@ -481,8 +481,15 @@ keeps a stream open, however the server delivers them: the gateway polls it, or,
 for events the server only sends to a webhook, subscribes a webhook of its own and
 keeps what arrives for a week. The server has to reach that webhook, so these events
 need a gateway with a public `https` address; one on your own machine leaves them
-out. Events that a server only streams are left out too, and the gateway does not
-send to a client's webhook.
+out. Events that a server only streams are left out too.
+
+An app that only takes webhooks, as ChatGPT does, subscribes with one
+(`events/subscribe`), over any protocol version. The gateway checks that the
+address wants the events, signs each one, and tries again when the app fails to
+take it. An event from a server that sends webhooks goes on at once; one from a
+server the gateway polls waits for the next round, a minute on your own machine
+and five on Cloudflare. A subscription ends when the app stops renewing it, or
+loses access.
 
 **Connecting services.** A profile that holds `provision_connections` also gets
 `search_services` and `connect_service`. An agent that lacks a service finds it,

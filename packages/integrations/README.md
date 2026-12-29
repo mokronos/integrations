@@ -67,22 +67,24 @@ every request; an embedding host turns events into triggers through
 `Integrations`, with each connection's credential, egress and OAuth refresh,
 the same path its tool calls take:
 
-| Call                                                                            | Does                                                                                                                                                                                              |
-| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `listEventTypes(filter?)`                                                       | The event types from the catalog. They are captured with a connection's tools, in the same session, and refreshed whenever its tools are; a failed `events/list` keeps what was there             |
-| `pollEvents(connection, { name, arguments, cursor, maxEvents?, maxAgeMs? })`    | Events since `cursor`. Start with `cursor: null` (from now), store the returned `cursor`, poll again at once while `hasMore`, otherwise after `nextPollMs`. `truncated` means events were skipped |
-| `subscribeEvents(connection, { name, arguments, url, secret, cursor, ttlMs? })` | One `events/subscribe` (webhook). Call it again with the same name, arguments and URL before `refreshBefore` to keep it; `ttlMs: null` asks for no expiry                                         |
-| `unsubscribeEvents(connection, { name, arguments, url })`                       | One `events/unsubscribe`                                                                                                                                                                          |
+| Call                                                                               | Does                                                                                                                                                                                              |
+| ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `listEventTypes(filter?)`                                                          | The event types from the catalog. They are captured with a connection's tools, in the same session, and refreshed whenever its tools are; a failed `events/list` keeps what was there             |
+| `pollEvents(connection, { name, arguments, cursor, maxEvents?, maxAgeMs? }, via?)` | Events since `cursor`. Start with `cursor: null` (from now), store the returned `cursor`, poll again at once while `hasMore`, otherwise after `nextPollMs`. `truncated` means events were skipped |
+| `subscribeEvents(connection, { name, arguments, url, secret, cursor, ttlMs? })`    | One `events/subscribe` (webhook). Call it again with the same name, arguments and URL before `refreshBefore` to keep it; `ttlMs: null` asks for no expiry                                         |
+| `unsubscribeEvents(connection, { name, arguments, url })`                          | One `events/unsubscribe`                                                                                                                                                                          |
 
 `pollEvents` also reads the events a server only delivers to a webhook. The first
 poll subscribes one; what the server sends is kept for a week, and the
 subscription is renewed until nobody has polled for a week. `pollableEvents(delivery)`
-says whether an event type can be read this way. The host provides three things:
+says whether an event type can be read this way. For a type the server also lets
+clients poll, `via: "webhook"` picks the inbox. The host provides three things:
 
 - `eventDeliveriesUrl` in `integrationLayer`: a public `https` URL. Without it,
   these events are refused as `unsupported`.
 - A route at `<eventDeliveriesUrl>/<id>` that hands each POST to
-  `receiveEvents(id, request)` and returns its response.
+  `receiveEvents(id, request)` and returns its `response`. `arrived` names the
+  event it brought, so that whoever waits for it can poll now.
 - `sweepEvents()` every few minutes, which renews and ends subscriptions and
   drops old deliveries.
 

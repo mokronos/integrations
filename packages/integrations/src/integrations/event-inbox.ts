@@ -91,6 +91,14 @@ const passing = (failure: IntegrationFailure): boolean =>
     ? failure.refusal === "resource_exhausted" || failure.refusal === "callback_endpoint"
     : failure._tag !== "NotFound"
 
+/** The answer to a delivery, and which event of which connection it brought. */
+export interface EventReceipt {
+  readonly response: Response
+  readonly arrived: { readonly reference: ConnectionReference; readonly name: string } | undefined
+}
+
+const answered = (response: Response): EventReceipt => ({ response, arrived: undefined })
+
 export interface EventUpstream {
   readonly subscribe: (
     reference: ConnectionReference,
@@ -294,13 +302,13 @@ export const eventInbox = (upstream: EventUpstream) =>
     const receive = Effect.fn("EventInbox.receive")(function* (
       id: string,
       request: Request
-    ): Effect.fn.Return<Response, StorageError> {
+    ): Effect.fn.Return<EventReceipt, StorageError> {
       const secret = yield* secretOf(id)
-      if (Option.isNone(secret)) return new Response(null, { status: 404 })
+      if (Option.isNone(secret)) return answered(new Response(null, { status: 404 }))
       const verified = yield* Effect.promise(() =>
         verifyWebhookRequest(request, { forSubscription: () => [secret.value], pending: () => [] })
       )
-      if (verified.kind === "rejected" || verified.kind === "verification") return verified.response
+      if (verified.kind === "rejected" || verified.kind === "verification") return answered(verified.response)
       const now = yield* Clock.currentTimeMillis
       const advance = (cursor: string | null | undefined): SqlStatement => ({
         sql: "UPDATE event_subscription SET cursor = coalesce(?, cursor) WHERE id = ?",
@@ -309,7 +317,7 @@ export const eventInbox = (upstream: EventUpstream) =>
       switch (verified.kind) {
         case "event": {
           const decoded = decodeOccurrence(verified.event)
-          if (Option.isNone(decoded)) return new Response(null, { status: 400 })
+          if (Option.isNone(decoded)) return answered(new Response(null, { status: 400 }))
           const { cursor, ...occurrence } = decoded.value
           yield* database.batch([
             {
@@ -331,7 +339,15 @@ export const eventInbox = (upstream: EventUpstream) =>
             params: [id]
           })
       }
-      return new Response(null, { status: 204 })
+      const [subscription] = yield* subscriptions({
+        sql: "SELECT * FROM event_subscription WHERE id = ?",
+        params: [id]
+      })
+      return {
+        response: new Response(null, { status: 204 }),
+        arrived:
+          subscription === undefined ? undefined : { reference: connectionOf(subscription), name: subscription.name }
+      }
     })
 
     /** The server is told as a courtesy: left alone, it ends the subscription by itself. */

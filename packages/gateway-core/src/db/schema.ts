@@ -588,3 +588,47 @@ export const gatewayOauthState = sqliteTable("gateway_oauth_state", {
   sessionId: text("session_id").notNull(),
   createdAt: createdAt()
 })
+
+/** A webhook a client has the gateway POST one kind of event to, until it expires. */
+export const gatewayEventWebhook = sqliteTable(
+  "gateway_event_webhook",
+  {
+    /** Derived from who asked, for what, and where it goes. */
+    id: text("id").primaryKey(),
+    profileId: text("profile_id")
+      .notNull()
+      .references(() => gatewayProfile.id, { onDelete: "cascade" }),
+    /** The credential that subscribed, which has to stand for as long as events are sent: one of these two. */
+    apiKeyId: text("api_key_id").references(() => gatewayApiKey.id, { onDelete: "cascade" }),
+    oauthGrantId: text("oauth_grant_id").references(() => gatewayOauthGrant.id, { onDelete: "cascade" }),
+    subjectId: text("subject_id"),
+    /** The event as the client knows it, under its connection's alias. */
+    event: text("event").notNull(),
+    owner: text("owner").notNull(),
+    integration: text("integration").notNull(),
+    connectionName: text("connection_name").notNull(),
+    upstreamEvent: text("upstream_event").notNull(),
+    /** How the gateway itself gets the events: `poll` or `webhook`. */
+    via: text("via").notNull(),
+    /** Sealed. */
+    arguments: text("arguments").notNull(),
+    url: text("url").notNull(),
+    /** Sealed. */
+    secrets: text("secrets").notNull(),
+    /** The connection's position after everything in `pending`. */
+    cursor: text("cursor"),
+    /** Sealed: the events read from the connection and not delivered yet, and the position before them. */
+    pending: text("pending").notNull(),
+    /** How often delivering the first pending event has failed. */
+    attempts: integer("attempts").notNull().default(0),
+    /** Null under a lease until somebody asks for another look. */
+    dueAt: integer("due_at"),
+    leasedUntil: integer("leased_until").notNull().default(0),
+    createdAt: createdAt(),
+    expiresAt: integer("expires_at").notNull()
+  },
+  (table) => [
+    index("gateway_event_webhook_due").on(table.dueAt),
+    index("gateway_event_webhook_expiry").on(table.expiresAt)
+  ]
+)

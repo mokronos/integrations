@@ -1,7 +1,6 @@
 import { Effect, Option } from "effect"
 import { Base64 } from "effect/encoding"
 import {
-  aliasForConnection,
   blobResourceUri,
   connectionFor,
   connectionOwner,
@@ -10,11 +9,9 @@ import {
   connectionResourceTemplate,
   connectionResourceUri,
   connectionSkillUri,
-  isDelegationTemplate,
   NotFound,
   parseResourceUri,
-  skillResourceScheme,
-  userOwner
+  skillResourceScheme
 } from "@integragents/contracts"
 import type {
   Alias,
@@ -31,17 +28,12 @@ import type {
 } from "@integragents/contracts"
 import { BlobStore, Integrations } from "@integragents/integrations"
 import type { ConnectionReference, InputAsked, IntegrationFailure } from "@integragents/integrations"
-import { GatewayStoreService } from "@integragents/gateway-core"
+import { GatewayStoreService, listProfileConnections } from "@integragents/gateway-core"
+import type { ProfileConnection } from "@integragents/gateway-core"
 import { capture } from "./observability.ts"
 import { asCallerFailure, asCallerFailureOrQuestion } from "./operations.ts"
 import { readSkillFile } from "./skills.ts"
 import type { GatewayOperationServices } from "./operations.ts"
-
-/** A connection the profile reaches, and the alias its tools and resources go by. */
-export interface ProfileConnection {
-  readonly alias: Alias
-  readonly reference: ConnectionReference
-}
 
 /** A profile, and the person whose own connections it reaches; only shared ones when it acts for nobody. */
 export interface Reach {
@@ -79,25 +71,10 @@ export const heldAccounts = Effect.fnUntraced(function* ({ profile, subject }: R
   }))
 })
 
-/** The connections a profile has a tool on, but for those of a person who has not connected them. */
 export const profileConnections = Effect.fnUntraced(function* ({ profile, subject }: Reach) {
   const store = yield* GatewayStoreService
   const integrations = yield* Integrations
-  const held = yield* capture(store.listHeldConnections(profile.id))
-  const own =
-    held.some(isDelegationTemplate) && subject !== undefined
-      ? yield* capture(integrations.listConnections({ owner: userOwner(subject) }))
-      : []
-  return held.flatMap((entry): ReadonlyArray<ProfileConnection> => {
-    const connection = connectionFor(entry, subject)
-    if (connection === undefined) return []
-    const { integration, name } = connection
-    const connected =
-      !isDelegationTemplate(entry) || own.some((mine) => mine.integration === integration && mine.name === name)
-    return connected
-      ? [{ alias: aliasForConnection(entry), reference: { owner: connectionOwner(connection), integration, name } }]
-      : []
-  })
+  return yield* capture(listProfileConnections({ store, integrations, profileId: profile.id, subject }))
 })
 
 /**

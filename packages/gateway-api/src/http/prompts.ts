@@ -6,7 +6,7 @@ import type { InputAsked } from "@integragents/integrations"
 import { asCallerFailureOrQuestion } from "./operations.ts"
 import type { GatewayOperationServices } from "./operations.ts"
 import { gatewayUriOf, listedByEach } from "./resources.ts"
-import type { ProfileConnection } from "./resources.ts"
+import type { ProfileConnection } from "@integragents/gateway-core"
 
 /** Every prompt of the connections the profile reaches, named under its connection's alias as tools are. */
 export const listProfilePrompts = (

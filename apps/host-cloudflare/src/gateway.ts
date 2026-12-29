@@ -2,8 +2,14 @@ import * as Cloudflare from "@alchemy.run/cloudflare"
 import { SqliteClient } from "@effect/sql-sqlite-do"
 import { decodeBase64UrlField } from "@integragents/contracts"
 import { createGatewayService } from "@integragents/gateway-api"
-import { BlobStore, platformConnect } from "@integragents/integrations"
-import { createEncryption, deliverDueApprovalNotifications, runMaintenance } from "@integragents/gateway-core"
+import { BlobStore, Integrations, platformConnect } from "@integragents/integrations"
+import {
+  createEncryption,
+  deliverDueApprovalNotifications,
+  deliverDueEvents,
+  GatewayStoreService,
+  runMaintenance
+} from "@integragents/gateway-core"
 import { Effect, Layer, Schema } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
 
@@ -59,6 +65,10 @@ export class Gateway extends Cloudflare.DurableObject<Gateway>()(
               store: service.store,
               dashboardUrl: env.INTEGRATIONS_PUBLIC_URL
             })
+            yield* deliverDueEvents().pipe(
+              Effect.provideService(GatewayStoreService, service.store),
+              Effect.provideService(Integrations, service.integrations)
+            )
           }).pipe(
             Effect.withSpan("Maintenance.scheduled"),
             Effect.provide(Layer.merge(service.egress, service.telemetry)),

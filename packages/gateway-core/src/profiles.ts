@@ -1,5 +1,6 @@
 import type {
   CatalogStore,
+  ConnectionReference,
   HostIntegrationDefinition,
   IntegrationFailure,
   Integrations,
@@ -9,15 +10,22 @@ import type {
 import type { Tool, ToolSummary } from "@integragents/contracts"
 import { Effect } from "effect"
 import {
+  aliasForConnection,
+  connectionFor,
+  connectionOwner,
   connectionRefKey,
+  isDelegationTemplate,
   onlyAccount,
   profileConnectionRef,
   sameConnectionRef,
+  userOwner,
+  type Alias,
   type ConnectionName,
   type ConnectionOwner,
   type IntegrationSlug,
   type ProfileId,
   type ProfileToolInput,
+  type SubjectId,
   type TenantId
 } from "./domain.ts"
 import type { IdentityStore, ProfileStore, GatewayStoreError } from "./store/index.ts"
@@ -46,6 +54,38 @@ export const catalogProfileTools = Effect.fn("Profiles.catalogTools")(function* 
 ) {
   const summaries = yield* integrations.toolSummaries({ owner: "org", ...scope })
   return summaries.map(asProfileTool)
+})
+
+/** A connection the profile reaches, and the alias its tools and resources go by. */
+export interface ProfileConnection {
+  readonly alias: Alias
+  readonly reference: ConnectionReference
+}
+
+/** The connections a profile has a tool on, but for those of a person who has not connected them. */
+export const listProfileConnections = Effect.fnUntraced(function* (input: {
+  readonly store: Pick<ProfileStore, "listHeldConnections">
+  readonly integrations: Pick<Integrations["Service"], "listConnections">
+  readonly profileId: ProfileId
+  /** The person whose own connections it reaches; only shared ones when it acts for nobody. */
+  readonly subject: SubjectId | undefined
+}): Effect.fn.Return<ReadonlyArray<ProfileConnection>, GatewayStoreError | StorageError> {
+  const { integrations, subject } = input
+  const held = yield* input.store.listHeldConnections(input.profileId)
+  const own =
+    held.some(isDelegationTemplate) && subject !== undefined
+      ? yield* integrations.listConnections({ owner: userOwner(subject) })
+      : []
+  return held.flatMap((entry): ReadonlyArray<ProfileConnection> => {
+    const connection = connectionFor(entry, subject)
+    if (connection === undefined) return []
+    const { integration, name } = connection
+    const connected =
+      !isDelegationTemplate(entry) || own.some((mine) => mine.integration === integration && mine.name === name)
+    return connected
+      ? [{ alias: aliasForConnection(entry), reference: { owner: connectionOwner(connection), integration, name } }]
+      : []
+  })
 })
 
 /** Drops tools on org connections the catalog no longer holds. */

@@ -6,7 +6,7 @@ import { Integrations } from "@integragents/integrations"
 import { capture } from "./observability.ts"
 import { asCallerFailure } from "./operations.ts"
 import type { GatewayOperationServices } from "./operations.ts"
-import type { ProfileConnection } from "./resources.ts"
+import type { ProfileConnection } from "@integragents/gateway-core"
 
 const underAlias = (alias: Alias, eventType: EventType): ProfileEventType => ({
   alias,

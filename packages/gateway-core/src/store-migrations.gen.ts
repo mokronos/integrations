@@ -346,5 +346,14 @@ export const gatewayMigrations: ReadonlyArray<Migration> = [
       "CREATE TABLE `gateway_profile_declined_tool` (\n\t`profile_id` text NOT NULL,\n\t`owner` text NOT NULL,\n\t`subject` text,\n\t`integration` text NOT NULL,\n\t`connection_name` text NOT NULL,\n\t`tool` text NOT NULL,\n\tFOREIGN KEY (`profile_id`) REFERENCES `gateway_profile`(`id`) ON UPDATE no action ON DELETE cascade\n);",
       "CREATE UNIQUE INDEX `gateway_profile_declined_tool_route` ON `gateway_profile_declined_tool` (`profile_id`,`owner`,CASE WHEN subject IS NULL THEN '' ELSE subject END,`integration`,`connection_name`,`tool`);"
     ]
+  },
+  {
+    id: 34,
+    name: "0034_special_doctor_strange",
+    statements: [
+      "CREATE TABLE `gateway_event_webhook` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`profile_id` text NOT NULL,\n\t`api_key_id` text,\n\t`oauth_grant_id` text,\n\t`subject_id` text,\n\t`event` text NOT NULL,\n\t`owner` text NOT NULL,\n\t`integration` text NOT NULL,\n\t`connection_name` text NOT NULL,\n\t`upstream_event` text NOT NULL,\n\t`via` text NOT NULL,\n\t`arguments` text NOT NULL,\n\t`url` text NOT NULL,\n\t`secrets` text NOT NULL,\n\t`cursor` text,\n\t`pending` text NOT NULL,\n\t`attempts` integer DEFAULT 0 NOT NULL,\n\t`due_at` integer,\n\t`leased_until` integer DEFAULT 0 NOT NULL,\n\t`created_at` integer NOT NULL,\n\t`expires_at` integer NOT NULL,\n\tFOREIGN KEY (`profile_id`) REFERENCES `gateway_profile`(`id`) ON UPDATE no action ON DELETE cascade,\n\tFOREIGN KEY (`api_key_id`) REFERENCES `gateway_api_key`(`id`) ON UPDATE no action ON DELETE cascade,\n\tFOREIGN KEY (`oauth_grant_id`) REFERENCES `gateway_oauth_grant`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+      "CREATE INDEX `gateway_event_webhook_due` ON `gateway_event_webhook` (`due_at`);",
+      "CREATE INDEX `gateway_event_webhook_expiry` ON `gateway_event_webhook` (`expires_at`);"
+    ]
   }
 ]

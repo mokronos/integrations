@@ -1,4 +1,5 @@
 export { Integrations } from "./integrations.ts"
+export type { EventReceipt } from "./integrations/event-inbox.ts"
 export type { IntegrationFailure } from "./integrations/access.ts"
 export type { CreateConnectionOptions } from "./integrations/connection-methods.ts"
 export type { AddMcpOptions, AddOpenApiOptions } from "./integrations/integration-methods.ts"

@@ -56,7 +56,14 @@ import {
   refreshProfileTools,
   toolListPatience
 } from "@integragents/gateway-core"
-import type { ApiKey, EffectiveTool, GatewayStore, Interaction, OAuthActor } from "@integragents/gateway-core"
+import type {
+  ApiKey,
+  EffectiveTool,
+  EventWebhookPrincipal,
+  GatewayStore,
+  Interaction,
+  OAuthActor
+} from "@integragents/gateway-core"
 import { Cause, Context, Effect, Fiber, Layer, ManagedRuntime, Option, Result, Schema, Stream } from "effect"
 import { Headers, HttpTraceContext } from "effect/http"
 import type { HttpClient } from "effect/http"
@@ -74,7 +81,7 @@ import { isModern, relayedAnswers, relayedRound, requestStateOf, upstreamInputPr
 import { instructionsFor, shownAccounts } from "./mcp-instructions.ts"
 import { serveResources } from "./mcp-resources.ts"
 import { servePrompts } from "./mcp-prompts.ts"
-import { callerEvents } from "./mcp-events.ts"
+import { callerEvents, serveEventWebhooks } from "./mcp-events.ts"
 import type { CallerEvents } from "./mcp-events.ts"
 import { checkedByGateway, declaredBySource } from "./mcp-schemas.ts"
 import { profileSkills } from "./mcp-skills.ts"
@@ -410,6 +417,9 @@ const subjectOf = (principal: McpPrincipal): SubjectId | undefined =>
     ? (principal.credential.key.subjectId ?? undefined)
     : principal.credential.actor.subjectId
 
+const eventPrincipal = ({ credential }: McpPrincipal): EventWebhookPrincipal =>
+  credential.kind === "key" ? { kind: "key", id: credential.key.id } : { kind: "oauth", id: credential.actor.grantId }
+
 const callerFor = (principal: McpPrincipal, context: ServerContext): McpCaller => {
   const agent = agentOf(context)
   return {
@@ -462,8 +472,8 @@ interface Asked {
   readonly instructions: boolean
   /** The request comes from a host that renders MCP Apps. */
   readonly apps: boolean
-  /** Whether the server offers MCP Events, and whether the request is one of theirs. */
-  readonly events: "none" | "offered" | "used"
+  /** Whether the server offers MCP Events, and whether the request reads them, for which the SDK has to know them all. */
+  readonly events: "none" | "offered" | "read"
 }
 
 const Message = Schema.Struct({
@@ -500,20 +510,28 @@ const askedBy = async (request: Request): Promise<Asked> => {
     .catch(() => "")
   return Option.match(decodeMessage(body), {
     onNone: (): Asked => ({ tools: "all", instructions: true, apps: false, events: "none" }),
-    onSome: ({ method, params }): Asked => ({
-      tools:
-        method === "tools/list"
-          ? "all"
-          : method === "tools/call" && params?.name !== undefined
-            ? { called: params.name }
-            : "none",
-      instructions: method === "initialize" || method === "server/discover",
-      apps:
-        params?._meta?.[CLIENT_CAPABILITIES_META_KEY]?.extensions?.[mcpAppsExtension]?.mimeTypes.includes(
-          mcpAppMimeType
-        ) ?? false,
-      events: method.startsWith("events/") ? "used" : method === "server/discover" ? "offered" : "none"
-    })
+    onSome: ({ method, params }): Asked => {
+      const introduces = method === "initialize" || method === "server/discover"
+      return {
+        tools:
+          method === "tools/list"
+            ? "all"
+            : method === "tools/call" && params?.name !== undefined
+              ? { called: params.name }
+              : "none",
+        instructions: introduces,
+        apps:
+          params?._meta?.[CLIENT_CAPABILITIES_META_KEY]?.extensions?.[mcpAppsExtension]?.mimeTypes.includes(
+            mcpAppMimeType
+          ) ?? false,
+        events:
+          method === "events/poll" || method === "events/stream"
+            ? "read"
+            : introduces || method.startsWith("events/")
+              ? "offered"
+              : "none"
+      }
+    }
   })
 }
 
@@ -595,6 +613,9 @@ const metaFor = (tool: EffectiveTool, apps: boolean): Record<string, Json> | und
 const listedFor = (tool: EffectiveTool, apps: boolean): boolean =>
   apps || tool.ui?.visibility === undefined || tool.ui.visibility.includes("model")
 
+/** Where ChatGPT looks for MCP Events, as their first draft had it; the extension is declared beside it. */
+const draftEventsCapability = { events: {} }
+
 const serverFor = async (
   runtime: McpRuntime,
   request: Request | undefined,
@@ -612,12 +633,13 @@ const serverFor = async (
   )
   const run = protocolRun(runtime)
   const events = asked.events === "none" ? undefined : eventsOf(principal)
-  if (asked.events === "used") await events?.refresh()
+  if (asked.events === "read") await events?.refresh()
+  const capabilities = { tools: { listChanged: true }, extensions: { [tasksExtension]: {} } }
   const server = new McpServer(
     { name: "integrations-gateway", version: gatewayVersion },
     {
       ...whenPresent("instructions", instructions),
-      capabilities: { tools: { listChanged: true }, extensions: { [tasksExtension]: {} } },
+      capabilities: events === undefined ? capabilities : { ...capabilities, ...draftEventsCapability },
       extensions: [profileSkills(run, reach), ...(events === undefined ? [] : [events.extension])],
       requestState: {
         verify: async (state) => {
@@ -627,6 +649,12 @@ const serverFor = async (
       }
     }
   )
+  if (events !== undefined) {
+    serveEventWebhooks(server, (effect, context) => runtime.runPromise(effect, { signal: context.mcpReq.signal }), {
+      reach,
+      principal: eventPrincipal(principal)
+    })
+  }
   serveResources(server, run, reach)
   servePrompts(server, run, reach)
   serveTasks(server, run, (context) => callerFor(principal, context))
@@ -764,8 +792,7 @@ export const createMcpGatewayHandler = (options: McpGatewayOptions): McpGatewayH
   /** By credential, the longest unused first. */
   const eventCallers = new Map<string, CallerEvents>()
   const eventsOf = (principal: McpPrincipal): CallerEvents => {
-    const { credential } = principal
-    const id = credential.kind === "key" ? credential.key.id : credential.actor.grantId
+    const { id } = eventPrincipal(principal)
     const events =
       eventCallers.get(id) ??
       callerEvents(

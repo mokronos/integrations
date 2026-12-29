@@ -77,7 +77,8 @@ export const eventMethods = (access: ConnectionAccess) =>
 
     const pollEvents = Effect.fn("Integrations.pollEvents")(function* (
       reference: ConnectionReference,
-      poll: EventPoll
+      poll: EventPoll,
+      via?: "poll" | "webhook"
     ): Effect.fn.Return<EventPollResult, IntegrationFailure> {
       yield* Effect.annotateCurrentSpan({ "mcp.event.name": poll.name })
       const listed = yield* store.listEventTypes({
@@ -86,7 +87,7 @@ export const eventMethods = (access: ConnectionAccess) =>
         connection: reference.name
       })
       const delivery = listed.find(({ name }) => name === poll.name)?.delivery
-      return delivery !== undefined && !delivery.includes("poll") && delivery.includes("webhook")
+      return delivery?.includes("webhook") === true && (via === "webhook" || !delivery.includes("poll"))
         ? yield* inbox.poll(reference, poll)
         : yield* onConnection(reference, (server, credential) => mcp.pollEvents(server, credential, poll))
     })

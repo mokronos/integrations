@@ -115,8 +115,8 @@ const deliver = (host: Integrations["Service"], server: AlertServer, webhookId: 
     const subscription = server.subscribed.at(-1)
     if (subscription === undefined) return yield* Effect.die(new Error("nothing was subscribed"))
     const id = subscription.url.split("/").at(-1) ?? ""
-    const answer = yield* host.receiveEvents(id, signed(secret ?? subscription.secret, webhookId, body))
-    return answer.status
+    const { response } = yield* host.receiveEvents(id, signed(secret ?? subscription.secret, webhookId, body))
+    return response.status
   })
 
 const poll = (host: Integrations["Service"], cursor: string | null, maxEvents?: number) =>
@@ -165,7 +165,7 @@ describe("events that only come by webhook", () => {
         const unknown = yield* host.receiveEvents("no-such-subscription", signed("whsec_", "msg_1", {}))
 
         expect(forged).toBe(401)
-        expect(unknown.status).toBe(404)
+        expect(unknown.response.status).toBe(404)
         expect((yield* poll(host, start.cursor)).events).toEqual([])
       })
     )

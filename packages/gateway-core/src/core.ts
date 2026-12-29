@@ -6,6 +6,7 @@ import { eventDeliveriesPath, webCryptoLayer, whenPresent } from "@integragents/
 import { BlobStore, CatalogStore, integrationLayer, Integrations } from "@integragents/integrations"
 import type { Egress, HostTools, IntegrationServices, StorageError } from "@integragents/integrations"
 import { deliverDueApprovalNotifications } from "./approvals/webhooks.ts"
+import { deliverDueEvents } from "./event-webhooks/subscriptions.ts"
 import { applyToolsChange, includeConnectionTools, pruneProfileTools } from "./profiles.ts"
 import { ConnectionName, IntegrationSlug, userOwner } from "./domain.ts"
 import type { Encryption } from "./crypto.ts"
@@ -185,10 +186,16 @@ const maintenanceLayer = (
         maintenanceLoop(store, blobs, {
           ...whenPresent("executionLease", options.executionLease),
           afterSweep: Effect.suspend(() =>
-            Effect.andThen(
-              integrations.sweepEvents(),
-              deliverDueApprovalNotifications({ store, ...whenPresent("dashboardUrl", publicUrlOf?.()) })
-            )
+            integrations
+              .sweepEvents()
+              .pipe(
+                Effect.andThen(
+                  deliverDueApprovalNotifications({ store, ...whenPresent("dashboardUrl", publicUrlOf?.()) })
+                ),
+                Effect.andThen(deliverDueEvents()),
+                Effect.provideService(GatewayStoreService, store),
+                Effect.provideService(Integrations, integrations)
+              )
           )
         }).pipe(Effect.provide(webCryptoLayer))
       )

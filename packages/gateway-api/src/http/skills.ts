@@ -20,7 +20,7 @@ import { Integrations } from "@integragents/integrations"
 import { capture } from "./observability.ts"
 import { asCallerFailure, requireIntegration } from "./operations.ts"
 import type { GatewayOperationServices } from "./operations.ts"
-import type { ProfileConnection } from "./resources.ts"
+import type { ProfileConnection } from "@integragents/gateway-core"
 import { integrationsMcpSkill } from "./skills/integrations-mcp.ts"
 
 type SkillOperation<A> = Effect.Effect<A, IntegrationError, GatewayOperationServices>

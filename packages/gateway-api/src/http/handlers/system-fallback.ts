@@ -1,13 +1,14 @@
 import { gatewayProtocolVersion, gatewayVersion, MethodNotAllowed, NotFound } from "@integragents/contracts"
 import { errorResponse } from "../error-response.ts"
+import { deliverArrivedEvents } from "@integragents/gateway-core"
 import { Integrations } from "@integragents/integrations"
 import { Effect, Result } from "effect"
 import { HttpEffect, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
 import type { WebAssets } from "../../web-assets.ts"
 import { GatewayApi } from "../api.ts"
-import { capture } from "../observability.ts"
-import { ControlPlaneAssets } from "../services.ts"
+import { capture, undeclaredFailure } from "../observability.ts"
+import { BackgroundScope, ControlPlaneAssets } from "../services.ts"
 
 const withResponseHeader = (name: string, value: string) =>
   HttpEffect.appendPreResponseHandler((_request, response) =>
@@ -28,7 +29,14 @@ export const SystemLayer = HttpApiBuilder.group(GatewayApi, "system", (handlers)
         const integrations = yield* Integrations
         const request = yield* HttpServerRequest.HttpServerRequest
         const delivery = yield* HttpServerRequest.toWeb(request).pipe(Effect.orDie)
-        return HttpServerResponse.fromWeb(yield* capture(integrations.receiveEvents(params.subscription, delivery)))
+        const { response, arrived } = yield* capture(integrations.receiveEvents(params.subscription, delivery))
+        if (arrived !== undefined) {
+          yield* capture(deliverArrivedEvents(arrived)).pipe(
+            Effect.catchCause(undeclaredFailure),
+            Effect.forkIn(yield* BackgroundScope)
+          )
+        }
+        return HttpServerResponse.fromWeb(response)
       })
     )
 )

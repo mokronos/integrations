@@ -12,6 +12,8 @@ import { approvalStore } from "./approvals.ts"
 import type { ApprovalStore } from "./approvals.ts"
 import { auditStore } from "./audit.ts"
 import type { AuditStore } from "./audit.ts"
+import { eventWebhookStore } from "./event-webhooks.ts"
+import type { EventWebhookStore } from "./event-webhooks.ts"
 import { identityStore } from "./identity.ts"
 import type { IdentityStore } from "./identity.ts"
 import { invocationKeyStore } from "./invocation-keys.ts"
@@ -31,6 +33,7 @@ export type { ApprovalDecisionDeliveryJob, ApprovalDeliveryJob, ApprovalDelivery
 export type { ApprovalStore, CreateApprovalInput, DecidedApprovalQuery, SettledApproval } from "./approvals.ts"
 export type { AppSessionStore } from "./app-sessions.ts"
 export type { AuditQuery, AuditStore, RecordAuditInput } from "./audit.ts"
+export type { EventWebhook, EventWebhookPrincipal, EventWebhookStore } from "./event-webhooks.ts"
 export type {
   CreateSubjectInput,
   CreateTenantInput,
@@ -63,7 +66,8 @@ export interface GatewayStore
     InvocationKeyStore,
     AuditStore,
     ToolSnapshotStore,
-    AppSessionStore {}
+    AppSessionStore,
+    EventWebhookStore {}
 
 /**
  * The whole store as one service. Its parts stay private to this module, so
@@ -91,7 +95,8 @@ export class GatewayStoreService extends Context.Service<GatewayStoreService, Ga
           ...invocationKeyStore(db),
           ...auditStore(db),
           ...toolSnapshotStore(db),
-          ...appSessionStore(db)
+          ...appSessionStore(db),
+          ...eventWebhookStore(db)
         }
       })
     ).pipe(Layer.provide(StoreSql.layer(options)))

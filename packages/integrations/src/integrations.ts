@@ -46,6 +46,7 @@ import { toolLists } from "./integrations/tool-lists.ts"
 import { toolMethods } from "./integrations/tool-methods.ts"
 import { resourceMethods } from "./integrations/resource-methods.ts"
 import { eventMethods } from "./integrations/event-methods.ts"
+import type { EventReceipt } from "./integrations/event-inbox.ts"
 import type { ToolExecution, ToolTarget } from "./integrations/tool-methods.ts"
 
 export class Integrations extends Context.Service<
@@ -128,10 +129,14 @@ export class Integrations extends Context.Service<
     readonly listEventTypes: (filter?: ToolFilter) => Effect.Effect<ReadonlyArray<EventType>, StorageError>
     /** Whether `pollEvents` can read an event type its server delivers in these ways. */
     readonly pollableEvents: (delivery: ReadonlyArray<EventDeliveryMode>) => boolean
-    /** Asks the server; or, for events it only delivers to a webhook, what has arrived in the gateway's inbox. */
+    /**
+     * Asks the server; or, for events it only delivers to a webhook, what has arrived in the gateway's inbox. `via`
+     * decides for events it delivers either way, and a cursor is only good for the way it came.
+     */
     readonly pollEvents: (
       reference: ConnectionReference,
-      poll: EventPoll
+      poll: EventPoll,
+      via?: "poll" | "webhook"
     ) => Effect.Effect<EventPollResult, IntegrationFailure>
     readonly subscribeEvents: (
       reference: ConnectionReference,
@@ -142,7 +147,7 @@ export class Integrations extends Context.Service<
       unsubscribe: EventUnsubscribe
     ) => Effect.Effect<void, IntegrationFailure>
     /** Takes in what a server POSTs to `<eventDeliveriesUrl>/<id>`; the sender is checked by its signature. */
-    readonly receiveEvents: (id: string, request: Request) => Effect.Effect<Response, StorageError>
+    readonly receiveEvents: (id: string, request: Request) => Effect.Effect<EventReceipt, StorageError>
     /** Renews the inbox's webhook subscriptions, ends those nobody reads and drops old deliveries; run it every few minutes. */
     readonly sweepEvents: () => Effect.Effect<void, StorageError>
     readonly toolSummaries: (filter?: ToolFilter) => Effect.Effect<ReadonlyArray<ToolSummary>, StorageError>

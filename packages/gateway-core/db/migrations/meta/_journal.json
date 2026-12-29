@@ -239,6 +239,13 @@
       "when": 1798512642025,
       "tag": "0033_friendly_molten_man",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "6",
+      "when": 1798552820241,
+      "tag": "0034_special_doctor_strange",
+      "breakpoints": true
     }
   ]
 }
