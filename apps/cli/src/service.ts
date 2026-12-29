@@ -2,7 +2,7 @@ import { closeSync, openSync } from "node:fs"
 import { mkdir, readlink, rm, writeFile } from "node:fs/promises"
 import { homedir, userInfo } from "node:os"
 import path from "node:path"
-import { Data, Duration, Effect, Result, Schedule } from "effect"
+import { Data, Duration, Effect, Schedule, Stream } from "effect"
 import { HttpClient, HttpClientResponse } from "effect/http"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { CredentialIdentity } from "@integragents/contracts"
@@ -37,34 +37,27 @@ const outputLimit = 800
 const bounded = (details: string): string =>
   details.length <= outputLimit ? details : `${details.slice(0, outputLimit)}… (+${details.length - outputLimit} chars)`
 
+/** Runs a program to its end, with whatever it wrote to the pipes it was given. */
+const runToEnd = Effect.fn("Service.runToEnd")(function* (invocation: ChildProcess.Command) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+  const child = yield* spawner.spawn(invocation)
+  const output = yield* Stream.mkString(Stream.decodeText(child.all))
+  return { code: yield* child.exitCode, output }
+}, Effect.scoped)
+
 const command = Effect.fn("Service.command")(function* (
   program: string,
   arguments_: ReadonlyArray<string>,
   verbose: boolean
 ): Effect.fn.Return<void, ServiceError, ChildProcessSpawner.ChildProcessSpawner> {
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  const invocation = ChildProcess.make(program, arguments_, {
-    stdout: verbose ? "inherit" : "pipe",
-    stderr: verbose ? "inherit" : "pipe"
-  })
-  const outcome = yield* Effect.result(
-    verbose
-      ? Effect.map(spawner.exitCode(invocation), (code) => ({ code, output: "" }))
-      : Effect.map(
-          Effect.all([spawner.exitCode(invocation), spawner.string(invocation, { includeStderr: true })]),
-          ([code, output]) => ({ code, output })
-        )
-  )
-  if (Result.isFailure(outcome)) {
-    return yield* new ServiceError({
-      message: `${program} ${arguments_.join(" ")} could not be run: ${outcome.failure.message}`
-    })
-  }
-  if (outcome.success.code !== 0) {
-    const details = bounded(outcome.success.output.trim())
-    return yield* new ServiceError({
-      message: `${program} ${arguments_.join(" ")} failed${details.length === 0 ? "" : `:\n${details}`}`
-    })
+  const line = `${program} ${arguments_.join(" ")}`
+  const destination = verbose ? "inherit" : "pipe"
+  const { code, output } = yield* runToEnd(
+    ChildProcess.make(program, arguments_, { stdout: destination, stderr: destination })
+  ).pipe(Effect.mapError((cause) => new ServiceError({ message: `${line} could not be run: ${cause.message}` })))
+  if (code !== 0) {
+    const details = bounded(output.trim())
+    return yield* new ServiceError({ message: `${line} failed${details.length === 0 ? "" : `:\n${details}`}` })
   }
 })
 
@@ -119,28 +112,27 @@ export const installService = Effect.fn("Service.install")(function* (
     home,
     port: options.port ?? defaultGatewayPort
   }
+  if (process.platform !== "linux" && process.platform !== "darwin") return yield* unsupportedPlatform("install")
+  yield* stopService(verbose)
+  yield* stopGateway()
   const previousKey = yield* attempt(async () => {
     await mkdir(path.join(home, "logs"), { recursive: true })
     return await recordedKey(home)
   })
-  if (process.platform === "linux") {
-    yield* writeDefinition(systemdUnit(descriptor, serviceEnvironment(home, process.env)))
-    yield* command("systemctl", ["--user", "daemon-reload"], verbose)
-    yield* command("systemctl", ["--user", "enable", `${serviceLabel}.service`], verbose)
-    yield* command("systemctl", ["--user", "restart", `${serviceLabel}.service`], verbose)
-    // Lingering is what keeps the unit running after logout; a host that
-    // refuses it still has a working gateway for this session.
-    yield* Effect.ignore(command("loginctl", ["enable-linger", userInfo().username], verbose))
-    return yield* installedAndReady(descriptor, previousKey, `systemctl --user status ${serviceLabel}`)
-  }
+  const environment = serviceEnvironment(home, process.env)
   if (process.platform === "darwin") {
-    yield* writeDefinition(launchdPlist(descriptor, serviceEnvironment(home, process.env)))
-    // Booting out an agent that was never loaded is not a failure.
-    yield* Effect.ignore(command("launchctl", ["bootout", `${launchdTarget()}/${serviceLabel}`], verbose))
+    yield* writeDefinition(launchdPlist(descriptor, environment))
     yield* command("launchctl", ["bootstrap", launchdTarget(), serviceDefinition()], verbose)
     return yield* installedAndReady(descriptor, previousKey, `launchctl print ${launchdTarget()}/${serviceLabel}`)
   }
-  return yield* unsupportedPlatform("install")
+  yield* writeDefinition(systemdUnit(descriptor, environment))
+  yield* command("systemctl", ["--user", "daemon-reload"], verbose)
+  yield* command("systemctl", ["--user", "enable", `${serviceLabel}.service`], verbose)
+  yield* command("systemctl", ["--user", "restart", `${serviceLabel}.service`], verbose)
+  // Lingering is what keeps the unit running after logout; a host that
+  // refuses it still has a working gateway for this session.
+  yield* Effect.ignore(command("loginctl", ["enable-linger", userInfo().username], verbose))
+  return yield* installedAndReady(descriptor, previousKey, `systemctl --user status ${serviceLabel}`)
 })
 
 export const stopService = Effect.fn("Service.stop")(function* (
@@ -378,15 +370,10 @@ const capture = Effect.fn("Service.capture")(function* (
   program: string,
   arguments_: ReadonlyArray<string>
 ): Effect.fn.Return<string | undefined, never, ChildProcessSpawner.ChildProcessSpawner> {
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  const invocation = ChildProcess.make(program, arguments_, {
-    stdout: "pipe",
-    stderr: "ignore"
-  })
-  const outcome = yield* Effect.result(Effect.all([spawner.exitCode(invocation), spawner.string(invocation)]))
-  if (Result.isFailure(outcome)) return undefined
-  const [code, output] = outcome.success
-  return code === 0 ? output : undefined
+  return yield* runToEnd(ChildProcess.make(program, arguments_, { stdout: "pipe", stderr: "ignore" })).pipe(
+    Effect.map(({ code, output }) => (code === 0 ? output : undefined)),
+    Effect.orElseSucceed(() => undefined)
+  )
 })
 
 const processCommand = Effect.fn("Service.processCommand")(function* (

@@ -1,13 +1,15 @@
 import { describe, expect, it } from "@effect/vitest"
 import path from "node:path"
-import { gatewayConfigPath } from "@integragents/client"
+import { chmod, mkdir } from "node:fs/promises"
+import { gatewayConfigPath, readGatewayConfig } from "@integragents/client"
 import { CredentialIdentity, ProfileId, whenPresent } from "@integragents/contracts"
 import { Effect, FileSystem, Layer, Schema } from "effect"
 import * as BunServices from "@effect/platform-bun/BunServices"
 import { FetchHttpClient, HttpClient } from "effect/http"
+import { serviceLabel } from "../src/service-descriptors.ts"
 import { stopGateway } from "../src/service.ts"
 import { freePort, temporaryDirectory, testServices } from "./fixtures.ts"
-import { entryPoints } from "./stub-gateway.ts"
+import { entryPoints, runCli } from "./stub-gateway.ts"
 
 const services = Layer.mergeAll(testServices, FetchHttpClient.layer, BunServices.layer)
 
@@ -137,5 +139,62 @@ describe("stopGateway", () => {
 
       expect(yield* stopGateway()).toEqual({ pid: gateway.pid, url: gateway.url, forced: false })
     }).pipe(Effect.provide(services))
+  )
+})
+
+/** A `systemctl` that notes how it was called and starts the unit's program on `restart`; the real one is not on the PATH. */
+const fakeServiceManager = (home: string) =>
+  Effect.promise(async () => {
+    const programs = path.join(home, "bin")
+    const calls = path.join(home, "calls.log")
+    await mkdir(programs)
+    await Bun.write(
+      path.join(programs, "systemctl"),
+      `#!/bin/sh
+echo "$2" >> ${calls}
+if [ "$2" = restart ]; then
+  while read -r line; do
+    case "$line" in ExecStart=*) ${Bun.which("setsid")} \${line#ExecStart=} >${home}/unit.log 2>&1 & ;; esac
+  done < ${home}/.config/systemd/user/${serviceLabel}.service
+  until [ -s ${home}/unit.log ]; do ${Bun.which("sleep")} 0.05; done
+fi
+`
+    )
+    await Bun.write(path.join(programs, "loginctl"), "#!/bin/sh\n")
+    await chmod(path.join(programs, "systemctl"), 0o755)
+    await chmod(path.join(programs, "loginctl"), 0o755)
+    return { programs, calls: () => Bun.file(calls).text(), log: () => Bun.file(path.join(home, "unit.log")).text() }
+  })
+
+describe.runIf(process.platform === "linux")("ii install", () => {
+  it.live(
+    "takes over the port from the gateway this home already runs",
+    () =>
+      Effect.gen(function* () {
+        const home = yield* temporaryHome()
+        const manager = yield* fakeServiceManager(home)
+        const before = yield* servingGateway(home)
+        const port = new URL(before.url).port
+        yield* Effect.addFinalizer(() => Effect.ignore(stopGateway()))
+
+        const installed = yield* runCli("ii", ["install", "--port", port], before.url, {
+          home,
+          environment: { HOME: home, PATH: manager.programs }
+        })
+
+        const log = yield* Effect.promise(manager.log)
+        expect(installed.exitCode, `${installed.stderr}\n${log}`).toBe(0)
+        const config = yield* Effect.promise(() => readGatewayConfig(home))
+        expect(config?.url).toBe(before.url)
+        expect(config?.pid).not.toBe(before.pid)
+        const calls = yield* Effect.promise(manager.calls)
+        expect(
+          calls
+            .trim()
+            .split("\n")
+            .filter((call) => call === "restart")
+        ).toHaveLength(1)
+      }).pipe(Effect.provide(services)),
+    40_000
   )
 })
