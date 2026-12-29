@@ -322,7 +322,9 @@ export const connectService = Effect.fn("Gateway.connectService")(function* (
     concerns: ({ resource }) => resource === "integrations" || resource === "profiles",
     settled: (current) =>
       current.standing.kind === "allowed" ||
-      (current.standing.kind === "disconnected" && current.session?.state.status === "failed")
+      (current.standing.kind === "disconnected" &&
+        current.session !== undefined &&
+        sessionLink(current.session.state) === undefined)
   })
 
   const connected = Effect.gen(function* () {
@@ -357,7 +359,7 @@ export const connectService = Effect.fn("Gateway.connectService")(function* (
     ...whenPresent("url", url),
     next: [
       need,
-      ...(input.wait ? ["They have not finished yet."] : []),
+      ...(input.wait && session?.state.status !== "connected" ? ["They have not finished yet."] : []),
       url === undefined
         ? "They do that in the gateway's dashboard. Tell them, and end your turn."
         : "End your turn by giving them the link, which only they may open.",
