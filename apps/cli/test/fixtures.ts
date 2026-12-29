@@ -7,19 +7,14 @@ export const repoRoot = path.resolve(import.meta.dirname, "../../..")
 export const agentCli = path.join(repoRoot, "apps", "cli", "src", "agent.ts")
 export const operatorCli = path.join(repoRoot, "apps", "cli", "src", "main.ts")
 
-export const run = (
-  cli: string,
-  args: ReadonlyArray<string>,
-  environment: Readonly<Record<string, string | undefined>>
+/** Runs a program with Bun to its end. */
+export const spawned = (
+  command: ReadonlyArray<string>,
+  cwd: string,
+  env: Readonly<Record<string, string | undefined>>
 ) =>
   Effect.promise(async () => {
-    const subprocess = Bun.spawn({
-      cmd: [process.execPath, "run", cli, ...args],
-      cwd: repoRoot,
-      stdout: "pipe",
-      stderr: "pipe",
-      env: environment
-    })
+    const subprocess = Bun.spawn({ cmd: [process.execPath, ...command], cwd, stdout: "pipe", stderr: "pipe", env })
     const [exitCode, stdout, stderr] = await Promise.all([
       subprocess.exited,
       new Response(subprocess.stdout).text(),
@@ -27,3 +22,9 @@ export const run = (
     ])
     return { exitCode, stdout, stderr }
   })
+
+export const run = (
+  cli: string,
+  args: ReadonlyArray<string>,
+  environment: Readonly<Record<string, string | undefined>>
+) => spawned(["run", cli, ...args], repoRoot, environment)

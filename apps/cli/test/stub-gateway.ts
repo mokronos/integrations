@@ -1,6 +1,6 @@
 import path from "node:path"
 import { Effect } from "effect"
-import { temporaryDirectory } from "./fixtures.ts"
+import { spawned, temporaryDirectory } from "./fixtures.ts"
 
 const sources = path.resolve(import.meta.dirname, "../src")
 
@@ -35,28 +35,14 @@ export const runCli = Effect.fnUntraced(function* (
   options: { readonly home?: string; readonly environment?: Readonly<Record<string, string | undefined>> } = {}
 ) {
   const home = options.home ?? (yield* temporaryDirectory("integrations-cli-"))
-  const result = yield* Effect.promise(async () => {
-    const subprocess = Bun.spawn({
-      cmd: [process.execPath, ...entryPoints[entry], ...args],
-      cwd: home,
-      stdout: "pipe",
-      stderr: "pipe",
-      env: {
-        ...process.env,
-        INTEGRATIONS_HOME: home,
-        INTEGRATIONS_URL: url,
-        INTEGRATIONS_API_KEY: "igk_test",
-        INTEGRATIONS_ADMIN_API_KEY: "igk_test",
-        NO_COLOR: "1",
-        ...options.environment
-      }
-    })
-    const [exitCode, stdout, stderr] = await Promise.all([
-      subprocess.exited,
-      new Response(subprocess.stdout).text(),
-      new Response(subprocess.stderr).text()
-    ])
-    return { exitCode, stdout, stderr }
+  const result = yield* spawned([...entryPoints[entry], ...args], home, {
+    ...process.env,
+    INTEGRATIONS_HOME: home,
+    INTEGRATIONS_URL: url,
+    INTEGRATIONS_API_KEY: "igk_test",
+    INTEGRATIONS_ADMIN_API_KEY: "igk_test",
+    NO_COLOR: "1",
+    ...options.environment
   })
   return { ...result, home }
 })

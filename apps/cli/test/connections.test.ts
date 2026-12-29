@@ -1,10 +1,8 @@
-import path from "node:path"
 import { expect, layer } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Connection, ConnectionName, IntegrationSlug, NotFound } from "@integragents/contracts"
-import { temporaryDirectory, testServices } from "./fixtures.ts"
-
-const agentCli = path.resolve(import.meta.dirname, "../src/agent.ts")
+import { testServices } from "./fixtures.ts"
+import { runCli, stubGateway } from "./stub-gateway.ts"
 
 const connection = (integration: string): Connection => ({
   owner: "org",
@@ -38,22 +36,6 @@ const integrations = connections.map((entry) => ({
   tools: []
 }))
 
-/** A gateway whose connection to one service has to be authorized again. */
-const gateway = Effect.acquireRelease(
-  Effect.sync(() =>
-    Bun.serve({
-      port: 0,
-      fetch: ({ url }) =>
-        url.endsWith("/v1/integrations")
-          ? Response.json({ integrations })
-          : url.endsWith("/v1/connections")
-            ? Response.json({ connections, subject: null })
-            : new Response("", { status: 404 })
-    })
-  ),
-  (server) => Effect.promise(() => server.stop(true))
-)
-
 const Listed = Schema.fromJsonString(
   Schema.Struct({
     integrations: Schema.optional(Schema.Array(Schema.Json)),
@@ -63,19 +45,14 @@ const Listed = Schema.fromJsonString(
 
 layer(testServices)("a connection that needs authorizing again", (it) => {
   const list = Effect.fn("list")(function* (command: string) {
-    const server = yield* gateway
-    const home = yield* temporaryDirectory("integrations-connections-")
-    const child = Bun.spawn([process.execPath, agentCli, command], {
-      env: {
-        PATH: process.env["PATH"],
-        INTEGRATIONS_HOME: home,
-        INTEGRATIONS_URL: server.url.origin,
-        INTEGRATIONS_API_KEY: "igk_test"
-      },
-      stdout: "pipe",
-      stderr: "inherit"
-    })
-    return yield* Schema.decodeUnknownEffect(Listed)(yield* Effect.promise(() => new Response(child.stdout).text()))
+    const url = yield* stubGateway((request) =>
+      request.url.endsWith("/v1/integrations")
+        ? Response.json({ integrations })
+        : request.url.endsWith("/v1/connections")
+          ? Response.json({ connections, subject: null })
+          : new Response("", { status: 404 })
+    )
+    return yield* Schema.decodeUnknownEffect(Listed)((yield* runCli("i", [command], url)).stdout)
   })
 
   it.effect("does not hide the others from the list of connections, and says why", () =>

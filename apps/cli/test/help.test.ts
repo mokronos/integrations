@@ -2,30 +2,14 @@ import { describe, expect, test } from "@effect/vitest"
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
+import { Effect } from "effect"
+import { agentCli, operatorCli, run } from "./fixtures.ts"
 
-const repoRoot = path.resolve(import.meta.dirname, "../../..")
-const agentCliPath = path.join(repoRoot, "apps", "cli", "src", "agent.ts")
-const operatorCliPath = path.join(repoRoot, "apps", "cli", "src", "main.ts")
-const testHome = mkdtempSync(path.join(tmpdir(), "integrations-help-"))
+const home = mkdtempSync(path.join(tmpdir(), "integrations-help-"))
+const environment = { ...process.env, INTEGRATIONS_HOME: home, NO_COLOR: "1" }
 
-const runCli = async (cliPath: string, args: ReadonlyArray<string>) => {
-  const subprocess = Bun.spawn({
-    cmd: [process.execPath, "run", cliPath, ...args],
-    cwd: repoRoot,
-    stdout: "pipe",
-    stderr: "pipe",
-    env: { ...process.env, INTEGRATIONS_HOME: testHome, NO_COLOR: "1" }
-  })
-  const [exitCode, stdout, stderr] = await Promise.all([
-    subprocess.exited,
-    new Response(subprocess.stdout).text(),
-    new Response(subprocess.stderr).text()
-  ])
-  return { exitCode, stdout, stderr }
-}
-
-const runAgent = (args: ReadonlyArray<string>) => runCli(agentCliPath, args)
-const runOperator = (args: ReadonlyArray<string>) => runCli(operatorCliPath, args)
+const runAgent = (args: ReadonlyArray<string>) => Effect.runPromise(run(agentCli, args, environment))
+const runOperator = (args: ReadonlyArray<string>) => Effect.runPromise(run(operatorCli, args, environment))
 const hasCommand = (help: string, command: string): boolean => {
   const subcommands = help.split("SUBCOMMANDS\n")[1] ?? ""
   return subcommands.split("\n").some((line) => {

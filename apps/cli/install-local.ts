@@ -1,18 +1,17 @@
 import { chmod, lstat, mkdir, readlink, rm, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import path from "node:path"
-import { Schema } from "effect"
 
-const Installable = Schema.Struct({
-  name: Schema.Literals(["i", "ii"]),
-  entry: Schema.String,
+interface Installable {
+  readonly name: "i" | "ii"
+  readonly entry: string
   /** Where the entry is compiled to; one that runs from its sources has none. */
-  compiled: Schema.optional(Schema.String)
-})
-type Installable = typeof Installable.Type
+  readonly compiled?: string
+}
 
-const InstallOptions = Schema.Struct({ directory: Schema.String })
-export type InstallOptions = typeof InstallOptions.Type
+interface InstallOptions {
+  readonly directory: string
+}
 
 const packageDirectory = import.meta.dirname
 export const repositoryDirectory = path.resolve(packageDirectory, "../..")
