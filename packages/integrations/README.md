@@ -74,19 +74,14 @@ the same path its tool calls take:
 | `subscribeEvents(connection, { name, arguments, url, secret, cursor, ttlMs? })` | One `events/subscribe` (webhook). Call it again with the same name, arguments and URL before `refreshBefore` to keep it; `ttlMs: null` asks for no expiry                                     |
 | `unsubscribeEvents(connection, { name, arguments, url })`                       | One `events/unsubscribe`                                                                                                                                                                      |
 
-The host makes a secret per subscription with `generateWebhookSecret` and, in
-its own HTTP route, passes the raw body and headers of each POST to
-`receiveWebhook(request, { secrets, subscriptionId? })`. It verifies the
-Standard Webhooks signature over the raw bytes in constant time under one of
-the secrets, refuses a timestamp more than five minutes from now, and decodes
-the body as an `event`, a `gap` (store the cursor, treat as truncated), a
-`terminated` (the subscription is gone) or a `verification`, whose challenge
-it answers itself in `answer`. A refusal is a `WebhookRejected` whose `status`
-the route answers with. Answer an event's 2xx only once it is stored: the
-server then stops retrying it.
+The host's own HTTP route receives the deliveries. The MCP SDK has both halves in
+`@modelcontextprotocol/client/ext/events`: `generateWebhookSecret` makes the
+secret of a subscription, and `verifyWebhookRequest` checks a delivery's
+signature and age. Answer an event's 2xx only once it is stored: the server
+then stops retrying it.
 
 A server's own refusal arrives as `EventsRefused`, whose `refusal`
 (`not_found`, `forbidden`, `invalid_params`, `unsupported`,
 `resource_exhausted`, `callback_endpoint`) says what to do next: list the
 event types again and resubscribe on `not_found` or `unsupported`, stop on
-`forbidden`. The gateway does not hold `push` (`events/stream`) streams.
+`forbidden`. Streams (`events/stream`) are not read from upstream servers.

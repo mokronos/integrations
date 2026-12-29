@@ -156,31 +156,3 @@ export const EventUnsubscribe = Schema.Struct({
   url: Schema.String
 })
 export type EventUnsubscribe = typeof EventUnsubscribe.Type
-
-/** The JSON-RPC error a `terminated` webhook envelope carries. */
-export const EventTermination = Schema.Struct({
-  code: Schema.Number,
-  message: Schema.String,
-  data: Schema.optional(Schema.Json)
-})
-export type EventTermination = typeof EventTermination.Type
-
-/** What a verified webhook POST said, after the receiver answered any challenge itself. */
-export const WebhookDelivery = Schema.Union([
-  Schema.TaggedStruct("event", { subscriptionId: Schema.String, webhookId: Schema.String, event: EventOccurrence }),
-  /** Events were skipped; persist `cursor` and treat it as a truncation. */
-  Schema.TaggedStruct("gap", { subscriptionId: Schema.String, webhookId: Schema.String, cursor: EventCursor }),
-  /** The subscription no longer exists on the server. */
-  Schema.TaggedStruct("terminated", {
-    subscriptionId: Schema.String,
-    webhookId: Schema.String,
-    error: EventTermination
-  }),
-  /** The server checking the endpoint wants deliveries; answered in the HTTP response, never forwarded. */
-  Schema.TaggedStruct("verification", {
-    subscriptionId: Schema.String,
-    webhookId: Schema.String,
-    challenge: Schema.String
-  })
-])
-export type WebhookDelivery = typeof WebhookDelivery.Type

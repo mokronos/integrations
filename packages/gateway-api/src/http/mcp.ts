@@ -74,6 +74,9 @@ import { isModern, relayedAnswers, relayedRound, requestStateOf, upstreamInputPr
 import { instructionsFor, shownAccounts } from "./mcp-instructions.ts"
 import { serveResources } from "./mcp-resources.ts"
 import { servePrompts } from "./mcp-prompts.ts"
+import { callerEvents } from "./mcp-events.ts"
+import type { CallerEvents } from "./mcp-events.ts"
+import { checkedByGateway, declaredBySource } from "./mcp-schemas.ts"
 import { profileSkills } from "./mcp-skills.ts"
 import { serveTasks, taskOf, tasksExtension } from "./mcp-tasks.ts"
 import type { ResourceRun } from "./mcp-resources.ts"
@@ -109,39 +112,6 @@ const errorResponse = (error: GatewayError, challenge: string) =>
     status: presentError(error).status,
     headers: { "www-authenticate": challenge }
   })
-
-const decodeArguments = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Json))
-
-/**
- * Advertises `schema` and leaves checking the arguments against it to the
- * gateway, which reports every failing path rather than the SDK's one line.
- */
-const checkedByGateway = (schema: Record<string, Json>): StandardSchemaWithJSON<Record<string, Json>> => ({
-  "~standard": {
-    version: 1,
-    vendor: "integrations-gateway",
-    jsonSchema: { input: () => schema, output: () => schema },
-    validate: (value) =>
-      Option.match(decodeArguments(value ?? {}), {
-        onNone: () => ({ issues: [{ message: "Tool arguments must be a JSON object" }] }),
-        onSome: (decoded) => ({ value: decoded })
-      })
-  }
-})
-
-/**
- * The tool's own output schema, advertised as its source declared it. The
- * gateway passes the upstream's structured content on unchanged, so whether it
- * fits is the upstream's promise, not something to fail the call over here.
- */
-const declaredBySource = (schema: Record<string, Json>): StandardSchemaWithJSON<Json> => ({
-  "~standard": {
-    version: 1,
-    vendor: "integrations-gateway",
-    jsonSchema: { input: () => schema, output: () => schema },
-    validate: (value) => ({ value: asJson(value ?? null) })
-  }
-})
 
 /** One Stripe tool's output schema can pass a megabyte, which every client would load with its tool list. */
 const longestOutputSchema = 64 * 1024
@@ -492,6 +462,8 @@ interface Asked {
   readonly instructions: boolean
   /** The request comes from a host that renders MCP Apps. */
   readonly apps: boolean
+  /** Whether the server offers MCP Events, and whether the request is one of theirs. */
+  readonly events: "none" | "offered" | "used"
 }
 
 const Message = Schema.Struct({
@@ -527,7 +499,7 @@ const askedBy = async (request: Request): Promise<Asked> => {
     .text()
     .catch(() => "")
   return Option.match(decodeMessage(body), {
-    onNone: (): Asked => ({ tools: "all", instructions: true, apps: false }),
+    onNone: (): Asked => ({ tools: "all", instructions: true, apps: false, events: "none" }),
     onSome: ({ method, params }): Asked => ({
       tools:
         method === "tools/list"
@@ -539,7 +511,8 @@ const askedBy = async (request: Request): Promise<Asked> => {
       apps:
         params?._meta?.[CLIENT_CAPABILITIES_META_KEY]?.extensions?.[mcpAppsExtension]?.mimeTypes.includes(
           mcpAppMimeType
-        ) ?? false
+        ) ?? false,
+      events: method.startsWith("events/") ? "used" : method === "server/discover" ? "offered" : "none"
     })
   })
 }
@@ -626,7 +599,8 @@ const serverFor = async (
   runtime: McpRuntime,
   request: Request | undefined,
   principal: McpPrincipal,
-  asked: Asked
+  asked: Asked,
+  eventsOf: (principal: McpPrincipal) => CallerEvents
 ): Promise<McpServer> => {
   const profile = principal.profile
   const reach: Reach = { profile, subject: subjectOf(principal) }
@@ -637,12 +611,14 @@ const serverFor = async (
     ]).pipe(Effect.withSpan("Mcp.listTools", { attributes: { "profile.id": profile.id }, ...spanOptionsFor(request) }))
   )
   const run = protocolRun(runtime)
+  const events = asked.events === "none" ? undefined : eventsOf(principal)
+  if (asked.events === "used") await events?.refresh()
   const server = new McpServer(
     { name: "integrations-gateway", version: gatewayVersion },
     {
       ...whenPresent("instructions", instructions),
       capabilities: { tools: { listChanged: true }, extensions: { [tasksExtension]: {} } },
-      extensions: [profileSkills(run, reach)],
+      extensions: [profileSkills(run, reach), ...(events === undefined ? [] : [events.extension])],
       requestState: {
         verify: async (state) => {
           if (!(await runtime.runPromise(isProfileRound(profile.id, state))))
@@ -744,6 +720,9 @@ const readableBy = (origin: string, response: Response): Response => {
   return new Response(response.body, { status: response.status, headers })
 }
 
+/** How many credentials keep their place in what they poll; one beyond them starts over with its cursor. */
+const mostEventCallers = 1_000
+
 export const createMcpGatewayHandler = (options: McpGatewayOptions): McpGatewayHandle => {
   const runtime: McpRuntime = ManagedRuntime.make(
     Layer.mergeAll(
@@ -771,10 +750,41 @@ export const createMcpGatewayHandler = (options: McpGatewayOptions): McpGatewayH
       ? ({ profile: apiKey.profile, credential: { kind: "key", key: apiKey.key } } satisfies McpPrincipal)
       : apiKey
   }
+  /** Whether what a request was let in with still stands. An access token runs out under an open stream; its grant does not. */
+  const stillStands = ({ profile, credential }: McpPrincipal) =>
+    capture(
+      credential.kind === "key"
+        ? Effect.map(options.store.findApiKeyByHash(credential.key.hash), (found) =>
+            found === undefined ? false : found.key.revokedAt === null && found.profile.revokedAt === null
+          )
+        : Effect.map(options.store.listOAuthGrants(profile.tenantId), (grants) =>
+            grants.some(({ id, revokedAt }) => id === credential.actor.grantId && revokedAt === null)
+          )
+    )
+  /** By credential, the longest unused first. */
+  const eventCallers = new Map<string, CallerEvents>()
+  const eventsOf = (principal: McpPrincipal): CallerEvents => {
+    const { credential } = principal
+    const id = credential.kind === "key" ? credential.key.id : credential.actor.grantId
+    const events =
+      eventCallers.get(id) ??
+      callerEvents(
+        (effect, signal) => runtime.runPromise(effect, whenPresent("signal", signal)),
+        { profile: principal.profile, subject: subjectOf(principal) },
+        stillStands(principal)
+      )
+    eventCallers.delete(id)
+    eventCallers.set(id, events)
+    for (const oldest of eventCallers.keys()) {
+      if (eventCallers.size <= mostEventCallers) break
+      eventCallers.delete(oldest)
+    }
+    return events
+  }
   const factory = async ({ authInfo, requestInfo }: McpRequestContext) => {
     const authenticated = authInfo === undefined ? undefined : authenticatedAs.get(authInfo)
     if (authenticated === undefined) throw new Error("Authenticated MCP request has no identity")
-    return serverFor(runtime, requestInfo, authenticated.principal, authenticated.asked)
+    return serverFor(runtime, requestInfo, authenticated.principal, authenticated.asked, eventsOf)
   }
   /** Keyed by the identity, which the SDK hands on as it is; the request it may clone. */
   const authenticatedAs = new WeakMap<AuthInfo, { readonly principal: McpPrincipal; readonly asked: Asked }>()

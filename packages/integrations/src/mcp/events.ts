@@ -27,7 +27,7 @@ import type { Session, SessionFailure } from "./session.ts"
  * The client half of MCP Events (SEP-3415) over one session: `events/list`,
  * `events/poll`, `events/subscribe` and `events/unsubscribe`. The SDK knows
  * none of them, so each goes out as a custom request whose result is decoded
- * here. `events/stream` is left out: the gateway holds no push streams.
+ * here. `events/stream` is left out: upstream servers are polled.
  */
 
 const EventsCapability = Schema.Struct({
@@ -64,7 +64,6 @@ const decodeEventList = Schema.decodeUnknownEffect(WireEventList)
 export const wireMeta = { meta: "_meta" } as const
 
 const WireOccurrence = EventOccurrence.pipe(Schema.encodeKeys(wireMeta))
-export const decodeOccurrence = Schema.decodeUnknownOption(WireOccurrence)
 
 const WirePollResult = Schema.Struct({
   events: Schema.Array(WireOccurrence),

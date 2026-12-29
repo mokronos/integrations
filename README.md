@@ -467,6 +467,13 @@ them in full (v2.1.280 or later) in `~/.claude/settings.json`:
 { "env": { "CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH": "16384" } }
 ```
 
+**Events.** A server that declares the MCP Events extension
+(`io.modelcontextprotocol/events`) can tell a client what happened, such as a new
+message. The gateway offers these events to its own clients, named like tools
+and limited to the connections the profile reaches. A client polls for them or
+keeps a stream open; the gateway polls the server either way. It does not deliver
+to webhooks, and leaves out events a server does not let it poll for.
+
 **Connecting services.** A profile that holds `provision_connections` also gets
 `search_services` and `connect_service`. An agent that lacks a service finds it,
 asks to connect it, and its user signs in through the browser; the new tools
