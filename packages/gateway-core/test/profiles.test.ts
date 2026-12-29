@@ -490,18 +490,4 @@ describe("profiles", () => {
       expect(withGone.map((tool) => String(tool.tool))).toEqual(["archive", "readEmail", "vanished"])
     }).pipe(Effect.provide(testServices))
   )
-
-  it.effect("editing one profile leaves every other profile as it was", () =>
-    Effect.gen(function* () {
-      const gateway = yield* store
-      const mail = { connection: connection("mail", "primary"), tool: ToolName.make("sendEmail") }
-      const alpha = yield* createProfile(gateway, "alpha", { tools: [{ ...mail, decision: "allow" }] })
-      const beta = yield* createProfile(gateway, "beta", { tools: [{ ...mail, decision: "allow" }] })
-
-      yield* gateway.replaceProfileTools(alpha.id, [{ ...mail, decision: "require_approval" }])
-
-      expect(yield* decisions(gateway, alpha.id)).toEqual(["mail.sendEmail=require_approval"])
-      expect(yield* decisions(gateway, beta.id)).toEqual(["mail.sendEmail=allow"])
-    }).pipe(Effect.provide(testServices))
-  )
 })

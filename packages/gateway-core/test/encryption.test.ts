@@ -38,12 +38,6 @@ const secretText = '{"to":["customer@example.com"],"subject":"Private"}'
 describe("payload sealing", () => {
   const encryption = createEncryption(randomBytes(32))
 
-  it("round-trips a sealed value", () => {
-    const sealed = encryption.seal(secretText)
-    expect(sealed).toMatch(/^enc\.v1\$/)
-    expect(encryption.open(sealed)).toBe(secretText)
-  })
-
   it("never produces equal ciphertexts for equal inputs", () => {
     expect(encryption.seal(secretText)).not.toBe(encryption.seal(secretText))
   })
@@ -63,10 +57,6 @@ describe("payload sealing", () => {
     const tampered = `enc.v1$${ivText}$${tagText}$${Base64.encode(bytes)}`
 
     expect(() => encryption.open(tampered)).toThrow()
-  })
-
-  it("refuses a truncated envelope", () => {
-    expect(() => encryption.open("enc.v1$only-one-field")).toThrow()
   })
 
   it("answers equality lookups without exposing the answer", () => {

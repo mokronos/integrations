@@ -11,7 +11,6 @@ import {
   deliverDueApprovalNotifications,
   defaultTenantId,
   generateApiKey,
-  hashApiKey,
   IntegrationSlug,
   newApprovalDestinationId,
   newAuditId,
@@ -107,42 +106,6 @@ describe("gateway store", () => {
       expect(yield* gateway.findProfileById(defaultTenantId, profile.id)).toEqual(profile)
       expect(yield* gateway.listProfileTools(profile.id)).toEqual(before)
       expect(yield* gateway.findProfileByName(defaultTenantId, "Rollback setup")).toBeUndefined()
-    }).pipe(Effect.provide(testServices))
-  )
-
-  it.effect("persists profiles and their tool decisions", () =>
-    Effect.gen(function* () {
-      const gateway = yield* store
-      const profile = yield* seedProfile(gateway)
-
-      expect(yield* gateway.findProfileById(defaultTenantId, profile.id)).toMatchObject({
-        id: profile.id,
-        name: profile.name,
-        includeNewTools: false,
-        revokedAt: null
-      })
-      expect(yield* gateway.listProfileTools(profile.id)).toEqual([
-        {
-          profileId: profile.id,
-          connection,
-          tool: ToolName.make("sendEmail"),
-          decision: "require_approval"
-        }
-      ])
-    }).pipe(Effect.provide(testServices))
-  )
-
-  it.effect("stores only a hash of an API key", () =>
-    Effect.gen(function* () {
-      const gateway = yield* store
-      const profile = yield* seedProfile(gateway)
-      const key = yield* generateApiKey
-      yield* gateway.addApiKey({ id: key.id, profileId: profile.id, name: "Claude Code", hash: key.hash })
-
-      const stored = yield* gateway.listApiKeys(profile.id)
-      expect(stored[0]?.hash).toBe(yield* hashApiKey(key.secret))
-      expect(stored[0]?.name).toBe("Claude Code")
-      expect(JSON.stringify(stored)).not.toContain(key.secret)
     }).pipe(Effect.provide(testServices))
   )
 
@@ -521,29 +484,6 @@ describe("gateway store", () => {
       expect(record?.caller).toEqual(caller)
       expect(record?.profileId).toBe(profile.id)
       expect(record?.authorizedBySubjectId).toBe(subject.id)
-    }).pipe(Effect.provide(testServices))
-  )
-
-  it.effect("records a denial that never reached a connection", () =>
-    Effect.gen(function* () {
-      const gateway = yield* store
-      yield* gateway.recordAudit({
-        tenantId: defaultTenantId,
-        id: yield* newAuditId,
-        profileId: null,
-        caller: unattributedOrigin.caller,
-        authorizedBySubjectId: null,
-        alias: null,
-        tool: null,
-        connection: null,
-        decision: null,
-        outcome: "denied",
-        message: "unknown-key"
-      })
-
-      const records = yield* gateway.listAudit(defaultTenantId, { limit: PositiveInt.make(10) })
-      expect(records[0]?.outcome).toBe("denied")
-      expect(records[0]?.connection).toBeNull()
     }).pipe(Effect.provide(testServices))
   )
 

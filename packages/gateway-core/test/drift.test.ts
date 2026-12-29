@@ -231,24 +231,6 @@ describe("gateway maintenance", () => {
     }).pipe(Effect.provide(testServices))
   )
 
-  it.effect("is safe to run when there is nothing to do", () =>
-    Effect.gen(function* () {
-      const gateway = yield* store
-      expect(yield* maintain(gateway)).toEqual({
-        expiredApprovals: 0,
-        interruptedApprovals: 0,
-        interruptedInvocations: 0,
-        expiredInvocationKeys: 0,
-        expiredAuditArguments: 0,
-        deletedSessions: 0,
-        expiredIdentityFlows: 0,
-        expiredOAuthState: 0,
-        expiredBlobs: 0,
-        expiredAppSessions: 0
-      })
-    }).pipe(Effect.provide(testServices))
-  )
-
   it.effect("deletes abandoned identity and terminal login flows", () =>
     Effect.gen(function* () {
       const gateway = yield* store

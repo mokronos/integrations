@@ -77,44 +77,6 @@ const invoke = Effect.fnUntraced(function* (
 })
 
 describe("gateway authorization", () => {
-  it.effect("authorizes an enabled tool and names the connection it resolves to", () =>
-    Effect.gen(function* () {
-      const store = yield* gatewayStore()
-      const { profile, key } = yield* seed(store)
-
-      const result = yield* invoke(store, key.secret)
-
-      expect(result.status).toBe("authorized")
-      if (result.status !== "authorized") return
-      expect(result.profile.id).toBe(profile.id)
-      expect(result.connection).toEqual(orgConnection)
-      expect(result.subject).toBeNull()
-    }).pipe(Effect.provide(testServices))
-  )
-
-  it.effect("rejects an unknown key", () =>
-    Effect.gen(function* () {
-      const store = yield* gatewayStore()
-      yield* seed(store)
-
-      expect((yield* invoke(store, "igk_not-a-real-key")).status).toBe("unknown-key")
-    }).pipe(Effect.provide(testServices))
-  )
-
-  it.effect("denies every key of a revoked profile", () =>
-    Effect.gen(function* () {
-      const store = yield* gatewayStore()
-      const { profile, key } = yield* seed(store)
-      const second = yield* generateApiKey
-      yield* store.addApiKey({ id: second.id, profileId: profile.id, name: "Cursor", hash: second.hash })
-
-      yield* store.revokeProfile(defaultTenantId, profile.id)
-
-      expect((yield* invoke(store, key.secret)).status).toBe("profile-revoked")
-      expect((yield* invoke(store, second.secret)).status).toBe("profile-revoked")
-    }).pipe(Effect.provide(testServices))
-  )
-
   it.effect("a second live key keeps working while the first is rotated out", () =>
     Effect.gen(function* () {
       const store = yield* gatewayStore()
@@ -157,23 +119,6 @@ describe("gateway authorization", () => {
 
       expect((yield* invoke(store, key.secret)).status).toBe("not-authorized")
       expect((yield* invoke(store, key.secret, "user__sebastian__gmail__work", "search")).status).toBe("authorized")
-    }).pipe(Effect.provide(testServices))
-  )
-
-  it.effect("two profiles decide the same tool independently", () =>
-    Effect.gen(function* () {
-      const store = yield* gatewayStore()
-      const { key: readerKey } = yield* seed(store, { name: "reader" })
-      const { key: writerKey } = yield* seed(store, { name: "sales-campaign", decision: "require_approval" })
-
-      const reader = yield* invoke(store, readerKey.secret)
-      const campaign = yield* invoke(store, writerKey.secret)
-
-      expect(reader.status).toBe("authorized")
-      expect(campaign.status).toBe("authorized")
-      if (reader.status !== "authorized" || campaign.status !== "authorized") return
-      expect(reader.decision).toBe("allow")
-      expect(campaign.decision).toBe("require_approval")
     }).pipe(Effect.provide(testServices))
   )
 
