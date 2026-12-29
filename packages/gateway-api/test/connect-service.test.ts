@@ -365,6 +365,23 @@ describe("an agent connecting a service", () => {
     }).pipe(Effect.provide(core))
   )
 
+  it.effect("asks for a new sign-in when the service rejects the first one as soon as its tools are read", () =>
+    Effect.gen(function* () {
+      const signIns = { ended: false }
+      const url = yield* service("oauth", signIns)
+      const { agent, handle, signIn } = yield* gateway()
+      const client = yield* mcpClient(handle, (yield* agent("coder")).secret)
+      const asked = decodeConnection(yield* mcpJson(client, "connect_service", { service: url }))
+      signIns.ended = true
+      yield* Effect.promise(() => signIn(asked.url ?? ""))
+
+      expect(yield* mcpJson(client, "connect_service", { service: url })).toMatchObject({
+        status: "waiting_for_user",
+        reason: expect.stringContaining("The provider rejected the access token")
+      })
+    }).pipe(Effect.provide(core))
+  )
+
   it.effect("tells the agent what to register when a service signs nobody in without an OAuth app", () =>
     Effect.gen(function* () {
       const { agent, handle } = yield* gateway()

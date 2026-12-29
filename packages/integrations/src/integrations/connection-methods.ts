@@ -51,7 +51,7 @@ export const connectionMethods = (access: ConnectionAccess, toolLists: ToolLists
     const oauth = yield* OAuthFlows
     const client = yield* HttpClient.HttpClient
     const refreshes = yield* FiberMap.make<string, void>()
-    const { requireIntegration, requireConnection, resolveCredential } = access
+    const { requireIntegration, requireConnection, resolveCredential, withCredential } = access
 
     const listMcpTools = Effect.fn("Integrations.listMcpTools")(function* (
       integration: IntegrationRecord,
@@ -134,10 +134,8 @@ export const connectionMethods = (access: ConnectionAccess, toolLists: ToolLists
     const refreshConnection = Effect.fn("Integrations.refreshConnection")(function* (reference: ConnectionReference) {
       const integration = yield* requireIntegration(reference.integration)
       const connection = yield* requireConnection(reference)
-      const captured = yield* captureConnection(
-        integration,
-        connection,
-        yield* resolveCredential(integration, connection)
+      const captured = yield* withCredential(integration, connection, (credential) =>
+        captureConnection(integration, connection, credential)
       )
       yield* captured.store
       return captured.tools.map(toTool)
