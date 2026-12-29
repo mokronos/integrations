@@ -458,6 +458,12 @@ export class OAuthFlows extends Context.Service<
         const claim = yield* randomUuid
         const claimed = yield* credentials.claim(key, claim, now)
         if (claimed._tag !== "Claimed") return claimed
+        const release = credentials.settleClaim(key, claim, Option.none())
+        const current = yield* readTokens(credentials, key).pipe(Effect.tapError(() => Effect.ignore(release)))
+        if (Option.getOrUndefined(current)?.refreshToken !== tokens.refreshToken) {
+          yield* release
+          return { _tag: "Replaced" } as const
+        }
         const refreshed = yield* Effect.result(
           protocol.refresh({
             server: serverOf(client.record),
@@ -467,7 +473,7 @@ export class OAuthFlows extends Context.Service<
           })
         )
         if (refreshed._tag === "Failure") {
-          yield* credentials.settleClaim(key, claim, Option.none())
+          if (!(yield* release)) return { _tag: "Replaced" } as const
           const error = refreshed.failure
           return yield* deadGrant(error) ? reconnect(grant, refusedRefresh(client.record, error)) : Effect.fail(error)
         }

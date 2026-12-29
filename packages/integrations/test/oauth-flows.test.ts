@@ -23,17 +23,22 @@ const slug = OAuthClientSlug.make("provider-client")
 const redirectUri = "https://gateway.test/v1/oauth/callback"
 const grant = { owner: "org" as const, integration, connection, clientOwner: "org" as const, client: slug }
 
-const services = OAuthFlows.layer.pipe(
-  Layer.provideMerge(CatalogStore.layer),
-  Layer.provideMerge(
-    Layer.mergeAll(
-      Database.layer,
-      CredentialStore.sqlLayer(createEncryption(new Uint8Array(32).fill(7))),
-      Egress.layer(defaultUrlPolicy, nativeConnect(defaultUrlPolicy))
-    )
-  ),
-  Layer.provide(temporarySqlLayer)
-)
+const credentialStore = CredentialStore.sqlLayer(createEncryption(new Uint8Array(32).fill(7)))
+
+const servicesWith = (credentials: typeof credentialStore) =>
+  OAuthFlows.layer.pipe(
+    Layer.provideMerge(CatalogStore.layer),
+    Layer.provideMerge(
+      Layer.mergeAll(
+        Database.layer,
+        credentials,
+        Egress.layer(defaultUrlPolicy, nativeConnect(defaultUrlPolicy))
+      )
+    ),
+    Layer.provide(temporarySqlLayer)
+  )
+
+const services = servicesWith(credentialStore)
 
 const withServer = <A, E>(
   options: FakeAuthorizationServerOptions,
@@ -424,6 +429,59 @@ describe("refresh", () => {
         )
         const values = new Set(tokens.map((token) => Option.getOrUndefined(token)?.value))
         expect({ refreshes: refreshes(fake), distinct: values.size }).toEqual({ refreshes: 1, distinct: 1 })
+      })
+    )
+  )
+
+  it.live("does not spend a refresh token that another refresh replaced since it was read", () => {
+    let beforeNextClaim: Effect.Effect<void> = Effect.void
+    const raced = Layer.effect(
+      CredentialStore,
+      Effect.map(CredentialStore, (store) => ({
+        ...store,
+        claim: (...claim: Parameters<typeof store.claim>) =>
+          Effect.suspend(() => {
+            const first = beforeNextClaim
+            beforeNextClaim = Effect.void
+            return Effect.andThen(first, store.claim(...claim))
+          })
+      }))
+    ).pipe(Layer.provide(credentialStore))
+    return Effect.gen(function* () {
+      const fake = yield* fakeAuthorizationServer({})
+      const oauth = yield* OAuthFlows
+      yield* connect(fake)
+      beforeNextClaim = oauth.accessToken(grant, { renew: true }).pipe(Effect.orDie, Effect.asVoid)
+      const late = yield* oauth.accessToken(grant, { renew: true })
+      const next = yield* oauth.accessToken(grant)
+      expect({ late: Option.getOrUndefined(late)?.value, refreshes: refreshes(fake) }).toEqual({
+        late: Option.getOrUndefined(next)?.value,
+        refreshes: 1
+      })
+    }).pipe(Effect.provide(servicesWith(raced)))
+  })
+
+  it.live("keeps a sign-in made while the provider was refusing the old one", () =>
+    withServer({ refreshDelayMs: 150 }, (fake) =>
+      Effect.gen(function* () {
+        const oauth = yield* OAuthFlows
+        yield* connect(fake)
+        fake.liveRefreshTokens.clear()
+        const calling = yield* Effect.forkChild(oauth.accessToken(grant, { renew: true }))
+        yield* Effect.sleep("5 millis").pipe(Effect.repeat({ until: () => refreshes(fake) === 1 }))
+        const { authorizationUrl } = yield* oauth.start({
+          owner: "org",
+          clientOwner: "org",
+          client: slug,
+          integration,
+          connection,
+          template: AuthTemplateSlug.make("oauth2"),
+          redirectUri,
+          scopes: []
+        })
+        yield* oauth.complete(callbackFor(new URL(authorizationUrl)))
+        const access = yield* Fiber.join(calling)
+        expect(access).toEqual(yield* oauth.accessToken(grant))
       })
     )
   )
