@@ -78,22 +78,24 @@ export const sealRound = Effect.fn("InputRounds.seal")(function* (
   return yield* store.sealState(encodeRoundState(state))
 })
 
-/** A round's state, when this gateway sealed it, it is still good, and it names exactly this call. */
+const openState = Effect.fnUntraced(function* (store: SealedStateStore, token: string, profileId: ProfileId) {
+  const state = Option.flatMap(yield* store.openState(token), decodeRoundState)
+  const now = yield* Clock.currentTimeMillis
+  return Option.filter(state, (opened) => opened.profileId === profileId && opened.expiresAt > now)
+})
+
+/** Whether this gateway sealed the state for this profile and it is still good, whichever call it belongs to. */
+export const isRoundState = (store: SealedStateStore, token: string, profileId: ProfileId): Effect.Effect<boolean> =>
+  Effect.map(openState(store, token, profileId), Option.isSome)
+
+/** A round's state, when it is still good and names exactly this call. */
 export const openRound = Effect.fn("InputRounds.open")(function* (
   store: SealedStateStore,
   token: string,
   call: RoundCall
 ): Effect.fn.Return<Option.Option<RoundState>, never, CryptoServices> {
-  const state = Option.flatMap(yield* store.openState(token), decodeRoundState)
-  if (Option.isNone(state)) return Option.none()
-  const now = yield* Clock.currentTimeMillis
+  const state = yield* openState(store, token, call.profileId)
+  if (Option.isNone(state)) return state
   const hash = yield* argumentsHash(call.arguments)
-  return Option.filter(
-    state,
-    (opened) =>
-      opened.profileId === call.profileId &&
-      opened.tool === call.tool &&
-      opened.argumentsHash === hash &&
-      opened.expiresAt > now
-  )
+  return Option.filter(state, (opened) => opened.tool === call.tool && opened.argumentsHash === hash)
 })

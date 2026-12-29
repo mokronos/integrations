@@ -41,13 +41,22 @@ import {
   whenPresent,
   whenPresentMap
 } from "@integragents/contracts"
-import type { ConnectionRef, InputRequests, Json, Profile, SubjectId, TenantId } from "@integragents/contracts"
+import type {
+  ConnectionRef,
+  InputRequests,
+  Json,
+  Profile,
+  ProfileId,
+  SubjectId,
+  TenantId
+} from "@integragents/contracts"
 import { Integrations, ProgressListener, unrelayableInputMessage } from "@integragents/integrations"
 import type { CallProgress, IntegrationServices } from "@integragents/integrations"
 import {
   authenticateKey,
   GatewayEvents,
   GatewayStoreService,
+  isRoundState,
   keyOrigin,
   listEffectiveTools,
   oauthOrigin,
@@ -561,6 +570,10 @@ const askedTools = Effect.fnUntraced(function* (reach: Reach, tools: Asked["tool
   const shown = new Set(shownAccounts(reach.profile, accounts).map(({ held }) => connectionRefKey(held)))
   return listed.filter(({ connection }) => shown.has(connectionRefKey(connection)))
 })
+const isProfileRound = Effect.fnUntraced(function* (profileId: ProfileId, state: string) {
+  return yield* isRoundState(yield* GatewayStoreService, state, profileId)
+})
+
 
 const profileInstructions = Effect.fnUntraced(function* (reach: Reach) {
   const integrations = yield* Integrations
@@ -614,7 +627,13 @@ const serverFor = async (
     {
       ...whenPresent("instructions", instructions),
       capabilities: { tools: { listChanged: true }, extensions: { [tasksExtension]: {} } },
-      extensions: [profileSkills(run, reach)]
+      extensions: [profileSkills(run, reach)],
+      requestState: {
+        verify: async (state) => {
+          if (!(await runtime.runPromise(isProfileRound(profile.id, state))))
+            throw new Error("not a round of this profile")
+        }
+      }
     }
   )
   serveResources(server, run, reach)

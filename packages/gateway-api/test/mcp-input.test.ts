@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer, Schema } from "effect"
 import type { Scope } from "effect"
 import { FetchHttpClient } from "effect/http"
-import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client"
+import { Client, ProtocolError, ProtocolErrorCode, StreamableHTTPClientTransport } from "@modelcontextprotocol/client"
 import { createMcpHandler, fromJsonSchema, inputRequired, inputResponse, McpServer } from "@modelcontextprotocol/server"
 import { whenPresent } from "@integragents/contracts"
 import { BlobStore, defaultUrlPolicy, Egress, integrationLayer, temporarySqlLayer } from "@integragents/integrations"
@@ -269,23 +269,22 @@ describe("relaying an upstream server's input requests", () => {
         )
         expect(Object.keys(round.inputRequests)).toEqual(["upstream/name"])
         const tampered = `${round.requestState.slice(0, -4)}AAAA`
-        const attempts = [
-          { arguments: { who: "w" }, requestState: tampered },
-          { arguments: { who: "someone else" }, requestState: round.requestState },
-          { arguments: { who: "w" }, requestState: "asked-for-w" }
-        ]
-        for (const attempt of attempts) {
-          const retry = {
-            name: tool,
-            arguments: attempt.arguments,
-            inputResponses: answer,
-            requestState: attempt.requestState
-          }
-          const refused = yield* Effect.promise(() => client.callTool(retry, { allowInputRequired: true }))
-          expect(refused.isError).toBe(true)
-          expect(mcpText(refused)).toContain("Invalid requestState: it does not belong to this call")
+        const retry = (who: string, requestState: string) => {
+          const request = { name: tool, arguments: { who }, inputResponses: answer, requestState }
+          return Effect.promise(() =>
+            client.callTool(request, { allowInputRequired: true }).then(
+              (result) => ({ code: undefined, text: mcpText(result) }),
+              (refusal) => ({ code: refusal instanceof ProtocolError ? refusal.code : undefined, text: "" })
+            )
+          )
         }
         expect(upstream.runs).toEqual([{ who: "w" }])
+        const invalidParams = { code: ProtocolErrorCode.InvalidParams, text: "" }
+        expect(yield* retry("w", tampered)).toEqual(invalidParams)
+        expect(yield* retry("w", "asked-for-w")).toEqual(invalidParams)
+        expect((yield* retry("someone else", round.requestState)).text).toContain(
+          "Invalid requestState: it does not belong to this call"
+        )
       })
     ).pipe(Effect.provide(testServices))
   )
