@@ -34,7 +34,23 @@ const mapObjects = <E, R>(
   )
 }
 
-const downloadDirectory = () => path.join(integrationsHome(), "downloads")
+/**
+ * Where each of `count` files goes, by its name: in the download directory, or
+ * where `out` says. `out` is the file to write, or a directory to write in
+ * when it is one or there are several files.
+ */
+export const destinations = Effect.fn("Cli.destinations")(function* (
+  out: string | undefined,
+  count: number
+): Effect.fn.Return<(name: string) => string, never, FileSystem.FileSystem> {
+  if (out === undefined) return (name) => path.join(integrationsHome(), "downloads", name)
+  const fs = yield* FileSystem.FileSystem
+  const directory = Effect.map(fs.stat(out), ({ type }) => type === "Directory")
+  const target = path.resolve(out)
+  return count > 1 || (yield* Effect.orElseSucceed(directory, () => false))
+    ? (name) => path.join(target, name)
+    : () => target
+})
 
 const lastSegment = (name: string): string => name.split(/[/\\]/).at(-1) ?? ""
 
@@ -68,31 +84,19 @@ type SavedFiles = Files & { readonly unsaved: ReadonlyArray<string> }
 
 /**
  * Downloads every file a call returned, in its result or beside it, and names
- * the path each went to. `out` is the file to write, or a directory to write
- * in when it is one or there are several files.
+ * the path each went to.
  */
 export const saveFiles = Effect.fn("Cli.saveFiles")(function* (
   client: GatewayTransport,
   { result, attachments }: Files,
   out: string | undefined
 ): Effect.fn.Return<SavedFiles, never, FileSystem.FileSystem> {
-  const fs = yield* FileSystem.FileSystem
   const count = handlesIn(result).length + attachments.filter((attachment) => "blob" in attachment).length
-  const intoDirectory =
-    out !== undefined &&
-    (count > 1 ||
-      (yield* fs.stat(out).pipe(
-        Effect.map(({ type }) => type === "Directory"),
-        Effect.orElseSucceed(() => false)
-      )))
-  const destinationFor = (handle: BlobHandle): string => {
-    if (out === undefined) return path.join(downloadDirectory(), fileName(handle))
-    return intoDirectory ? path.join(path.resolve(out), fileName(handle)) : path.resolve(out)
-  }
+  const destinationOf = yield* destinations(out, count)
 
   const unsaved: Array<string> = []
   const save = (handle: BlobHandle): Effect.Effect<string | undefined, never, FileSystem.FileSystem> =>
-    fetchBlob(client, handle, destinationFor(handle)).pipe(
+    fetchBlob(client, handle, destinationOf(fileName(handle))).pipe(
       Effect.catch((cause) =>
         Effect.sync(() => {
           unsaved.push(`${blobResourceUri(handle[blobHandleKey])}: ${thrownMessage(cause)}`)

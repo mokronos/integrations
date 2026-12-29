@@ -1,57 +1,44 @@
 import { AgentApi } from "@integragents/client"
 import { HttpApiClient } from "effect/http-api"
-import { mkdirSync, writeFileSync } from "node:fs"
 import path from "node:path"
-import { Effect, Option, Result } from "effect"
+import { Effect, FileSystem, Option } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { Base64 } from "effect/encoding"
 import { AppSessionId, whenPresent } from "@integragents/contracts"
 import type { ResourceContents } from "@integragents/contracts"
-import { integrationsHome } from "@integragents/contracts/gateway-config"
-import { cliError, thrownMessage } from "../connection.ts"
-import type { IntegrationsCliError } from "../connection.ts"
+import { destinations } from "../blobs.ts"
+import { cliError } from "../connection.ts"
 import { jsonOutput, writeStdoutLine } from "../output.ts"
 import { gatewayTask } from "../tasks.ts"
 import { verboseFlag } from "./listing.ts"
 
-/** A file name for bytes read from `uri`, kept inside the download directory. */
-const fileNameOf = (uri: string): string => {
-  const last =
-    uri
-      .split(/[/:]/)
-      .filter((part) => part.length > 0)
-      .pop() ?? "resource"
-  return decodeURIComponent(last).replace(/[^\w.-]+/g, "_")
-}
+/** A file name for bytes read from `uri`, kept inside the directory it is written in. */
+const fileNameOf = (uri: string): string =>
+  (uri.split(/[/:]/).findLast((part) => part.length > 0) ?? "resource").replace(/[^\w.-]+/g, "_")
 
 /** Bytes go to disk, where they can be opened, rather than into the agent's context as base64. */
-const written = (
-  contents: ResourceContents,
+const writeBinary = Effect.fn("Cli.writeBinary")(function* (
+  contents: ReadonlyArray<ResourceContents>,
   out: string | undefined
-): Effect.Effect<
-  ResourceContents | { readonly uri: string; readonly mimeType?: string; readonly path: string },
-  IntegrationsCliError
-> => {
-  if ("text" in contents) return Effect.succeed(contents)
-  const destination =
-    out === undefined ? path.join(integrationsHome(), "downloads", fileNameOf(contents.uri)) : path.resolve(out)
-  return Result.match(Base64.decode(contents.blob), {
-    onFailure: () => Effect.fail(cliError(`The gateway sent ${contents.uri} as something other than base64`)),
-    onSuccess: (bytes) =>
-      Effect.try({
-        try: () => {
-          mkdirSync(path.dirname(destination), { recursive: true })
-          writeFileSync(destination, bytes)
-          return {
-            uri: contents.uri,
-            ...whenPresent("mimeType", contents.mimeType),
-            path: destination
-          }
-        },
-        catch: (cause) => cliError(thrownMessage(cause))
-      })
-  })
-}
+) {
+  const fs = yield* FileSystem.FileSystem
+  const destinationOf = yield* destinations(out, contents.filter((entry) => "blob" in entry).length)
+  return yield* Effect.forEach(contents, (entry) =>
+    Effect.gen(function* () {
+      if ("text" in entry) return entry
+      const { uri, mimeType } = entry
+      const bytes = yield* Effect.fromResult(Base64.decode(entry.blob)).pipe(
+        Effect.mapError(() => cliError(`The gateway sent ${uri} as something other than base64`))
+      )
+      const destination = destinationOf(fileNameOf(uri))
+      yield* fs.makeDirectory(path.dirname(destination), { recursive: true }).pipe(
+        Effect.andThen(fs.writeFile(destination, bytes)),
+        Effect.mapError((cause) => cliError(cause.message))
+      )
+      return { uri, ...whenPresent("mimeType", mimeType), path: destination }
+    })
+  )
+})
 
 export const resourcesCommand = Command.make("resources", { verbose: verboseFlag() }, ({ verbose }) =>
   gatewayTask((client) =>
@@ -70,7 +57,10 @@ export const resourceCommand = Command.make(
   "resource",
   {
     uri: Argument.String("uri").pipe(Argument.withDescription("The gateway URI `resources` lists")),
-    out: Flag.String("out").pipe(Flag.optional, Flag.withDescription("Write binary contents to this path")),
+    out: Flag.String("out").pipe(
+      Flag.optional,
+      Flag.withDescription("Write binary contents to this path; several go in it as a directory")
+    ),
     verbose: verboseFlag()
   },
   ({ uri, out, verbose }) =>
@@ -80,7 +70,7 @@ export const resourceCommand = Command.make(
         (readResource) => readResource({ query: { uri } })
       )
     ).pipe(
-      Effect.flatMap(({ contents }) => Effect.forEach(contents, (entry) => written(entry, Option.getOrUndefined(out)))),
+      Effect.flatMap(({ contents }) => writeBinary(contents, Option.getOrUndefined(out))),
       Effect.flatMap((contents) => writeStdoutLine(jsonOutput({ contents }, verbose)))
     )
 ).pipe(Command.withDescription("Read one resource by its gateway URI; binary contents are written to disk"))

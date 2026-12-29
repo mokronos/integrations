@@ -11,7 +11,14 @@ import { exitCodes, ReportedFailure } from "../failure.ts"
 import type { GatewayTransport } from "@integragents/client"
 import { Effect, FileSystem, Option, Schema } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
-import { IdempotencyKey, InvocationOutcome, ToolName, whenPresent, whenTrue } from "@integragents/contracts"
+import {
+  IdempotencyKey,
+  InvocationOutcome,
+  PositiveInt,
+  ToolName,
+  whenPresent,
+  whenTrue
+} from "@integragents/contracts"
 import type { IntegrationsCliError } from "../connection.ts"
 import { attempt, cliError, thrownMessage } from "../connection.ts"
 import { jsonOutput, withNext, writeStdoutLine } from "../output.ts"
@@ -199,7 +206,8 @@ export const executeCommand = Command.make(
       )
     ),
     maxPages: Flag.Int("max-pages").pipe(
-      Flag.withDefault(50),
+      Flag.withSchema(PositiveInt),
+      Flag.withDefault(PositiveInt.make(50)),
       Flag.withDescription("With --pages: stop after this many (default: 50)")
     ),
     idempotencyKey: idempotencyKeyFlag(),

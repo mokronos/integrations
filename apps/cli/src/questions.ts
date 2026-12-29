@@ -43,7 +43,7 @@ const forgetExpired = Effect.gen(function* () {
 export const keepQuestion = Effect.fn("Questions.keep")(function* (question: OpenQuestion) {
   const id = QuestionId.make(randomBytes(4).toString("hex"))
   yield* attempt(() => mkdir(directory(), { recursive: true, mode: 0o700 }))
-  yield* forgetExpired
+  yield* Effect.ignore(forgetExpired)
   yield* attempt(() => Bun.write(fileOf(id), encodeQuestion(question), { mode: 0o600 }))
   return id
 })

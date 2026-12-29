@@ -93,7 +93,7 @@ export const connectCommand = (runGateway: GatewayTask) =>
             (method) => method.kind === "oauth" && (template === undefined || method.template === template)
           )
 
-          if (oauthMethod !== undefined && credentialsOffered && template === undefined) {
+          if (oauthMethod !== undefined && credentialsOffered) {
             const alternatives = methods.filter((method) => method.kind !== "oauth")
             return yield* new InvalidInput({
               field: alternatives.length === 0 ? "--credential-env" : "--template",
@@ -169,7 +169,7 @@ export const connectCommand = (runGateway: GatewayTask) =>
             )
             if (settled !== undefined) return settled
             return yield* cliError(
-              state.status === "needs-client"
+              announced === undefined && state.status === "needs-client"
                 ? `No OAuth client was registered at ${state.setupUrl} within ${budget} seconds`
                 : `OAuth authorization timed out after ${budget} seconds`
             )

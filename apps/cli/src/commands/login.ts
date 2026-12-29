@@ -4,7 +4,7 @@ import { DateTime, Duration, Effect, Option } from "effect"
 import { Command, Flag } from "effect/cli"
 import { forgetAgentLogin, loginToGateway, savedLoginIdentity, savedLoginUrl } from "../agent-credentials.ts"
 import { gatewayTask } from "../tasks.ts"
-import { resolveGatewayUrl } from "../connection.ts"
+import { cliError, resolveGatewayUrl } from "../connection.ts"
 import { jsonOutput, writeStdoutLine } from "../output.ts"
 
 const pendingOutput = (pending: {
@@ -40,6 +40,9 @@ export const agentLoginCommand = Command.make(
   ({ url, wait }) =>
     Effect.gen(function* () {
       const gateway = Option.isSome(url) ? url.value : ((yield* savedLoginUrl) ?? (yield* resolveGatewayUrl()))
+      if (!URL.canParse(gateway)) {
+        return yield* cliError(`${gateway} is not a URL. Name the gateway as in https://integrations.example.com`)
+      }
       const current = yield* savedLoginIdentity(gateway)
       if (Option.isSome(current)) {
         return yield* writeStdoutLine(
@@ -60,8 +63,8 @@ export const agentLoginCommand = Command.make(
         onPending: (pending) => writeStdoutLine(pendingOutput(pending))
       })
       if (result.status === "pending") {
-        if (!wait) yield* writeStdoutLine(pendingOutput(result.pending))
-        return
+        if (wait) return yield* cliError("Nobody approved the login in time. Run `i login` again for another try.")
+        return yield* writeStdoutLine(pendingOutput(result.pending))
       }
       yield* writeStdoutLine(
         jsonOutput(

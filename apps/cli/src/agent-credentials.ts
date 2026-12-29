@@ -6,11 +6,11 @@ import path from "node:path"
 import * as oauth from "oauth4webapi"
 import { Clock, Duration, Effect, Option, Schedule, Schema } from "effect"
 import type { HttpClient } from "effect/http"
-import type { ClientConnection, GatewayTransport } from "@integragents/client"
-import { GatewayUnavailable, whenPresent } from "@integragents/contracts"
+import type { GatewayTransport } from "@integragents/client"
+import { GatewayUnavailable, optionalText, whenPresent } from "@integragents/contracts"
 import type { CredentialIdentity } from "@integragents/contracts"
 import { integrationsHome, readGatewayConfig } from "@integragents/contracts/gateway-config"
-import { attempt, cliError, IntegrationsCliError, thrownMessage } from "./connection.ts"
+import { attempt, cliError, configuredGatewayUrl, IntegrationsCliError, thrownMessage } from "./connection.ts"
 
 /**
  * `i login`: the OAuth device authorization grant (RFC 8628) against the
@@ -206,10 +206,15 @@ const poll = (server: oauth.AuthorizationServer, issuer: URL, clientId: string, 
               status: "refused",
               reason: "The person denied this login."
             })
-          default:
+          case "expired_token":
             return Effect.succeed<Polled>({
               status: "refused",
               reason: "The login code expired before anyone approved it."
+            })
+          default:
+            return Effect.succeed<Polled>({
+              status: "refused",
+              reason: `The gateway refused this login: ${cause.error_description ?? cause.error}.`
             })
         }
       }
@@ -396,21 +401,32 @@ const loggedIn = Effect.fn("AgentLogin.connection")(function* () {
   return { url: saved.url, apiKey: tokens.access }
 })
 
+const localGateway = Effect.promise(() => readGatewayConfig(integrationsHome()))
+
 /**
  * Which gateway `i` talks to, as whom: a key set in the environment, then
- * what `i login` left, then the local gateway's own key.
+ * what `i login` left, then the local gateway's own key. INTEGRATIONS_URL
+ * narrows all three to the gateway it names.
  */
 export const connectToGateway = Effect.fn("Cli.connectToGateway")(function* (): Effect.fn.Return<
   GatewayTransport,
   IntegrationsCliError | GatewayUnavailable,
   HttpClient.HttpClient
 > {
-  const url = process.env["INTEGRATIONS_URL"]
-  const apiKey = process.env["INTEGRATIONS_API_KEY"]
-  const configured: ClientConnection | undefined =
-    url !== undefined && url.length > 0 && apiKey !== undefined && apiKey.length > 0 ? { url, apiKey } : undefined
-  const connection =
-    configured ?? (yield* loggedIn()) ?? (yield* Effect.promise(() => readGatewayConfig(integrationsHome())))
+  const configured = yield* configuredGatewayUrl
+  if (Option.isSome(configured)) {
+    const url = configured.value
+    const apiKey = yield* Effect.orDie(optionalText("INTEGRATIONS_API_KEY"))
+    if (Option.isSome(apiKey)) return yield* gatewayTransport({ url, apiKey: apiKey.value })
+    const login = (yield* readLogin())?.url === url ? yield* loggedIn() : undefined
+    const local = yield* localGateway
+    const saved = login ?? (local?.url === url ? local : undefined)
+    if (saved !== undefined) return yield* gatewayTransport(saved)
+    return yield* cliError(
+      `INTEGRATIONS_URL names ${url}, which \`i\` holds no credential for. Run \`i login --url ${url}\`, or set INTEGRATIONS_API_KEY.`
+    )
+  }
+  const connection = (yield* loggedIn()) ?? (yield* localGateway)
   if (connection === undefined) {
     return yield* cliError(
       "No integrations gateway configured. Run `i login --url <gateway>`, set INTEGRATIONS_URL and INTEGRATIONS_API_KEY, or start the local gateway with `ii serve`."

@@ -12,7 +12,14 @@ import {
   resolveOperatorConnection
 } from "@integragents/client"
 import type { GatewayTransport } from "@integragents/client"
-import { attempt, cliError, type IntegrationsCliError, openBrowser, resolveGatewayUrl } from "./connection.ts"
+import {
+  attempt,
+  cliError,
+  type IntegrationsCliError,
+  openBrowser,
+  resolveGatewayUrl,
+  selectedGatewayUrl
+} from "./connection.ts"
 import type { ChildProcessSpawner } from "effect/process"
 import { GatewayApi } from "@integragents/gateway-api/definition"
 import { GatewayError, UnexpectedResponse } from "@integragents/contracts"
@@ -159,10 +166,10 @@ export const connectToOperatorGateway = Effect.fn("Session.connectToOperatorGate
     }
     return yield* gatewayTransport(connection)
   }
-  const selectedUrl = yield* resolveGatewayUrl()
-  if (selectedUrl !== session.url) {
+  const selected = yield* selectedGatewayUrl()
+  if (Option.isSome(selected) && selected.value !== session.url) {
     return yield* cliError(
-      `The saved session belongs to ${session.url}, but the selected gateway is ${selectedUrl}. Run \`ii login\` again.`
+      `The saved session belongs to ${session.url}, but the selected gateway is ${selected.value}. Run \`ii login\` again.`
     )
   }
   return yield* gatewayTransport({ url: session.url, sessionToken: session.token })
@@ -173,9 +180,13 @@ export const logoutOperator = Effect.fn("Session.logout")(function* (): Effect.f
   IntegrationsCliError,
   HttpClient.HttpClient
 > {
-  const session = yield* readOperatorSession()
-  if (session === undefined) return
-  yield* gatewayCall("POST", `${session.url}/v1/auth/logout`, {
-    headers: { cookie: `integrations_session=${session.token}`, origin: session.url }
-  }).pipe(Effect.ignore, Effect.ensuring(Effect.orDie(clearOperatorSession())))
+  const session = yield* Effect.orElseSucceed(readOperatorSession(), () => undefined)
+  if (session !== undefined) {
+    yield* Effect.ignore(
+      gatewayCall("POST", `${session.url}/v1/auth/logout`, {
+        headers: { cookie: `integrations_session=${session.token}`, origin: session.url }
+      })
+    )
+  }
+  yield* clearOperatorSession()
 })

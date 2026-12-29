@@ -25,7 +25,7 @@ import {
 import { sharedSubcommands } from "./commands.ts"
 import { operatorGatewayTask } from "./control-plane.ts"
 import { authenticationSubcommands } from "./auth-commands.ts"
-import { openBrowser, thrownMessage } from "./connection.ts"
+import { openBrowser, resolveGatewayUrl, thrownMessage } from "./connection.ts"
 import { writeStdoutLine } from "./output.ts"
 import { serviceLabel } from "./service-descriptors.ts"
 import { installService, serviceProgram, startDetachedGateway, uninstall } from "./service.ts"
@@ -36,7 +36,7 @@ import { runCli } from "./run.ts"
 class ServeError extends Data.TaggedError("ServeError")<{ readonly message: string }> {}
 
 const loopbackWarning = (host: string): void => {
-  if (host !== "127.0.0.1") {
+  if (!["127.0.0.1", "::1", "localhost"].includes(host)) {
     console.error(
       "Warning: binding outside loopback exposes a credential that unlocks every connection. Terminate TLS in front of it."
     )
@@ -134,19 +134,14 @@ const dashboardCommand = Command.make(
   },
   ({ print }) =>
     Effect.gen(function* () {
-      const config = yield* Effect.promise(() => readGatewayConfig(integrationsHome()))
-      if (config === undefined) {
+      const url = yield* resolveGatewayUrl()
+      if (!(yield* answersHealth(url))) {
         return yield* new ServeError({
-          message: "No gateway found. Start one with `ii serve`, then try again."
+          message: `Nothing is answering at ${url}. Start the gateway with \`ii serve\`.`
         })
       }
-      if (!(yield* answersHealth(config.url))) {
-        return yield* new ServeError({
-          message: `Nothing is answering at ${config.url}. Start the gateway with \`ii serve\`.`
-        })
-      }
-      if (!print) yield* openBrowser(config.url)
-      yield* writeStdoutLine(print ? config.url : `Opening the control plane at ${config.url}`)
+      if (!print) yield* openBrowser(url)
+      yield* writeStdoutLine(print ? url : `Opening the control plane at ${url}`)
     })
 ).pipe(Command.withDescription("Open the gateway's control plane in a browser"))
 

@@ -16,18 +16,24 @@ export const thrownMessage = (thrown: unknown): string => (thrown instanceof Err
 export const attempt = <A>(work: () => Promise<A>): Effect.Effect<A, IntegrationsCliError> =>
   Effect.tryPromise({ try: work, catch: (cause) => cliError(thrownMessage(cause)) })
 
-const configuredUrl = optionalText("INTEGRATIONS_URL").pipe(
-  Config.map(Option.map((value) => value.replace(/\/+$/, "")))
+const withoutTrailingSlash = (url: string): string => url.replace(/\/+$/, "")
+
+/** The gateway INTEGRATIONS_URL names. */
+export const configuredGatewayUrl = Effect.orDie(
+  optionalText("INTEGRATIONS_URL").pipe(Config.map(Option.map(withoutTrailingSlash)))
 )
 
-export const resolveGatewayUrl = Effect.fn("Session.resolveGatewayUrl")(function* (): Effect.fn.Return<
-  string,
-  IntegrationsCliError
-> {
-  const explicit = yield* Effect.orDie(configuredUrl)
-  if (Option.isSome(explicit)) return explicit.value
-  const config = yield* attempt(() => readGatewayConfig(integrationsHome()))
-  if (config !== undefined) return config.url.replace(/\/+$/, "")
+/** The gateway INTEGRATIONS_URL names, or else the one running on this machine. */
+export const selectedGatewayUrl = Effect.fn("Session.selectedGatewayUrl")(function* () {
+  const configured = yield* configuredGatewayUrl
+  if (Option.isSome(configured)) return configured
+  const config = yield* Effect.promise(() => readGatewayConfig(integrationsHome()))
+  return Option.map(Option.fromUndefinedOr(config), ({ url }) => withoutTrailingSlash(url))
+})
+
+export const resolveGatewayUrl = Effect.fn("Session.resolveGatewayUrl")(function* () {
+  const selected = yield* selectedGatewayUrl()
+  if (Option.isSome(selected)) return selected.value
   return yield* cliError("No gateway found. Set INTEGRATIONS_URL, or start the local gateway with `ii serve`.")
 })
 
