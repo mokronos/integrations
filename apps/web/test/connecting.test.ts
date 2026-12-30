@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { createElement } from "react"
 import { Schema } from "effect"
-import { OAuthSessionState } from "@integragents/contracts"
+import { customHeadersTemplate, OAuthSessionState, type IntegrationOverview } from "@integragents/contracts"
 import { fireEvent, screen, waitFor } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 import { ConnectDialog } from "../src/components/integrations/connect-dialog.tsx"
@@ -28,7 +28,7 @@ const session = (state: typeof OAuthSessionState.Encoded) =>
   Response.json({ id: "oauth_1", integration: "github", connection: "private", state }, { status: 201 })
 
 const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
-const authorize = () => fireEvent.click(screen.getByRole("button", { name: "Authorize with provider" }))
+const authorize = () => fireEvent.click(screen.getByRole("button", { name: "Sign in with GitHub" }))
 
 describe("connecting with OAuth", () => {
   it("lets a person correct the client they typed when the provider needs one of its own and refuses it", async () => {
@@ -82,6 +82,48 @@ describe("connecting with OAuth", () => {
     authorize()
     await screen.findByText("Refused")
     expect(started).toEqual([{ template: "second" }])
+  })
+})
+
+describe("choosing how to connect", () => {
+  const bearer = {
+    id: "bearer",
+    label: "Bearer token",
+    kind: "header" as const,
+    template: "bearer",
+    placements: [{ carrier: "header" as const, name: "Authorization", prefix: "Bearer " }]
+  }
+  const headers = { id: "headers", label: "Custom headers", kind: "header" as const, template: customHeadersTemplate }
+  const open = (authMethods: IntegrationOverview["authMethods"]) => {
+    answerRequests({ "GET /v1/auth/me": () => Response.json(me) })
+    renderDashboard(createElement(ConnectDialog, { integration: { ...integration, authMethods } }))
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }))
+  }
+  const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }))
+
+  it("asks for nothing but a sign-in where the server has one, and keeps keys a link away", () => {
+    open([oauthMethod("oauth2", true), bearer, headers])
+    screen.getByRole("button", { name: "Sign in with GitHub" })
+    expect(screen.queryByRole("radio")).toBeNull()
+    expect(screen.queryByLabelText("API key or access token")).toBeNull()
+    expect(screen.queryByRole("button", { name: "Advanced: custom headers" })).toBeNull()
+
+    press("Use an API key instead")
+    screen.getByLabelText("API key or access token")
+    expect(screen.queryByRole("button", { name: "Sign in with GitHub" })).toBeNull()
+
+    press("Advanced: custom headers")
+    screen.getByLabelText("Header 1 name")
+
+    press("Sign in instead")
+    screen.getByRole("button", { name: "Sign in with GitHub" })
+  })
+
+  it("goes straight to the key where the server has no sign-in", () => {
+    open([bearer, headers])
+    screen.getByLabelText("API key or access token")
+    screen.getByRole("button", { name: "Advanced: custom headers" })
+    expect(screen.queryByRole("button", { name: "Sign in instead" })).toBeNull()
   })
 })
 

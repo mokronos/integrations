@@ -11,7 +11,7 @@ import {
 import { Check, KeyRound, Plus, RotateCw, X } from "lucide-react"
 import { useEffect, useState } from "react"
 
-import { AuthMethodDetails } from "@/components/integrations/auth-method-details"
+import { AuthMethodDetails, Scopes } from "@/components/integrations/auth-method-details"
 import { ErrorNotice } from "@/components/error-notice"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -33,13 +33,13 @@ import { AwaitingAuthorization, OAuthClientFields } from "./oauth-flow"
 import { OAuthSetupPanel } from "./oauth-setup-panel"
 
 const needsClientMessage =
-  "This provider needs an OAuth application of its own. Fill in the client ID and secret above, then authorize again."
+  "This provider needs an OAuth application of its own. Fill in the client ID and secret above, then sign in again."
 
 const credentialLabel = (method: AuthMethod): string => {
   const placement = method.placements?.[0]
   if (method.kind === "apikey") return placement?.name ?? "API key"
   if (placement?.prefix.trim().toLowerCase() === "basic") return "Username and password, as username:password"
-  if (placement?.prefix.trim().toLowerCase() === "bearer") return "Bearer token"
+  if (placement?.prefix.trim().toLowerCase() === "bearer") return "API key or access token"
   return "Credential"
 }
 
@@ -63,6 +63,17 @@ interface HeaderEntry {
 const noHeaders: ReadonlyArray<HeaderEntry> = [{ name: "", value: "" }]
 
 const namesHeaders = (method: AuthMethod | undefined): boolean => method?.template === customHeadersTemplate
+
+type SignInWay = "account" | "key" | "headers"
+
+const wayOf = (method: AuthMethod): SignInWay =>
+  method.kind === "oauth" ? "account" : namesHeaders(method) ? "headers" : "key"
+
+const wayLinks: ReadonlyArray<{ readonly way: SignInWay; readonly label: string }> = [
+  { way: "account", label: "Sign in instead" },
+  { way: "key", label: "Use an API key instead" },
+  { way: "headers", label: "Advanced: custom headers" }
+]
 
 /** An account by its name, and whether everybody shares it. */
 export interface AccountChoice {
@@ -146,7 +157,7 @@ export function ReauthorizeDialog({
 export function ConnectFlow({
   integration,
   account,
-  description = "Choose one of the authentication options discovered from this endpoint.",
+  description = `Let your agents use ${integration.name}.`,
   onDone
 }: {
   readonly integration: IntegrationOverview
@@ -162,6 +173,14 @@ export function ConnectFlow({
   const name = account?.name ?? entered ?? (shared || hasPrivate ? "" : privateAccount)
   const [template, setTemplate] = useState(integration.authMethods[0]?.template)
   const method = integration.authMethods.find((candidate) => candidate.template === template)
+  const way = method === undefined ? undefined : wayOf(method)
+  const choices = integration.authMethods.filter((candidate) => wayOf(candidate) === way)
+  const otherWays = wayLinks.flatMap((link) => {
+    const first = integration.authMethods.find((candidate) => wayOf(candidate) === link.way)
+    return first === undefined || link.way === way || (way === "account" && link.way === "headers")
+      ? []
+      : [{ label: link.label, template: first.template }]
+  })
   const connection = name.trim()
 
   const invalidate = useInvalidate()
@@ -245,17 +264,19 @@ export function ConnectFlow({
             </div>
           )}
 
-          <div className="space-y-2" role="radiogroup" aria-label="Authentication method">
-            <Label>Authentication method</Label>
-            {integration.authMethods.map((candidate) => (
-              <AuthMethodDetails
-                key={candidate.id}
-                method={candidate}
-                selected={candidate.template === template}
-                onSelect={oauth.waiting ? undefined : selectMethod}
-              />
-            ))}
-          </div>
+          {choices.length > 1 ? (
+            <div className="space-y-2" role="radiogroup" aria-label="Authentication method">
+              <Label>Authentication method</Label>
+              {choices.map((candidate) => (
+                <AuthMethodDetails
+                  key={candidate.id}
+                  method={candidate}
+                  selected={candidate.template === template}
+                  onSelect={oauth.waiting ? undefined : selectMethod}
+                />
+              ))}
+            </div>
+          ) : null}
 
           {method === undefined ? (
             <ErrorNotice
@@ -269,6 +290,23 @@ export function ConnectFlow({
             <HeaderFields headers={headers} onChange={setHeaders} />
           ) : (
             <CredentialField method={method} value={credential} onChange={setCredential} />
+          )}
+
+          {otherWays.length === 0 ? null : (
+            <div className="flex flex-wrap gap-x-4">
+              {otherWays.map((other) => (
+                <Button
+                  key={other.template}
+                  variant="link"
+                  size="sm"
+                  className="h-auto px-0"
+                  onClick={() => selectMethod(other.template)}
+                  disabled={oauth.waiting || connect.isPending}
+                >
+                  {other.label}
+                </Button>
+              ))}
+            </div>
           )}
 
           {connect.error === null ? null : (
@@ -338,7 +376,7 @@ function CredentialField({
         type="password"
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        placeholder={`Paste ${label.toLowerCase()}`}
+        placeholder="Paste it here"
       />
     </div>
   )
@@ -459,15 +497,8 @@ function useOAuthConnect(integration: IntegrationOverview, account: AccountChoic
   const fields =
     method === undefined ? null : (
       <div className="space-y-3">
-        {method.oauth?.supportsDynamicRegistration === true && !replaceSavedClient ? (
-          <Alert>
-            <Check />
-            <AlertTitle>Automatic client registration supported</AlertTitle>
-            <AlertDescription>
-              The gateway will register itself with the provider before opening authorization.
-            </AlertDescription>
-          </Alert>
-        ) : enteringClient ? (
+        <Scopes key={method.template} scopes={method.oauth?.scopes ?? []} />
+        {method.oauth?.supportsDynamicRegistration === true && !replaceSavedClient ? null : enteringClient ? (
           <div className="grid gap-3 rounded-lg border p-3 sm:grid-cols-2">
             <OAuthSetupPanel method={method} callbackUrl={callbackUrl} />
             <OAuthClientFields
@@ -526,7 +557,7 @@ function useOAuthConnect(integration: IntegrationOverview, account: AccountChoic
     fields,
     authorizeButton: (
       <Button onClick={authorize} disabled={start.isPending || waiting || account.name.length === 0}>
-        {waiting ? "Waiting for authorization…" : start.isPending ? "Preparing OAuth…" : "Authorize with provider"}
+        {waiting ? "Waiting for sign-in…" : start.isPending ? "Preparing sign-in…" : `Sign in with ${integration.name}`}
       </Button>
     ),
     waiting,

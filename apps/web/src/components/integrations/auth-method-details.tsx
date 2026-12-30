@@ -1,4 +1,5 @@
 import { KeyRound, LockKeyhole, ShieldCheck, Unlock } from "lucide-react"
+import { useState } from "react"
 
 import { Badge } from "@/components/ui/badge"
 import type { AuthMethod } from "@integragents/contracts"
@@ -47,6 +48,34 @@ const oauthDetail = (method: AuthMethod): string | undefined => {
   return "You will need OAuth client details from the provider."
 }
 
+const foldedScopes = 6
+
+export function Scopes({ scopes }: { readonly scopes: ReadonlyArray<string> }) {
+  const [expanded, setExpanded] = useState(false)
+  if (scopes.length === 0) return null
+  const folds = scopes.length > foldedScopes
+  const shown = folds && !expanded ? scopes.slice(0, foldedScopes) : scopes
+  return (
+    <div className="flex flex-wrap items-center gap-1">
+      <span className="text-muted-foreground mr-1 text-xs">Scopes</span>
+      {shown.map((scope) => (
+        <Badge key={scope} variant="secondary" className="max-w-full" title={scope}>
+          <span className="truncate">{scope}</span>
+        </Badge>
+      ))}
+      {folds ? (
+        <Badge
+          variant="outline"
+          className="hover:bg-muted cursor-pointer"
+          render={<button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)} />}
+        >
+          {expanded ? "Show less" : `+${scopes.length - foldedScopes} more`}
+        </Badge>
+      ) : null}
+    </div>
+  )
+}
+
 export function AuthMethodDetails({
   method,
   selected = false,
@@ -78,16 +107,11 @@ export function AuthMethodDetails({
           {oauth === undefined ? null : <p className="text-muted-foreground text-xs">{oauth}</p>}
         </div>
       </div>
-      {scopes.length === 0 ? null : (
-        <div className="flex flex-wrap gap-1 pl-10">
-          <span className="text-muted-foreground mr-1 text-xs">Scopes</span>
-          {scopes.map((scope) => (
-            <Badge key={scope} variant="secondary">
-              {scope}
-            </Badge>
-          ))}
+      {onSelect === undefined && scopes.length > 0 ? (
+        <div className="pl-10">
+          <Scopes scopes={scopes} />
         </div>
-      )}
+      ) : null}
     </>
   )
 
