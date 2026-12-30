@@ -1,7 +1,14 @@
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useCallback, useEffect } from "react"
 import { userOwner } from "@integragents/contracts"
-import type { ConnectionOwner, GatewayResource, ProfileId, ToolAddress, ToolSummary } from "@integragents/contracts"
+import type {
+  AuditId,
+  ConnectionOwner,
+  GatewayResource,
+  ProfileId,
+  ToolAddress,
+  ToolSummary
+} from "@integragents/contracts"
 
 import * as gateway from "@/lib/gateway"
 import type { AuditQuery, PageRange } from "@/lib/gateway"
@@ -22,6 +29,7 @@ export const keys = {
   apiKeys: (id: ProfileId) => ["profiles", id, "keys"] as const,
   approvals: ["approvals", "pending"] as const,
   decidedApprovals: (range: PageRange) => ["approvals", "decided", range] as const,
+  auditedCall: (id: AuditId) => ["audited-call", id] as const,
   audit: (input: AuditQuery) => ["audit", input] as const,
   oauthSession: (id: string | undefined) => ["oauth-session", id] as const,
   oauthGrants: ["oauth-grants"] as const
@@ -99,6 +107,10 @@ export const useDecidedApprovals = (range: PageRange) =>
 
 export const useAudit = (input: AuditQuery) =>
   useQuery({ queryKey: keys.audit(input), queryFn: () => gateway.listAudit(input) })
+
+/** Never read again: a call does not change once it is recorded. */
+export const useAuditedCall = (id: AuditId) =>
+  useQuery({ queryKey: keys.auditedCall(id), queryFn: () => gateway.getAuditedCall(id), staleTime: Infinity })
 
 export const useOAuthGrants = () => useQuery({ queryKey: keys.oauthGrants, queryFn: gateway.listOAuthGrants })
 

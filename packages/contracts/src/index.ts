@@ -1,6 +1,7 @@
 export * from "./address.ts"
 export * from "./attachment.ts"
 export * from "./argument-paths.ts"
+export * from "./arguments-preview.ts"
 export * from "./connection.ts"
 export * from "./discovery.ts"
 export * from "./errors.ts"

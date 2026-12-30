@@ -15,6 +15,8 @@ import {
   ApprovalDestination,
   ApprovalDestinationId,
   ApprovalId,
+  AuditedCall,
+  AuditId,
   AuditOutcome,
   AuditRecord,
   ApiKeyId,
@@ -360,6 +362,13 @@ export const AdministrativeGroup = HttpApiGroup.make("administrative")
         limit: PositiveInt,
         offset: NonNegativeInt
       })
+    }).annotate(RequiredAccess, "administrative")
+  )
+  .add(
+    HttpApiEndpoint.get("auditedCall", "/v1/audit/:id", {
+      params: { id: AuditId },
+      success: AuditedCall,
+      error: NotFound
     }).annotate(RequiredAccess, "administrative")
   )
   .middleware(Authority)

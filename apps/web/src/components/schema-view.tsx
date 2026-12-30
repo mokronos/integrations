@@ -2,7 +2,8 @@ import { ChevronRight } from "lucide-react"
 import { Option, type Schema } from "effect"
 import { useState } from "react"
 
-import { JsonView } from "@/components/json-view"
+import { CodeBlock } from "@/components/code-block"
+import { Collapsible } from "@/components/json-view"
 import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item"
 import {
   childrenOf,
@@ -184,7 +185,9 @@ export function SchemaView({ schema, label }: { readonly schema: Schema.Json | u
 
   const raw = (bordered: boolean) => (
     <div className={cn("p-2", bordered && "border-t")}>
-      <JsonView value={schema} label="raw document" />
+      <Collapsible label="Raw document">
+        <CodeBlock text={JSON.stringify(schema, null, 2)} label="Raw document" />
+      </Collapsible>
     </div>
   )
   const decoded = decodeJsonSchema(schema)

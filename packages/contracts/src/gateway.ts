@@ -453,9 +453,18 @@ export const AuditRecord = Schema.Struct({
   approval: Schema.NullOr(AuditApproval),
   outcome: AuditOutcome,
   message: Schema.NullOr(Schema.String),
+  /** The arguments on one short line; null once they are no longer kept. */
+  argumentsPreview: Schema.NullOr(Schema.String),
   createdAt: Schema.Date
 })
 export type AuditRecord = typeof AuditRecord.Type
+
+export const AuditedCall = Schema.Struct({
+  ...AuditRecord.fields,
+  /** What the call was made with; null once it is no longer kept. */
+  arguments: Schema.NullOr(Schema.Json)
+})
+export type AuditedCall = typeof AuditedCall.Type
 
 export const OAuthApplicationKind = Schema.Literals(["cimd", "dcr"])
 export type OAuthApplicationKind = typeof OAuthApplicationKind.Type

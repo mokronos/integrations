@@ -92,6 +92,7 @@ export const Resource = Schema.Literals([
   "approval",
   "approval-rule",
   "approval-destination",
+  "audit-record",
   "subject",
   "api-key",
   "blob",

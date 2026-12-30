@@ -12,7 +12,7 @@ import {
   type ProfileId
 } from "@integragents/contracts"
 
-import { JsonView } from "@/components/json-view"
+import { Fields, JsonFields } from "@/components/fields"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { ConfirmButton } from "@/components/ui/confirm-button"
@@ -262,7 +262,11 @@ export function SavedApproval({ rule, profileId }: { readonly rule: ApprovalRule
   })
   return (
     <div className="space-y-2 rounded-md border p-2">
-      <JsonView value={pinnedObject(rule.pinned)} label="must equal" defaultOpen />
+      {rule.pinned.length === 0 ? null : (
+        <Fields>
+          <JsonFields value={pinnedObject(rule.pinned)} label="Must equal" />
+        </Fields>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-muted-foreground text-xs">any value:</span>
         {rule.free.length === 0 ? (

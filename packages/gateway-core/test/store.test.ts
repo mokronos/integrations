@@ -622,9 +622,10 @@ describe("gateway store", () => {
       ).toEqual([])
       expect(yield* gateway.collectApproval(other.id, approval.id)).toBe(false)
 
+      const auditId = yield* newAuditId
       yield* gateway.recordAudit({
         tenantId: defaultTenantId,
-        id: yield* newAuditId,
+        id: auditId,
         profileId: mine.id,
         caller: unattributedOrigin.caller,
         authorizedBySubjectId: null,
@@ -636,6 +637,8 @@ describe("gateway store", () => {
         message: null
       })
       expect(yield* gateway.listAudit(other.id, { limit: PositiveInt.make(10) })).toEqual([])
+      expect((yield* gateway.getAudit(defaultTenantId, auditId))?.id).toBe(auditId)
+      expect(yield* gateway.getAudit(other.id, auditId)).toBeUndefined()
       expect(yield* gateway.countAudit(other.id, {})).toBe(0)
       expect((yield* gateway.overviewCounts(other.id)).profileTools).toBe(1)
 

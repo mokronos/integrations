@@ -1,7 +1,8 @@
 import { Effect, Schema } from "effect"
-import type { NonNegativeInt, PositiveInt } from "@integragents/contracts"
+import { argumentsPreview } from "@integragents/contracts"
+import type { Json, NonNegativeInt, PositiveInt } from "@integragents/contracts"
 import { AuditApproval, AuditId, AuditOutcome, ProfileId, SubjectId, ToolDecision, ToolName } from "../domain.ts"
-import type { Alias, AuditRecord, Caller, ConnectionRef, TenantId } from "../domain.ts"
+import type { Alias, AuditedCall, AuditRecord, Caller, ConnectionRef, TenantId } from "../domain.ts"
 import {
   CallerColumns,
   callerArgs,
@@ -48,6 +49,7 @@ export interface RecordAuditInput {
 export interface AuditStore {
   recordAudit(input: RecordAuditInput): Effect.Effect<void, GatewayStoreError>
   listAudit(tenantId: TenantId, options: AuditQuery): Effect.Effect<ReadonlyArray<AuditRecord>, GatewayStoreError>
+  getAudit(tenantId: TenantId, id: AuditId): Effect.Effect<AuditedCall | undefined, GatewayStoreError>
   countAudit(
     tenantId: TenantId,
     options: Omit<AuditQuery, "limit" | "offset">
@@ -70,10 +72,14 @@ const AuditRow = Schema.Struct({
   approval: Schema.NullOr(AuditApproval),
   outcome: AuditOutcome,
   message: Schema.NullOr(Schema.String),
+  arguments: Schema.NullOr(Schema.String),
   created_at: Millis
 })
 
-const auditRecordOf = (row: typeof AuditRow.Type): AuditRecord => {
+const withArguments = `SELECT audit.*, kept.arguments FROM gateway_audit AS audit
+  LEFT JOIN gateway_audit_arguments AS kept ON kept.audit_id = audit.id`
+
+const auditRecordOf = (row: typeof AuditRow.Type, value: Json): AuditRecord => {
   const { owner, integration, connection_name } = row
   return {
     id: row.id,
@@ -91,6 +97,7 @@ const auditRecordOf = (row: typeof AuditRow.Type): AuditRecord => {
     approval: row.approval,
     outcome: row.outcome,
     message: row.message,
+    argumentsPreview: row.arguments === null ? null : argumentsPreview(value),
     createdAt: row.created_at
   }
 }
@@ -111,73 +118,90 @@ const auditFilter = (options: Omit<AuditQuery, "limit" | "offset">) => {
   return { where: clauses.map((clause) => ` AND ${clause}`).join(""), args }
 }
 
-export const auditStore = (db: StoreQueries): AuditStore => ({
-  recordAudit: (input) =>
-    operation(
-      "recordAudit",
-      Effect.gen(function* () {
-        const connection = input.connection
-        yield* db.run(
-          `INSERT INTO gateway_audit
+export const auditStore = (db: StoreQueries): AuditStore => {
+  const argumentsOf = (row: typeof AuditRow.Type) =>
+    row.arguments === null ? Effect.succeed(null) : db.openJson(Schema.Json, row.arguments)
+
+  return {
+    recordAudit: (input) =>
+      operation(
+        "recordAudit",
+        Effect.gen(function* () {
+          const connection = input.connection
+          yield* db.run(
+            `INSERT INTO gateway_audit
          (id, tenant_id, profile_id, api_key_id, oauth_grant_id, oauth_application_id, credential_name, agent,
           authorized_by_subject_id, alias, tool, owner, subject, integration, connection_name, decision, approval,
           outcome, message, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [
-            input.id,
-            input.tenantId,
-            input.profileId,
-            ...callerArgs(input.caller),
-            input.authorizedBySubjectId,
-            input.alias,
-            input.tool,
-            ...(connection === null ? [null, null, null, null] : connectionArgs(connection)),
-            input.decision,
-            input.approval ?? null,
-            input.outcome,
-            input.message,
-            yield* now
-          ]
+            [
+              input.id,
+              input.tenantId,
+              input.profileId,
+              ...callerArgs(input.caller),
+              input.authorizedBySubjectId,
+              input.alias,
+              input.tool,
+              ...(connection === null ? [null, null, null, null] : connectionArgs(connection)),
+              input.decision,
+              input.approval ?? null,
+              input.outcome,
+              input.message,
+              yield* now
+            ]
+          )
+          if (input.arguments !== undefined) {
+            yield* db.run("INSERT INTO gateway_audit_arguments (audit_id, arguments, expires_at) VALUES (?, ?, ?)", [
+              input.id,
+              db.seal(JSON.stringify(input.arguments.value)),
+              millis(input.arguments.expiresAt)
+            ])
+          }
+        })
+      ),
+
+    listAudit: (tenantId, options) =>
+      operation(
+        "listAudit",
+        Effect.gen(function* () {
+          const filter = auditFilter(options)
+          const rows = yield* db.all(
+            AuditRow,
+            `${withArguments} WHERE tenant_id = ?${filter.where} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+            [tenantId, ...filter.args, options.limit ?? 50, options.offset ?? 0]
+          )
+          return yield* Effect.forEach(rows, (row) =>
+            Effect.map(argumentsOf(row), (value) => auditRecordOf(row, value))
+          )
+        })
+      ),
+
+    getAudit: (tenantId, id) =>
+      operation(
+        "getAudit",
+        Effect.flatMap(db.one(AuditRow, `${withArguments} WHERE tenant_id = ? AND id = ?`, [tenantId, id]), (row) =>
+          row === undefined
+            ? Effect.undefined
+            : Effect.map(argumentsOf(row), (value): AuditedCall => ({ ...auditRecordOf(row, value), arguments: value }))
         )
-        if (input.arguments !== undefined) {
-          yield* db.run("INSERT INTO gateway_audit_arguments (audit_id, arguments, expires_at) VALUES (?, ?, ?)", [
-            input.id,
-            db.seal(JSON.stringify(input.arguments.value)),
-            millis(input.arguments.expiresAt)
+      ),
+
+    countAudit: (tenantId, options) =>
+      operation(
+        "countAudit",
+        Effect.gen(function* () {
+          const filter = auditFilter(options)
+          return yield* db.count(`SELECT COUNT(*) AS total FROM gateway_audit WHERE tenant_id = ?${filter.where}`, [
+            tenantId,
+            ...filter.args
           ])
-        }
-      })
-    ),
+        })
+      ),
 
-  listAudit: (tenantId, options) =>
-    operation(
-      "listAudit",
-      Effect.gen(function* () {
-        const filter = auditFilter(options)
-        const rows = yield* db.all(
-          AuditRow,
-          `SELECT * FROM gateway_audit WHERE tenant_id = ?${filter.where} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
-          [tenantId, ...filter.args, options.limit ?? 50, options.offset ?? 0]
-        )
-        return rows.map(auditRecordOf)
-      })
-    ),
-
-  countAudit: (tenantId, options) =>
-    operation(
-      "countAudit",
-      Effect.gen(function* () {
-        const filter = auditFilter(options)
-        return yield* db.count(`SELECT COUNT(*) AS total FROM gateway_audit WHERE tenant_id = ?${filter.where}`, [
-          tenantId,
-          ...filter.args
-        ])
-      })
-    ),
-
-  expireAuditArguments: (at) =>
-    operation(
-      "expireAuditArguments",
-      db.changed("DELETE FROM gateway_audit_arguments WHERE expires_at <= ? RETURNING audit_id", [millis(at)])
-    )
-})
+    expireAuditArguments: (at) =>
+      operation(
+        "expireAuditArguments",
+        db.changed("DELETE FROM gateway_audit_arguments WHERE expires_at <= ? RETURNING audit_id", [millis(at)])
+      )
+  }
+}

@@ -30,6 +30,7 @@ import {
   type ApprovalRuleId,
   type ApprovalVerdict,
   type ArgumentPattern,
+  type AuditId,
   type AuditOutcome,
   type Connection,
   type ToolSummary,
@@ -226,6 +227,8 @@ export const updateApprovalRule = async (id: ApprovalRuleId, pattern: ArgumentPa
 
 export const deleteApprovalRule = async (id: ApprovalRuleId) =>
   await run(endpoints.administrative.deleteApprovalRule({ params: { id } }))
+
+export const getAuditedCall = (id: AuditId) => run(endpoints.administrative.auditedCall({ params: { id } }))
 
 export type AuditQuery = PageRange & {
   readonly profileId?: ProfileId

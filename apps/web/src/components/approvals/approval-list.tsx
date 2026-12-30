@@ -1,30 +1,29 @@
-import { useEffect, useState } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import { Option, Schema } from "effect"
 import { Check, CheckCheck, ChevronRight, X } from "lucide-react"
-import { Link } from "react-router"
 import { toast } from "sonner"
 
-import { JsonView } from "@/components/json-view"
+import { CallOrigin } from "@/components/call-origin"
+import { Field, Fields, JsonFields } from "@/components/fields"
+import { Collapsible, JsonView } from "@/components/json-view"
 import { ToolIdentity } from "@/components/integrations/connection-identity"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { argumentAt, groupApprovals, pathLabel, splitArguments } from "@/lib/approval-groups"
 import { pluralise, until, when } from "@/lib/format"
 import { cn, withMember } from "@/lib/utils"
 import * as gateway from "@/lib/gateway"
-import { keys, useIntegrations, useInvalidate, useMutation, useProfiles } from "@/lib/queries"
+import { keys, useIntegrations, useInvalidate, useMutation } from "@/lib/queries"
 import {
   ApprovalStatus,
-  isJsonString,
+  argumentsPreview,
   type ApprovalId,
   type ApprovalVerdict,
-  type Caller,
+  type ArgumentPath,
   type IntegrationOverview,
-  type Json,
-  type ListedApproval,
-  type ProfileId
+  type JsonObject,
+  type ListedApproval
 } from "@integragents/contracts"
 import { toastError } from "@/lib/errors"
 
@@ -39,12 +38,12 @@ const askedBy = (approval: ListedApproval): string | undefined =>
         .join(" · ")
 
 const statusVariant = {
-  pending: "default",
+  pending: "accent",
   executing: "secondary",
   approved: "secondary",
   denied: "destructive",
   expired: "outline"
-} satisfies Readonly<Record<ApprovalStatus, "default" | "secondary" | "destructive" | "outline">>
+} satisfies Readonly<Record<ApprovalStatus, "accent" | "secondary" | "destructive" | "outline">>
 
 type Decision = {
   readonly verdict: ApprovalVerdict
@@ -133,17 +132,32 @@ function DecisionButtons({
   )
 }
 
-function Origin({ profileId, caller }: { readonly profileId: ProfileId; readonly caller: Caller }) {
-  const profile = useProfiles().data?.find((entry) => entry.profile.id === profileId)?.profile
-  const via = [caller.credentialName, caller.agent].filter((part) => part !== null).join(" · ")
+function CardHead({
+  approval,
+  integrations,
+  asked,
+  children
+}: {
+  readonly approval: ListedApproval
+  readonly integrations: ReadonlyArray<IntegrationOverview>
+  readonly asked: string
+  readonly children: ReactNode
+}) {
   return (
-    <span className="text-muted-foreground ml-auto text-xs">
-      <Link to={`/profiles/${profileId}`} className="text-foreground hover:underline">
-        {profile?.name ?? "Unknown profile"}
-      </Link>
-      {via.length === 0 ? null : <> via {via}</>}
-    </span>
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2">
+      <ToolIdentity connection={null} alias={approval.alias} tool={approval.tool} integrations={integrations} />
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-muted-foreground text-xs">{asked}</span>
+        {children}
+      </div>
+    </div>
   )
+}
+
+const expiryOf = (expiresAt: Date | null): string => {
+  if (expiresAt === null) return "waits until decided"
+  const left = until(expiresAt)
+  return left === "expired" ? left : `expires ${left}`
 }
 
 /** The longest delay a browser's timer keeps; it fires at once for a longer one. */
@@ -177,30 +191,17 @@ function ApprovalCard({
   return (
     <Card id={`approval-${approval.id}`} className={selected ? "ring-2 ring-primary" : undefined}>
       <CardContent className="space-y-3">
-        <div className="flex min-w-0 items-start gap-2">
-          <ToolIdentity
-            connection={null}
-            alias={approval.alias}
-            tool={approval.tool}
-            integrations={integrations}
-            className="flex-1"
-          />
+        <CardHead
+          approval={approval}
+          integrations={integrations}
+          asked={
+            approval.status === "pending"
+              ? `asked ${when(approval.createdAt)} · ${expiryOf(approval.expiresAt)}`
+              : `asked ${when(approval.createdAt)}`
+          }
+        >
           <Badge variant={statusVariant[approval.status]}>{approval.status}</Badge>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-muted-foreground text-xs">asked {when(approval.createdAt)}</span>
-          {approval.status === "pending" || approval.expiresAt !== null ? (
-            <span className={expired ? "text-destructive text-xs" : "text-muted-foreground text-xs"}>
-              ·{" "}
-              {approval.expiresAt === null
-                ? "waits until decided"
-                : approval.status === "pending"
-                  ? until(approval.expiresAt)
-                  : when(approval.expiresAt)}
-            </span>
-          ) : null}
-          <Origin profileId={approval.profileId} caller={approval.caller} />
-        </div>
+        </CardHead>
 
         {approval.status === "executing" ? (
           <p role="status" className="text-sm text-muted-foreground">
@@ -208,9 +209,21 @@ function ApprovalCard({
             service before requesting it again; the gateway will not rerun this approval.
           </p>
         ) : null}
-        <JsonView value={approval.arguments} label="arguments" defaultOpen={approval.status === "pending"} />
+        {approval.status === "pending" ? (
+          <Fields>
+            <JsonFields value={approval.arguments} label="Arguments" />
+            <CallOrigin profileId={approval.profileId} caller={approval.caller} />
+          </Fields>
+        ) : (
+          <Collapsible label="Call" summary={argumentsPreview(approval.arguments)}>
+            <Fields>
+              <JsonFields value={approval.arguments} label="Arguments" />
+              <CallOrigin profileId={approval.profileId} caller={approval.caller} />
+            </Fields>
+          </Collapsible>
+        )}
         <Deliveries approvals={[approval]} />
-        {approval.result === null ? null : <JsonView value={approval.result} label="result" />}
+        {approval.result === null ? null : <JsonView value={approval.result} label="Result" />}
         {approval.error === null ? null : <p className="text-destructive text-sm">{approval.error}</p>}
         {asked === undefined ? null : (
           <p role="status" className="text-muted-foreground text-sm">
@@ -237,9 +250,6 @@ function ApprovalCard({
   )
 }
 
-const cellText = (value: Json | undefined): string =>
-  value === undefined ? "—" : isJsonString(value) ? value : JSON.stringify(value)
-
 function Deliveries({ approvals }: { readonly approvals: ReadonlyArray<ListedApproval> }) {
   const deliveries = approvals.flatMap((approval) => approval.deliveries)
   if (deliveries.length === 0) return null
@@ -255,6 +265,68 @@ function Deliveries({ approvals }: { readonly approvals: ReadonlyArray<ListedApp
   )
 }
 
+/** What sets one call of a group apart from the others, by the paths they disagree on. */
+const differences = (approval: ListedApproval, varying: ReadonlyArray<ArgumentPath>): JsonObject =>
+  Object.fromEntries(
+    varying.flatMap((path) => {
+      const value = argumentAt(approval.arguments, path)
+      return value === undefined ? [] : [[pathLabel(path), value]]
+    })
+  )
+
+function GroupedCall({
+  approval,
+  varying,
+  selected,
+  checkbox
+}: {
+  readonly approval: ListedApproval
+  readonly varying: ReadonlyArray<ArgumentPath>
+  readonly selected: boolean
+  readonly checkbox: ReactNode
+}) {
+  const [open, setOpen] = useState(false)
+  const own = differences(approval, varying)
+  const preview = argumentsPreview(own)
+  const asked = askedBy(approval)
+  return (
+    <li id={`approval-${approval.id}`} className={selected ? "bg-muted" : undefined}>
+      <div className="flex min-w-0 items-center gap-3 px-3">
+        {checkbox}
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((current) => !current)}
+          className="focus-visible:bg-muted/50 flex min-w-0 flex-1 cursor-pointer items-center gap-3 py-2 text-left text-xs outline-none"
+        >
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className={cn("truncate", preview === "" ? "text-muted-foreground" : "font-mono")}>
+              {preview === "" ? when(approval.createdAt) : preview}
+            </span>
+            {approval.error === null ? null : <span className="text-destructive truncate">{approval.error}</span>}
+          </span>
+          <Badge variant={statusVariant[approval.status]}>{approval.status}</Badge>
+          <ChevronRight
+            aria-hidden
+            className={cn("text-muted-foreground size-4 shrink-0 transition-transform", open && "rotate-90")}
+          />
+        </button>
+      </div>
+      {open ? (
+        <div className="space-y-3 px-3 pt-1 pb-3 sm:pl-10">
+          <Fields>
+            {preview === "" ? null : <JsonFields value={own} label="Arguments" />}
+            <Field label="Asked">{when(approval.createdAt)}</Field>
+            {approval.error === null ? null : <Field label="Error">{approval.error}</Field>}
+            {asked === undefined ? null : <Field label="Waiting for an answer">{asked}</Field>}
+          </Fields>
+          {approval.result === null ? null : <JsonView value={approval.result} label="Result" />}
+        </div>
+      ) : null}
+    </li>
+  )
+}
+
 function ApprovalGroupCard({
   approvals,
   selected,
@@ -264,7 +336,6 @@ function ApprovalGroupCard({
   readonly selected: string | null
   readonly integrations: ReadonlyArray<IntegrationOverview>
 }) {
-  const [open, setOpen] = useState(true)
   const [excluded, setExcluded] = useState<ReadonlySet<ApprovalId>>(new Set())
   const { shared, varying } = splitArguments(approvals.map((approval) => approval.arguments))
   const decidable = approvals.filter(
@@ -282,10 +353,6 @@ function ApprovalGroupCard({
         : earliest,
     undefined
   )
-  const showOutcome = approvals.some(
-    (approval) => approval.result !== null || approval.error !== null || approval.question !== null
-  )
-
   const decide = useDecision(() => setExcluded(new Set()))
 
   const toggle = (id: ApprovalId) => setExcluded((current) => withMember(current, id, !current.has(id)))
@@ -296,124 +363,70 @@ function ApprovalGroupCard({
   return (
     <Card className={approvals.some((approval) => approval.id === selected) ? "ring-2 ring-primary" : undefined}>
       <CardContent className="space-y-3">
-        <div className="flex min-w-0 items-start gap-2">
-          <ToolIdentity
-            connection={null}
-            alias={first.alias}
-            tool={first.tool}
-            integrations={integrations}
-            className="flex-1"
-          />
+        <CardHead
+          approval={first}
+          integrations={integrations}
+          asked={[
+            `first asked ${when(first.createdAt)}`,
+            earliestExpiry === undefined ? undefined : expiryOf(earliestExpiry)
+          ]
+            .filter((part) => part !== undefined)
+            .join(" · ")}
+        >
           {counts.map(([status, count]) => (
             <Badge key={status} variant={statusVariant[status]}>
               {count} {status}
             </Badge>
           ))}
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-muted-foreground text-xs">
-            {pluralise(approvals.length, "call")} · first asked {when(first.createdAt)}
-          </span>
-          {earliestExpiry === undefined ? null : (
-            <span className="text-muted-foreground text-xs">· {until(earliestExpiry)}</span>
-          )}
-          <Origin profileId={first.profileId} caller={first.caller} />
-        </div>
+        </CardHead>
 
-        <JsonView value={shared} label="shared arguments" defaultOpen={decidable.length > 0} />
+        <Fields>
+          {Object.keys(shared).length === 0 ? null : <JsonFields value={shared} label="Arguments" />}
+          <CallOrigin profileId={first.profileId} caller={first.caller} />
+        </Fields>
 
-        <div className="space-y-1">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-7 max-w-full gap-1 px-1.5 font-mono text-xs"
-            aria-expanded={open}
-            onClick={() => setOpen((current) => !current)}
-          >
-            <ChevronRight className={cn("size-3 shrink-0 transition-transform", open && "rotate-90")} />
-            <span className="font-medium">calls</span>
-            <span className="text-muted-foreground truncate font-normal">
-              · {varying.length === 0 ? "identical arguments" : `differ in ${varying.map(pathLabel).join(", ")}`}
+        <div className="overflow-hidden rounded-md border">
+          <label className="bg-muted/30 flex items-center gap-3 border-b px-3 py-2 text-xs">
+            <input
+              type="checkbox"
+              aria-label="Select every pending call"
+              className="accent-primary size-4"
+              checked={allChosen}
+              disabled={decidable.length === 0 || decide.isPending}
+              onChange={() => setExcluded(allChosen ? new Set(decidable.map((approval) => approval.id)) : new Set())}
+            />
+            <span className="min-w-0 truncate">
+              <span className="font-medium">{pluralise(approvals.length, "call")}</span>
+              <span className="text-muted-foreground">
+                {varying.length === 0
+                  ? " with identical arguments"
+                  : ` that differ in ${varying.map(pathLabel).join(", ")}`}
+              </span>
             </span>
-          </Button>
-          {open ? (
-            <div className="max-h-96 overflow-auto rounded-md border">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="w-8">
-                      <input
-                        type="checkbox"
-                        aria-label="Select every pending call"
-                        className="accent-primary size-4 align-middle"
-                        checked={allChosen}
-                        disabled={decidable.length === 0 || decide.isPending}
-                        onChange={() =>
-                          setExcluded(allChosen ? new Set(decidable.map((approval) => approval.id)) : new Set())
-                        }
-                      />
-                    </TableHead>
-                    {varying.map((path) => (
-                      <TableHead key={pathLabel(path)} className="font-mono text-xs">
-                        {pathLabel(path)}
-                      </TableHead>
-                    ))}
-                    <TableHead>Status</TableHead>
-                    {showOutcome ? <TableHead>Outcome</TableHead> : null}
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {approvals.map((approval) => {
-                    const canDecide = decidable.includes(approval)
-                    return (
-                      <TableRow
-                        key={approval.id}
-                        id={`approval-${approval.id}`}
-                        data-state={approval.id === selected ? "selected" : undefined}
-                      >
-                        <TableCell>
-                          <input
-                            type="checkbox"
-                            aria-label={`Include ${approval.id}`}
-                            className="accent-primary size-4 align-middle"
-                            checked={canDecide && !excluded.has(approval.id)}
-                            disabled={!canDecide || decide.isPending}
-                            onChange={() => toggle(approval.id)}
-                          />
-                        </TableCell>
-                        {varying.map((path) => {
-                          const text = cellText(argumentAt(approval.arguments, path))
-                          return (
-                            <TableCell
-                              key={pathLabel(path)}
-                              className="max-w-64 truncate font-mono text-xs"
-                              title={text}
-                            >
-                              {text}
-                            </TableCell>
-                          )
-                        })}
-                        <TableCell>
-                          <Badge variant={statusVariant[approval.status]}>{approval.status}</Badge>
-                        </TableCell>
-                        {showOutcome ? (
-                          <TableCell className="max-w-64 text-xs">
-                            {approval.error !== null ? (
-                              <span className="text-destructive">{approval.error}</span>
-                            ) : approval.question !== null ? (
-                              <span className="text-muted-foreground">Waiting for an answer: {askedBy(approval)}</span>
-                            ) : approval.result === null ? null : (
-                              <JsonView value={approval.result} label="result" />
-                            )}
-                          </TableCell>
-                        ) : null}
-                      </TableRow>
-                    )
-                  })}
-                </TableBody>
-              </Table>
-            </div>
-          ) : null}
+          </label>
+          <ul className="max-h-[32rem] divide-y overflow-auto">
+            {approvals.map((approval) => {
+              const canDecide = decidable.includes(approval)
+              return (
+                <GroupedCall
+                  key={approval.id}
+                  approval={approval}
+                  varying={varying}
+                  selected={approval.id === selected}
+                  checkbox={
+                    <input
+                      type="checkbox"
+                      aria-label={`Include ${approval.id}`}
+                      className="accent-primary size-4 shrink-0"
+                      checked={canDecide && !excluded.has(approval.id)}
+                      disabled={!canDecide || decide.isPending}
+                      onChange={() => toggle(approval.id)}
+                    />
+                  }
+                />
+              )
+            })}
+          </ul>
         </div>
 
         <Deliveries approvals={approvals} />

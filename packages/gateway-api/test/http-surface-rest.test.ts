@@ -536,6 +536,26 @@ describe("gateway http surface", () => {
     }).pipe(Effect.provide(testServices))
   )
 
+  it.effect("shows an administrator what a recorded call was made with", () =>
+    Effect.gen(function* () {
+      const { call } = yield* setup({ capabilities: ["provision_connections", "administer_gateway"] })
+      const sent = { to: "a@b.c", subject: "Launch" }
+      yield* call("POST", "/v1/execute", {
+        body: { alias: "user__sebastian__gmail__work", tool: "sendEmail", arguments: sent }
+      })
+
+      const { records } = Schema.decodeUnknownSync(
+        Schema.Struct({ records: Schema.Array(Schema.Struct({ id: Schema.String, argumentsPreview: Schema.String })) })
+      )((yield* call("GET", "/v1/audit")).body)
+      expect(records.map((record) => record.argumentsPreview)).toEqual(["to: a@b.c · subject: Launch"])
+      expect((yield* call("GET", `/v1/audit/${records[0]?.id}`)).body["arguments"]).toEqual(sent)
+
+      const missing = yield* call("GET", "/v1/audit/nope")
+      expect(missing.status).toBe(404)
+      expect(missing.body).toMatchObject({ _tag: "NotFound", resource: "audit-record" })
+    }).pipe(Effect.provide(testServices))
+  )
+
   it.effect("a call through a connection that does not exist names the ones that do", () =>
     Effect.gen(function* () {
       const { call, calls, store } = yield* setup()
@@ -710,7 +730,8 @@ describe("gateway http surface", () => {
         ["POST", `/v1/profiles/${profile.id}/tools`],
         ["POST", `/v1/profiles/${profile.id}/keys`],
         ["GET", "/v1/approvals"],
-        ["GET", "/v1/audit"]
+        ["GET", "/v1/audit"],
+        ["GET", "/v1/audit/some-call"]
       ] as const) {
         const response = yield* call(method, route, { body: {} })
         expect(`${route} -> ${response.status}`).toBe(`${route} -> 403`)

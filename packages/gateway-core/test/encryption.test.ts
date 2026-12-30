@@ -229,6 +229,13 @@ describe("the encrypted store", () => {
       const stored = yield* column("gateway_audit_arguments", "arguments", "audit_id", id)
       expect(stored).toContain("enc.v1$")
       expect(stored).not.toContain("personal data")
+
+      expect(yield* store.getAudit(defaultTenantId, id)).toMatchObject({
+        arguments: { body: "personal data ages out" },
+        argumentsPreview: "personal data ages out"
+      })
+      yield* store.expireAuditArguments(new Date(yield* Clock.currentTimeMillis))
+      expect(yield* store.getAudit(defaultTenantId, id)).toMatchObject({ arguments: null, argumentsPreview: null })
     }).pipe(Effect.provide(testServices))
   )
 })

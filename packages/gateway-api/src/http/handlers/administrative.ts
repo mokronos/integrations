@@ -575,5 +575,12 @@ export const AdministrativeLayer = HttpApiBuilder.group(GatewayApi, "administrat
           }
         })
       )
+      .handle("auditedCall", (request) =>
+        Effect.gen(function* () {
+          const { id } = request.params
+          const call = yield* capture(store.getAudit(yield* requireTenant, id))
+          return call ?? (yield* new NotFound({ resource: "audit-record", id }))
+        })
+      )
   })
 )

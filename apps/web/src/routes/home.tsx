@@ -133,7 +133,9 @@ export function HomeRoute() {
         ) : counts === undefined ? null : counts.recentActivity.length === 0 ? (
           <EmptyCard icon={Activity}>No calls yet.</EmptyCard>
         ) : (
-          <ActivityList records={counts.recentActivity} integrations={integrations.data ?? []} />
+          <Card className="py-0">
+            <ActivityList records={counts.recentActivity} />
+          </Card>
         )}
       </Section>
     </Page>
