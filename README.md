@@ -55,8 +55,9 @@ gateway sends the content: as base64 to an MCP server, as a file to an HTTP API
 that takes one. `i` uploads a local file named as
 `{"@integrations/file":"./report.pdf"}`. Other clients send it to
 `POST /v1/blobs` and give the `uri` they get back as the argument. The same works
-for the `uri` of a file that another call returned. The gateway keeps files for 7
-days, and a call can carry 16 MB of them as base64.
+for the `uri` of a file that another call returned; an MCP client gets images and
+audio up to 2 MB inline instead, without one. The gateway keeps files for 7 days,
+and a call can carry 16 MB of them as base64.
 
 ## OpenAPI (legacy)
 

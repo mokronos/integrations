@@ -86,14 +86,17 @@ const withBody = Effect.fnUntraced(function* (
   }
   if (multipartType.test(contentType)) {
     const form = new FormData()
-    for (const [name, value] of Object.entries(objectEntries(body))) {
-      for (const entry of Array.isArray(value) ? value : [value]) {
-        const file = fileNamedBy(entry)
-        form.append(
-          name,
-          Option.isSome(file) ? yield* readFile(tool, file.value) : textOf(yield* withFilesAsBase64(tool, entry))
-        )
-      }
+    const parts = Object.entries(objectEntries(body)).flatMap(([name, value]) =>
+      (Array.isArray(value) ? value : [value]).map((entry: Json) => ({ name, entry, file: fileNamedBy(entry) }))
+    )
+    const texts = objectEntries(
+      yield* withFilesAsBase64(
+        tool,
+        Object.fromEntries(parts.flatMap(({ entry, file }, index) => (Option.isNone(file) ? [[index, entry]] : [])))
+      )
+    )
+    for (const [index, { name, file }] of parts.entries()) {
+      form.append(name, Option.isSome(file) ? yield* readFile(tool, file.value) : textOf(texts[index] ?? null))
     }
     return HttpClientRequest.bodyFormData(request, form)
   }

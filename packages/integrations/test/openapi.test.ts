@@ -21,6 +21,7 @@ import { classify } from "../src/classify.ts"
 import { Egress } from "../src/egress/egress.ts"
 import { defaultUrlPolicy } from "../src/egress/url-policy.ts"
 import { Integrations } from "../src/integrations.ts"
+import { jsonSchemaIssues } from "../src/json-schema.ts"
 import { integrationLayer, temporarySqlLayer } from "../src/runtime.ts"
 import { openApiAuthMethods } from "../src/openapi/auth-methods.ts"
 import { compileDocument } from "../src/openapi/compile.ts"
@@ -109,7 +110,8 @@ const petsDocument = {
         type: "object",
         properties: {
           title: { type: "string" },
-          photos: { type: "array", items: { type: "string", format: "binary" } }
+          photos: { type: "array", items: { type: "string", format: "binary" } },
+          cover: { oneOf: [{ type: "string", format: "binary" }, { type: "string" }] }
         }
       },
       Pet: {
@@ -390,6 +392,35 @@ describe("calling an OpenAPI operation", () => {
       ).toMatchObject({
         _tag: "InvalidInput",
         problem: expect.stringContaining("send it again")
+      })
+    }).pipe(Effect.provide(services), Effect.scoped)
+  )
+
+  it.live("takes a file or text where an operation offers either", () =>
+    Effect.gen(function* () {
+      yield* connect(`${yield* petsServer}/openapi.json`, "bearer", "secret")
+      const host = yield* Integrations
+      const { inputSchema } = yield* host.describeTool({ integration: pets, name: "addToAlbum" })
+
+      for (const cover of ["a dog", blobResourceUri(BlobId.make("0".repeat(32)))]) {
+        expect(jsonSchemaIssues(inputSchema, { body: { cover } })).toBeUndefined()
+      }
+    }).pipe(Effect.provide(services), Effect.scoped)
+  )
+
+  it.live("counts all files that one form carries as text against the same limit", () =>
+    Effect.gen(function* () {
+      yield* connect(`${yield* petsServer}/openapi.json`, "bearer", "secret")
+      const blobs = yield* BlobStore
+      const { id } = yield* blobs.write(
+        { contentType: "image/png", filename: undefined },
+        Stream.succeed(new Uint8Array(9 * 1024 * 1024))
+      )
+      const page = { data: blobResourceUri(id) }
+
+      expect(yield* Effect.flip(call("addToAlbum", { body: { first: page, second: page } }))).toMatchObject({
+        _tag: "InvalidInput",
+        problem: expect.stringContaining("at most 16.0 MB fit")
       })
     }).pipe(Effect.provide(services), Effect.scoped)
   )

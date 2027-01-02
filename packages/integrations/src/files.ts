@@ -42,7 +42,7 @@ export const readFile = Effect.fnUntraced(function* (tool: string, id: BlobId) {
   })
 })
 
-const filesIn = (value: Json): ReadonlyArray<BlobId> =>
+export const filesIn = (value: Json): ReadonlyArray<BlobId> =>
   Option.match(fileNamedBy(value), {
     onSome: (id) => [id],
     onNone: () =>
