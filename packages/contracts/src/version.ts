@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 
-export const gatewayVersion = "0.3.3"
+export const gatewayVersion = "0.4.0"
 
 export const gatewayProtocolVersion = 3
 
