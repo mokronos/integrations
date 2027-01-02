@@ -61,6 +61,7 @@ export default GatewayWorker.make(
         notFoundHandling: "single-page-application" as const,
         runWorkerFirst: [...gatewayRoutes]
       },
+      codeUpdateStrategy: { mode: "immediate" as const },
       observability: { enabled: true },
       env: {
         INTEGRATIONS_MASTER_KEY: yield* masterKey,
