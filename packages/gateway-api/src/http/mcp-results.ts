@@ -45,6 +45,7 @@ const blobLink = (handle: BlobHandle): ContentBlock => ({
   type: "resource_link",
   uri: blobResourceUri(handle[blobHandleKey]),
   name: handle.filename ?? handle[blobHandleKey],
+  description: "To send this file with another call, give its uri as the argument that takes the file.",
   mimeType: handle.contentType,
   size: handle.bytes
 })

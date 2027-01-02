@@ -37,7 +37,7 @@ const mapObjects = <E, R>(
   )
 }
 
-/** Uploads every local file the arguments name, and puts the gateway's handle in its place. */
+/** Uploads every local file the arguments name, and puts the URI the gateway holds it under in its place. */
 export const sendFiles = (client: GatewayTransport, arguments_: Json) =>
   mapObjects(arguments_, (object) =>
     Option.map(
@@ -52,10 +52,11 @@ export const sendFiles = (client: GatewayTransport, arguments_: Json) =>
           group: "delegated",
           endpoint: "uploadBlob"
         })
-        return yield* upload({
+        const { uri } = yield* upload({
           query: { filename: path.basename(file), contentType: Bun.file(file).type },
           payload: fs.stream(file)
         })
+        return uri
       })
     )
   )

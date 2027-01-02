@@ -54,7 +54,7 @@ const readJsonArgument = Effect.fn("Cli.readJsonArgument")(function* (
   file: string | undefined
 ): Effect.fn.Return<typeof Schema.Json.Type, IntegrationsCliError> {
   if (inline_ !== undefined && file !== undefined) {
-    return yield* cliError("Provide JSON input or --file, not both")
+    return yield* cliError("Provide JSON input or --args-file, not both")
   }
   const source = file === undefined ? (inline_ ?? "{}") : yield* attempt(() => Bun.file(file).text())
   return yield* Effect.try({
@@ -197,7 +197,7 @@ export const executeCommand = Command.make(
     alias: Argument.String("alias").pipe(Argument.withDescription("Connection alias, as listed by `i tools`")),
     tool: Argument.String("tool").pipe(Argument.withSchema(ToolName), Argument.withDescription("Tool name")),
     json: Argument.String("json").pipe(Argument.optional, Argument.withDescription("Arguments as JSON (default: {})")),
-    file: Flag.String("file").pipe(Flag.optional, Flag.withDescription("Read the JSON input from a file")),
+    argsFile: Flag.String("args-file").pipe(Flag.optional, Flag.withDescription("Read the JSON arguments from a file")),
     pages: Flag.String("pages").pipe(
       Flag.withSchema(Paging),
       Flag.optional,
@@ -215,7 +215,7 @@ export const executeCommand = Command.make(
     out: outFlag(),
     verbose: verboseFlag()
   },
-  ({ alias, tool, json, file, pages, maxPages, idempotencyKey, out, verbose }) =>
+  ({ alias, tool, json, argsFile, pages, maxPages, idempotencyKey, out, verbose }) =>
     invoke(
       Effect.gen(function* () {
         if (Option.isSome(pages) && (Option.isSome(idempotencyKey) || Option.isSome(out))) {
@@ -224,7 +224,7 @@ export const executeCommand = Command.make(
         return {
           alias,
           tool,
-          arguments: yield* readJsonArgument(Option.getOrUndefined(json), Option.getOrUndefined(file)),
+          arguments: yield* readJsonArgument(Option.getOrUndefined(json), Option.getOrUndefined(argsFile)),
           ...whenPresent("idempotencyKey", Option.getOrUndefined(idempotencyKey))
         }
       }),

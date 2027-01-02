@@ -5,6 +5,8 @@ import { SqlClient } from "effect/sql"
 import {
   BlobHandle,
   blobHandleKey,
+  BlobId,
+  blobResourceUri,
   connectionAddress,
   ConnectionName,
   IntegrationSlug,
@@ -365,7 +367,7 @@ describe("calling an OpenAPI operation", () => {
       yield* connect(`${yield* petsServer}/openapi.json`, "bearer", "secret")
       const blobs = yield* BlobStore
       const { id } = yield* blobs.write({ contentType: "image/png", filename: "rex.png" }, Stream.succeed(photo))
-      const file = { [blobHandleKey]: id }
+      const file = blobResourceUri(id)
 
       expect(yield* call("uploadPhoto", { body: file })).toEqual({ type: "image/png", intact: true })
       expect(yield* call("addToAlbum", { body: { title: "Rex", photos: [file, file] } })).toEqual([
@@ -373,10 +375,19 @@ describe("calling an OpenAPI operation", () => {
         ["photos", "rex.png", "image/png", photo.length],
         ["photos", "rex.png", "image/png", photo.length]
       ])
+      const note = yield* blobs.write(
+        { contentType: "text/plain", filename: undefined },
+        Stream.succeed(new TextEncoder().encode("milk"))
+      )
+      expect(yield* call("addPet", { owner: "ann", body: { name: blobResourceUri(note.id) } })).toMatchObject({
+        body: '{"name":"bWlsaw=="}'
+      })
       expect(yield* call("adopt", { body: { pet: ["rex", "tom"], home: { garden: { size: 3 } } } })).toMatchObject({
         body: "pet=rex&pet=tom&home%5Bgarden%5D%5Bsize%5D=3"
       })
-      expect(yield* Effect.flip(call("uploadPhoto", { body: { [blobHandleKey]: "gone" } }))).toMatchObject({
+      expect(
+        yield* Effect.flip(call("uploadPhoto", { body: blobResourceUri(BlobId.make("0".repeat(32))) }))
+      ).toMatchObject({
         _tag: "InvalidInput",
         problem: expect.stringContaining("send it again")
       })

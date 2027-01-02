@@ -1,5 +1,5 @@
 import { Option, Schema } from "effect"
-import { BlobId } from "./blob.ts"
+import { type BlobId, blobIdOf, blobResourcePrefix } from "./blob.ts"
 import { ToolMeta } from "./tool.ts"
 import { Alias } from "./vocabulary.ts"
 
@@ -53,11 +53,8 @@ export type ResourceContents = typeof ResourceContents.Type
  * MCP App views keep the `ui:` scheme hosts look for, with the alias as host.
  */
 
-export const blobResourcePrefix = "integrations://blobs/"
 export const connectionResourcePrefix = "integrations://connections/"
 export const uiResourceScheme = "ui://"
-
-export const blobResourceUri = (id: BlobId): string => `${blobResourcePrefix}${encodeURIComponent(id)}`
 
 export const connectionResourceUri = (alias: string, uri: string): string =>
   uri.startsWith(uiResourceScheme)
@@ -94,10 +91,7 @@ const aliased = (rest: string): Option.Option<readonly [Alias, string]> => {
 /** The resource a gateway URI names; none for a URI the gateway never handed out. */
 export const parseResourceUri = (uri: string): Option.Option<ResourceAddress> => {
   if (uri.startsWith(blobResourcePrefix)) {
-    return decoded(uri.slice(blobResourcePrefix.length)).pipe(
-      Option.filter((id) => id.length > 0),
-      Option.map((id): ResourceAddress => ({ kind: "blob", id: BlobId.make(id) }))
-    )
+    return Option.map(blobIdOf(uri), (id): ResourceAddress => ({ kind: "blob", id }))
   }
   if (uri.startsWith(uiResourceScheme)) {
     return Option.map(aliased(uri.slice(uiResourceScheme.length)), ([alias, rest]): ResourceAddress => ({

@@ -1,4 +1,4 @@
-import { blobHandleKey, maxUploadBytes, PayloadTooLarge, whenPresent, withoutReply } from "@integragents/contracts"
+import { blobResourceUri, maxUploadBytes, PayloadTooLarge, whenPresent, withoutReply } from "@integragents/contracts"
 import type { CredentialIdentity } from "@integragents/contracts"
 import { BlobStore, Integrations } from "@integragents/integrations"
 import { Effect, Stream } from "effect"
@@ -130,7 +130,7 @@ export const DelegatedLayer = HttpApiBuilder.group(GatewayApi, "delegated", (han
               Stream.mapError(payload, () => new PayloadTooLarge({ limitBytes: maxUploadBytes }))
             )
           )
-          return { [blobHandleKey]: stored.id }
+          return { uri: blobResourceUri(stored.id) }
         })
       )
       .handle("approval", (request) =>

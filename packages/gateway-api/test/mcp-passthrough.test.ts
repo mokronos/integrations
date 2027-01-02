@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer, Schema } from "effect"
 import { FetchHttpClient } from "effect/http"
+import { blobResourceUri, BlobId, UploadedFile } from "@integragents/contracts"
 import { createMcpHandler, fromJsonSchema, McpServer, ResourceTemplate } from "@modelcontextprotocol/server"
 import type { CallToolResult } from "@modelcontextprotocol/server"
 import { BlobStore, defaultUrlPolicy, Egress, integrationLayer, temporarySqlLayer } from "@integragents/integrations"
@@ -47,6 +48,29 @@ const notes = Effect.acquireRelease(
         }
         return { content: [{ type: "text", text: "indexed" }] }
       })
+      server.registerTool(
+        "attach",
+        {
+          inputSchema: fromJsonSchema<{
+            readonly files: ReadonlyArray<{ readonly name: string; readonly data: string }>
+          }>({
+            type: "object",
+            properties: {
+              files: {
+                type: "array",
+                items: { type: "object", properties: { name: { type: "string" }, data: { type: "string" } } }
+              }
+            },
+            required: ["files"]
+          })
+        },
+        async ({ files }) => ({
+          content: files.map(({ name, data }) => ({
+            type: "text",
+            text: `${name}: ${atob(data).length} ${data.slice(0, 8)}`
+          }))
+        })
+      )
       server.registerPrompt(
         "summarize",
         {
@@ -81,7 +105,7 @@ const decodeRefusal = Schema.decodeUnknownSync(Schema.Struct({ code: Schema.Numb
 
 const Discovered = Schema.Struct({ integration: Schema.Struct({ slug: Schema.Literal("notes") }) })
 
-const setup = Effect.gen(function* () {
+const setupGateway = Effect.gen(function* () {
   const upstream = yield* notes
   const store = yield* gatewayStore("gateway-mcp-passthrough-")
   const integrationServices = yield* Layer.build(
@@ -109,8 +133,21 @@ const setup = Effect.gen(function* () {
     )
     return Schema.decodeUnknownSync(Discovered)(await response.json())
   })
-  return yield* mcpClient(handle, key.secret, { action: "accept", asked: [] })
+  const upload = (content: Uint8Array<ArrayBuffer>) =>
+    Effect.promise(async () => {
+      const response = await handle(
+        new Request("http://gateway.test/v1/blobs", {
+          method: "POST",
+          headers: { "content-type": "application/octet-stream", authorization: `Bearer ${key.secret}` },
+          body: content
+        })
+      )
+      return Schema.decodeUnknownSync(UploadedFile)(await response.json()).uri
+    })
+  return { client: yield* mcpClient(handle, key.secret, { action: "accept", asked: [] }), upload }
 })
+
+const setup = Effect.map(setupGateway, ({ client }) => client)
 
 describe("an outside server behind the gateway", () => {
   it.effect("has its answers passed on as they are, also one that failed or waited for approval", () =>
@@ -123,6 +160,41 @@ describe("an outside server behind the gateway", () => {
       expect(failed).toMatchObject(failedCall)
       expect(approved).toMatchObject(written)
       expect(approved.content).toHaveLength(1)
+    }).pipe(Effect.provide(testServices))
+  )
+
+  it.effect("is sent the content of the files a call names, in base64, once the call is approved", () =>
+    Effect.gen(function* () {
+      const { client, upload } = yield* setupGateway
+      const uri = yield* upload(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]))
+      const attach = (...files: ReadonlyArray<{ readonly name: string; readonly data: string }>) =>
+        Effect.promise(() => client.callTool({ name: "notes__attach", arguments: { files } }))
+
+      const sent = yield* attach({ name: "photo", data: uri }, { name: "note", data: btoa("milk") })
+
+      expect(sent.content).toEqual([
+        { type: "text", text: "photo: 4 /9j/4A==" },
+        { type: "text", text: "note: 4 bWlsaw==" }
+      ])
+    }).pipe(Effect.provide(testServices))
+  )
+
+  it.effect("is not called with a file the gateway does not hold, or with more than fits in the arguments", () =>
+    Effect.gen(function* () {
+      const { client, upload } = yield* setupGateway
+      const large = yield* upload(new Uint8Array(9 * 1024 * 1024))
+      const attach = (...uris: ReadonlyArray<string>) =>
+        Effect.promise(() =>
+          client.callTool({ name: "notes__attach", arguments: { files: uris.map((data) => ({ name: "f", data })) } })
+        )
+
+      const gone = yield* attach(blobResourceUri(BlobId.make("0".repeat(32))))
+      const tooMuch = yield* attach(large, large)
+
+      expect(gone.isError).toBe(true)
+      expect(JSON.stringify(gone.content)).toContain("send it again")
+      expect(tooMuch.isError).toBe(true)
+      expect(JSON.stringify(tooMuch.content)).toContain("at most 16.0 MB fit")
     }).pipe(Effect.provide(testServices))
   )
 
