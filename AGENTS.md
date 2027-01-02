@@ -48,7 +48,7 @@ Migrations must keep the app online. A gateway applies them when it starts, whil
 ## Two ways to hurt yourself
 
 1. **Killing by pattern.** Your own shell's argv contains the same paths and ports as the process you mean, so `pkill -f` / `pgrep | kill` can kill you or another gateway on this machine. Stop only a PID you recorded at spawn, or the listener of your port (`ss -ltnpH 'sport = :<port>'`) after checking `/proc/<pid>/cwd` is this checkout.
-2. **Testing on the live gateway.** `~/.integrations` is the developer's real gateway, database, and keys, in use while you work. Test in a sandbox (`test-integrations-app`). The live install is touched only by the After Task Routine.
+2. **Testing on the live gateway.** `~/.integrations` is the developer's real gateway, database, and keys, in use while you work. Test in a sandbox (`test-integrations-app`).
 
 ## Verifying
 
@@ -57,10 +57,6 @@ Migrations must keep the app online. A gateway applies them when it starts, whil
 - **Test behavior.** A test earns its place by catching a regression in logic or wire behavior; one that restates the implementation does not.
 - **Run it for real.** Changes to the dashboard, the gateway's HTTP/MCP behavior, or CLI output get one pass in a sandbox with the `test-integrations-app` skill. UI claims in your reply come with screenshots.
 - **Debug from traces.** When something fails, read the trace before adding logging: every process appends its spans to `$INTEGRATIONS_HOME/logs/*.trace.ndjson`, and a failed request prints `(trace <id>)`. Queries are in `packages/observability/README.md`.
-
-## After Task Routine
-
-- refresh the local install of cli + gateway + dashboard, etc. when you finish a task or commit something
 
 ## Effect
 
