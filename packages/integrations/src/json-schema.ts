@@ -1,7 +1,8 @@
 import { Validator } from "@cfworker/json-schema"
 import type { OutputUnit, Schema as JsonSchemaDocument, SchemaDraft } from "@cfworker/json-schema"
-import { isJsonObject, isJsonString, property } from "@integragents/contracts"
+import { isJsonObject, isJsonString, objectEntries, property } from "@integragents/contracts"
 import type { Issue, Json, JsonObject } from "@integragents/contracts"
+import { filesIn } from "./files.ts"
 
 const draftOf = (schema: JsonObject): SchemaDraft => {
   const declared = property(schema, "$schema")
@@ -58,13 +59,32 @@ const issueOf =
     return { path: segments.length === 0 ? "(root)" : segments.join("."), message: unit.error }
   }
 
+const textConstraints = new Set(["pattern", "format", "minLength", "maxLength"])
+
+/** A property may have the name of a constraint; its schema is an object, where a constraint is text or a number. */
+const isTextConstraint = (key: string, value: Json): boolean =>
+  textConstraints.has(key) && (isJsonString(value) || Number.isFinite(value))
+
+const withoutTextConstraints = (schema: Json): Json => {
+  if (Array.isArray(schema)) return schema.map(withoutTextConstraints)
+  if (!isJsonObject(schema)) return schema
+  return Object.fromEntries(
+    Object.entries(schema)
+      .filter(([key, value]) => !isTextConstraint(key, value))
+      .map(([key, value]) => [key, key === "enum" || key === "const" ? value : withoutTextConstraints(value)])
+  )
+}
+
 /**
  * Where `value` fails `schema`, deepest places only and each once; nothing
  * when it fits, or when `schema` is not an object schema to check against.
+ * A value that names files is not held to what its text has to look like,
+ * which the content of a file decides and the tool checks.
  */
 export const jsonSchemaIssues = (schema: Json | undefined, value: Json): ReadonlyArray<Issue> | undefined => {
   if (schema === undefined || !isJsonObject(schema)) return undefined
-  const result = new Validator(asDocument(schema), draftOf(schema), false).validate(value)
+  const held = filesIn(value).length === 0 ? schema : withoutTextConstraints(schema)
+  const result = new Validator(asDocument(objectEntries(held)), draftOf(schema), false).validate(value)
   if (result.valid) return undefined
   const unaccepted = new Set(
     result.errors.flatMap((unit) => {
