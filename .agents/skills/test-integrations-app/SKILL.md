@@ -1,6 +1,6 @@
 ---
 name: test-integrations-app
-description: Run an isolated gateway, dashboard, and fixture MCP server from this checkout, then drive or screenshot the dashboard, exercise the CLIs and MCP end to end, and read the traces. Use when verifying a change in the real app, capturing dashboard screenshots, or reproducing a gateway bug.
+description: Run an isolated gateway, dashboard, and fixture MCP server from this checkout, then drive or screenshot the dashboard, exercise the CLI and MCP end to end, and read the traces. Use when verifying a change in the real app, capturing dashboard screenshots, or reproducing a gateway bug.
 ---
 
 # Test the integrations app
@@ -13,19 +13,19 @@ Everything runs in a **sandbox**: a throwaway `INTEGRATIONS_HOME` under `/tmp` w
 bun run scripts/test-env.ts up
 ```
 
-It prints the sandbox as JSON: `home`, `gateway.url`, `dashboard.url`, `fixture.url`, and `traces` (the directory holding the trace files). Keep that JSON; every later step uses its values. Reuse a live sandbox across turns: `status --home <home>` tells you whether it is still up, and `up --home <home>` restarts it on the same ports with its data intact.
+It prints the sandbox as JSON: `home`, `gateway.url`, `dashboard.url`, `fixture.url`, `adminKey`, and `traces` (the directory holding the trace files). Keep that JSON; every later step uses its values. Reuse a live sandbox across turns: `status --home <home>` tells you whether it is still up, and `up --home <home>` restarts it on the same ports with its data intact.
 
-A new sandbox comes seeded. The fixture MCP server (`scripts/fixture-mcp.ts`, the `echo`, `greet` and `weather` tools) is registered and connected as alias `org___fixture___default`, and `echo` is enabled on the `local` and `local-agent` profiles, set to run without asking on `local-agent`. `--no-seed` gives an empty gateway.
+A new sandbox comes seeded. The fixture MCP server (`scripts/fixture-mcp.ts`, the `echo`, `greet`, `weather` and `fingerprint` tools) is registered and connected as alias `fixture`, and `echo` is enabled on the `local` and `local-agent` profiles, set to run without asking on `local-agent`. `--no-seed` gives an empty gateway.
 
 Done when `status` reports `gatewayUp`, `dashboardUp`, and `fixtureUp` true.
 
 ## 2. Exercise the change
 
-Run the CLIs from this checkout: `apps/cli/src/agent.ts` is `i` and `apps/cli/src/main.ts` is `ii`. Prefix every call with `INTEGRATIONS_HOME=<home>`; that is what points them at the sandbox. The installed `i` and `ii` on PATH are the live install.
+Run `i` from this checkout: `apps/cli/src/main.ts`. Prefix every call with `INTEGRATIONS_HOME=<home>`; that is what points it at the sandbox. The installed `i` on PATH is the live install. Commands under `i gateway` that administer need the administrator key `up` printed as `adminKey`.
 
 ```sh
-INTEGRATIONS_HOME=<home> bun run apps/cli/src/agent.ts execute org___fixture___default echo '{"text":"hi"}'
-INTEGRATIONS_HOME=<home> bun run apps/cli/src/main.ts profiles           # --help lists every command
+INTEGRATIONS_HOME=<home> bun run apps/cli/src/main.ts execute fixture echo '{"text":"hi"}'
+INTEGRATIONS_URL=<gateway.url> INTEGRATIONS_API_KEY=<adminKey> bun run apps/cli/src/main.ts gateway profiles   # --help lists every command
 ```
 
 `<home>/gateway.json` holds the agent key for calling `<gateway.url>/mcp` directly.

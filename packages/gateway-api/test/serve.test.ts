@@ -2,13 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Layer, Schema } from "effect"
 import { FetchHttpClient, HttpClient } from "effect/http"
 import { GatewayMetadata, gatewayVersion } from "@integragents/contracts"
-import {
-  gatewayConfigPath,
-  operatorGatewayConfigPath,
-  readGatewayConfig,
-  readOperatorGatewayConfig,
-  resolveOperatorConnection
-} from "@integragents/contracts/gateway-config"
+import { gatewayConfigPath, readGatewayConfig } from "@integragents/contracts/gateway-config"
 import {
   Alias,
   defaultTenantId,
@@ -35,6 +29,9 @@ const gatewayOn = (hostname: string) =>
   )
 const gateway = gatewayOn("127.0.0.1")
 
+/** What the gateway takes for a request of its own dashboard, opened on this machine. */
+const asDashboard = { "sec-fetch-site": "same-origin" }
+
 describe("gateway service", { concurrent: true }, () => {
   it.live("binds to loopback and answers health", () =>
     Effect.gen(function* () {
@@ -50,16 +47,13 @@ describe("gateway service", { concurrent: true }, () => {
     }).pipe(Effect.provide(services))
   )
 
-  it.live("bootstraps separate local agent and operator profiles", () =>
+  it.live("keeps a key that cannot administer for the agents on this machine, and none that can", () =>
     Effect.gen(function* () {
       const running = yield* gateway
 
       const config = yield* Effect.promise(() => readGatewayConfig(running.service.home))
-      const operatorConfig = yield* Effect.promise(() => readOperatorGatewayConfig(running.service.home))
       expect(config?.port).toBe(running.port)
       expect(config?.apiKey).toMatch(/^igk_/)
-      expect(operatorConfig?.apiKey).toMatch(/^igk_/)
-      expect(operatorConfig?.apiKey).not.toBe(config?.apiKey)
 
       const operator = yield* running.service.store.findProfileByName(defaultTenantId, localProfileName)
       const agent = yield* running.service.store.findProfileByName(defaultTenantId, localAgentProfileName)
@@ -73,27 +67,24 @@ describe("gateway service", { concurrent: true }, () => {
       })
       expect(denied.status).toBe(403)
       const allowed = yield* HttpClient.get(`${running.url}/v1/profiles`, {
-        headers: { authorization: `Bearer ${operatorConfig?.apiKey ?? ""}` }
+        headers: asDashboard
       })
       expect(allowed.status).toBe(200)
     }).pipe(Effect.provide(services))
   )
 
-  it.live("replaces its own keys on a restart, and leaves alone the key an app was given", () =>
+  it.live("replaces its own key on a restart, and leaves alone the key an app was given", () =>
     Effect.gen(function* () {
       const home = yield* temporaryDirectory("gateway-restart-")
       const started = gatewayAt(home, { encryption: testEncryption })
       const appKey = yield* generateApiKey
-      const ownKeys = yield* Effect.scoped(
+      const ownKey = yield* Effect.scoped(
         Effect.gen(function* () {
           const { store } = (yield* started).service
           const agent = yield* store.findProfileByName(defaultTenantId, localAgentProfileName)
           if (agent === undefined) throw new Error("the gateway made no agent profile")
           yield* store.addApiKey({ id: appKey.id, profileId: agent.id, name: "Claude Code", hash: appKey.hash })
-          const configs = yield* Effect.promise(() =>
-            Promise.all([readGatewayConfig(home), readOperatorGatewayConfig(home)])
-          )
-          return configs.map((config) => config?.apiKey ?? "")
+          return (yield* Effect.promise(() => readGatewayConfig(home)))?.apiKey ?? ""
         })
       )
 
@@ -104,7 +95,7 @@ describe("gateway service", { concurrent: true }, () => {
           ({ status }) => status
         )
       expect(yield* statusWith(appKey.secret)).toBe(200)
-      expect(yield* Effect.forEach(ownKeys, statusWith)).toEqual([401, 401])
+      expect(yield* statusWith(ownKey)).toBe(401)
     }).pipe(Effect.provide(services))
   )
 
@@ -117,9 +108,8 @@ describe("gateway service", { concurrent: true }, () => {
       ] as const) {
         const running = yield* gatewayOn(hostname)
         const config = yield* Effect.promise(() => readGatewayConfig(running.service.home))
-        const operator = yield* Effect.promise(() => readOperatorGatewayConfig(running.service.home))
         const url = `http://${address}:${running.port}`
-        expect([running.url, config?.url, operator?.url]).toEqual([url, url, url])
+        expect([running.url, config?.url]).toEqual([url, url])
         expect((yield* HttpClient.get(`${url}/v1/health`)).status).toBe(200)
       }
     }).pipe(Effect.provide(services))
@@ -128,11 +118,10 @@ describe("gateway service", { concurrent: true }, () => {
   it.live("refuses to revoke the profiles it signs in with itself", () =>
     Effect.gen(function* () {
       const running = yield* gateway
-      const config = yield* Effect.promise(() => readOperatorGatewayConfig(running.service.home))
       for (const name of [localProfileName, localAgentProfileName]) {
         const profile = yield* running.service.store.findProfileByName(defaultTenantId, name)
         const refused = yield* HttpClient.post(`${running.url}/v1/profiles/${profile?.id ?? ""}/revoke`, {
-          headers: { authorization: `Bearer ${config?.apiKey ?? ""}` }
+          headers: { ...asDashboard, origin: running.url }
         })
         expect(refused.status).toBe(400)
         expect(yield* refused.json).toMatchObject({ _tag: "InvalidInput", field: "profile" })
@@ -148,10 +137,8 @@ describe("gateway service", { concurrent: true }, () => {
       const fs = yield* FileSystem.FileSystem
 
       const info = yield* Effect.orDie(fs.stat(gatewayConfigPath(running.service.home)))
-      const operatorInfo = yield* Effect.orDie(fs.stat(operatorGatewayConfigPath(running.service.home)))
 
       expect(Number(info.mode) & 0o777).toBe(0o600)
-      expect(Number(operatorInfo.mode) & 0o777).toBe(0o600)
     }).pipe(Effect.provide(services))
   )
 
@@ -174,7 +161,7 @@ describe("gateway service", { concurrent: true }, () => {
       const running = yield* gateway
 
       const ownPage = yield* HttpClient.get(`${running.url}/v1/profiles`, {
-        headers: { "sec-fetch-site": "same-origin" }
+        headers: asDashboard
       })
       expect(ownPage.status).toBe(200)
 
@@ -191,42 +178,10 @@ describe("gateway service", { concurrent: true }, () => {
       const { key } = yield* profileWithKey(running.service.store, "sandbox", [])
 
       const response = yield* HttpClient.get(`${running.url}/v1/profiles`, {
-        headers: { "sec-fetch-site": "same-origin", authorization: `Bearer ${key.secret}` }
+        headers: { ...asDashboard, authorization: `Bearer ${key.secret}` }
       })
 
       expect(response.status).toBe(403)
-    }).pipe(Effect.provide(services))
-  )
-
-  it.live("prefers an explicit environment over the local config file", () =>
-    Effect.gen(function* () {
-      const running = yield* gateway
-
-      const fromFile = yield* Effect.promise(() =>
-        resolveOperatorConnection({ INTEGRATIONS_HOME: running.service.home })
-      )
-      const agentFromFile = yield* Effect.promise(() => readGatewayConfig(running.service.home))
-      const fromEnvironment = yield* Effect.promise(() =>
-        resolveOperatorConnection({
-          INTEGRATIONS_HOME: running.service.home,
-          INTEGRATIONS_URL: "https://gateway.example",
-          INTEGRATIONS_ADMIN_API_KEY: "igk_remote"
-        })
-      )
-
-      expect(fromFile?.url).toBe(running.url)
-      expect(agentFromFile?.url).toBe(running.url)
-      expect(agentFromFile?.apiKey).not.toBe(fromFile?.apiKey)
-      expect(fromEnvironment?.url).toBe("https://gateway.example")
-      expect(fromEnvironment?.apiKey).toBe("igk_remote")
-    }).pipe(Effect.provide(services))
-  )
-
-  it.live("reports no connection when neither environment nor config exists", () =>
-    Effect.gen(function* () {
-      const home = yield* temporaryDirectory("gateway-empty-")
-
-      expect(yield* Effect.promise(() => resolveOperatorConnection({ INTEGRATIONS_HOME: home }))).toBeUndefined()
     }).pipe(Effect.provide(services))
   )
 

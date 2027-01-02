@@ -22,9 +22,12 @@ export const serviceEnvironment = (home: string, environment: NodeJS.ProcessEnv)
   INTEGRATIONS_HOME: home
 })
 
+/** How `i` is told to run the gateway in the foreground. */
+export const startArguments = ["gateway", "start"] as const
+
 const serviceArguments = (descriptor: ServiceDescriptor): ReadonlyArray<string> => [
   ...descriptor.program,
-  "serve",
+  ...startArguments,
   "--port",
   String(descriptor.port)
 ]

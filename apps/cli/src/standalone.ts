@@ -2,12 +2,12 @@
 import { mkdir } from "node:fs/promises"
 import path from "node:path"
 import { integrationsHome } from "@integragents/client"
-import { embeddedWebAssets } from "integrations:embedded-web"
-import packageMetadata from "../package.json" with { type: "json" }
+import { embeddedWebAssets, embeddedWebDigest } from "integrations:embedded-web"
 import { reportFailure } from "./failure.ts"
+import { startArguments } from "./service-descriptors.ts"
 
 const webDirectory = async (): Promise<string> => {
-  const directory = path.join(integrationsHome(), "runtime", packageMetadata.version, "web")
+  const directory = path.join(integrationsHome(), "runtime", `web-${embeddedWebDigest}`)
   const marker = path.join(directory, ".complete")
   if (await Bun.file(marker).exists()) return directory
 
@@ -16,22 +16,17 @@ const webDirectory = async (): Promise<string> => {
     await mkdir(path.dirname(destination), { recursive: true })
     await Bun.write(destination, Bun.file(asset.source))
   }
-  await Bun.write(marker, `${packageMetadata.version}\n`)
+  await Bun.write(marker, "")
   return directory
 }
 
 try {
   const argv = process.argv.slice(2)
-  if (path.basename(process.argv0) === "i") {
-    const { main } = await import("./agent.ts")
-    await main(argv)
-  } else {
-    if (argv[0] === "serve") {
-      process.env["INTEGRATIONS_WEB_DIR"] ??= await webDirectory()
-    }
-    const { main } = await import("./main.ts")
-    await main(argv)
+  if (startArguments.every((word, index) => argv[index] === word)) {
+    process.env["INTEGRATIONS_WEB_DIR"] ??= await webDirectory()
   }
+  const { main } = await import("./main.ts")
+  await main(argv)
 } catch (error) {
   process.exitCode = reportFailure(error)
 }

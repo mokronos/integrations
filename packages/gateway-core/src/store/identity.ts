@@ -4,14 +4,13 @@ import {
   ExternalIdentity,
   IdentityProvider,
   Login,
-  LoginHandoff,
-  LoginHandoffHash,
+  SignInStateHash,
   SubjectId,
   TenantId
 } from "../domain.ts"
 import type { SessionTokenHash, Subject, Tenant } from "../domain.ts"
 import { PasswordHash } from "../login/passwords.ts"
-import { millis, Millis, NullableMillis } from "./columns.ts"
+import { millis, Millis } from "./columns.ts"
 import { now, operation, stored } from "./sql.ts"
 import type { GatewayStoreError, StoreQueries } from "./sql.ts"
 
@@ -78,21 +77,9 @@ export interface IdentityStore {
   ): Effect.Effect<ExternalIdentity | undefined, GatewayStoreError>
   listExternalIdentities(subjectId: SubjectId): Effect.Effect<ReadonlyArray<ExternalIdentity>, GatewayStoreError>
 
-  createLoginHandoff(input: {
-    readonly requestHash: LoginHandoffHash
-    readonly expiresAt: Date
-  }): Effect.Effect<void, GatewayStoreError>
-  getLoginHandoff(requestHash: LoginHandoffHash): Effect.Effect<LoginHandoff | undefined, GatewayStoreError>
-  completeLoginHandoff(input: {
-    readonly requestHash: LoginHandoffHash
-    readonly subjectId: SubjectId
-    readonly tenantId: TenantId
-    readonly email: string
-  }): Effect.Effect<boolean, GatewayStoreError>
-  collectLoginHandoff(requestHash: LoginHandoffHash): Effect.Effect<boolean, GatewayStoreError>
   createIdentityOAuthState(input: IdentityOAuthStateRecord): Effect.Effect<void, GatewayStoreError>
   consumeIdentityOAuthState(
-    stateHash: LoginHandoffHash
+    stateHash: SignInStateHash
   ): Effect.Effect<IdentityOAuthStateRecord | undefined, GatewayStoreError>
   deleteExpiredIdentityFlows(now: Date): Effect.Effect<number, GatewayStoreError>
 }
@@ -144,32 +131,14 @@ const ExternalIdentityRow = Schema.Struct({
   })
 )
 
-const LoginHandoffRow = Schema.Struct({
-  ...LoginHandoff.fields,
-  createdAt: Millis,
-  expiresAt: Millis,
-  collectedAt: NullableMillis
-}).pipe(
-  Schema.encodeKeys({
-    requestHash: "request_hash",
-    subjectId: "subject_id",
-    tenantId: "tenant_id",
-    createdAt: "created_at",
-    expiresAt: "expires_at",
-    collectedAt: "collected_at"
-  })
-)
-
 const IdentityOAuthStateRow = Schema.Struct({
-  stateHash: LoginHandoffHash,
+  stateHash: SignInStateHash,
   provider: IdentityProvider,
-  handoffHash: Schema.NullOr(LoginHandoffHash),
   returnPath: Schema.NullOr(Schema.String),
   expiresAt: Millis
 }).pipe(
   Schema.encodeKeys({
     stateHash: "state_hash",
-    handoffHash: "handoff_hash",
     returnPath: "return_path",
     expiresAt: "expires_at"
   })
@@ -338,64 +307,14 @@ export const identityStore = (db: StoreQueries): IdentityStore => ({
       ])
     ),
 
-  createLoginHandoff: (input) =>
-    operation(
-      "createLoginHandoff",
-      Effect.gen(function* () {
-        yield* db.run(
-          `INSERT INTO gateway_login_handoff
-         (request_hash, subject_id, tenant_id, email, created_at, expires_at, collected_at)
-       VALUES (?, NULL, NULL, NULL, ?, ?, NULL)`,
-          [input.requestHash, yield* now, millis(input.expiresAt)]
-        )
-      })
-    ),
-
-  getLoginHandoff: (requestHash) =>
-    operation(
-      "getLoginHandoff",
-      db.one(LoginHandoffRow, "SELECT * FROM gateway_login_handoff WHERE request_hash = ?", [requestHash])
-    ),
-
-  completeLoginHandoff: (input) =>
-    operation(
-      "completeLoginHandoff",
-      Effect.gen(function* () {
-        const changed = yield* db.changed(
-          `UPDATE gateway_login_handoff
-          SET subject_id = ?, tenant_id = ?, email = ?
-        WHERE request_hash = ? AND collected_at IS NULL AND expires_at > ?
-        RETURNING request_hash`,
-          [input.subjectId, input.tenantId, input.email, input.requestHash, yield* now]
-        )
-        return changed > 0
-      })
-    ),
-
-  collectLoginHandoff: (requestHash) =>
-    operation(
-      "collectLoginHandoff",
-      Effect.gen(function* () {
-        const at = yield* now
-        const changed = yield* db.changed(
-          `UPDATE gateway_login_handoff SET collected_at = ?
-        WHERE request_hash = ? AND subject_id IS NOT NULL
-          AND collected_at IS NULL AND expires_at > ?
-        RETURNING request_hash`,
-          [at, requestHash, at]
-        )
-        return changed > 0
-      })
-    ),
-
   createIdentityOAuthState: (input) =>
     operation(
       "createIdentityOAuthState",
       db.run(
         `INSERT INTO gateway_identity_oauth_state
-       (state_hash, provider, handoff_hash, return_path, expires_at)
-     VALUES (?, ?, ?, ?, ?)`,
-        [input.stateHash, input.provider, input.handoffHash, input.returnPath, millis(input.expiresAt)]
+       (state_hash, provider, return_path, expires_at)
+     VALUES (?, ?, ?, ?)`,
+        [input.stateHash, input.provider, input.returnPath, millis(input.expiresAt)]
       )
     ),
 
@@ -414,16 +333,6 @@ export const identityStore = (db: StoreQueries): IdentityStore => ({
   deleteExpiredIdentityFlows: (at) =>
     operation(
       "deleteExpiredIdentityFlows",
-      Effect.gen(function* () {
-        const states = yield* db.changed(
-          "DELETE FROM gateway_identity_oauth_state WHERE expires_at <= ? RETURNING state_hash",
-          [millis(at)]
-        )
-        const handoffs = yield* db.changed(
-          "DELETE FROM gateway_login_handoff WHERE expires_at <= ? RETURNING request_hash",
-          [millis(at)]
-        )
-        return states + handoffs
-      })
+      db.changed("DELETE FROM gateway_identity_oauth_state WHERE expires_at <= ? RETURNING state_hash", [millis(at)])
     )
 })

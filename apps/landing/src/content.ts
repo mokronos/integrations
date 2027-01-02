@@ -57,7 +57,7 @@ export const STEPS: ReadonlyArray<Step> = [
   {
     n: "01",
     title: "Install the gateway",
-    body: "Download the standalone release, then run ii install. No Git, Bun, npm, or local build required.",
+    body: "Download the standalone release, then run i gateway install. No Git, Bun, npm, or local build required.",
     icon: Server
   },
   {
@@ -124,13 +124,13 @@ export const DEPLOYMENTS: ReadonlyArray<Deployment> = [
     title: "Local",
     tag: "Recommended",
     body: "A per-user service on Linux or macOS. It survives reboots, keeps state in ~/.integrations, and the CLI finds it with no configuration.",
-    command: "ii install",
+    command: "i gateway install",
     icon: Laptop
   },
   {
     title: "Self-hosted",
     body: "The same binary on a server you control, behind TLS. Every machine and teammate shares one catalog, one set of credentials, one audit trail.",
-    command: "ii serve --host 0.0.0.0",
+    command: "i gateway start --host 0.0.0.0",
     icon: Server
   },
   {

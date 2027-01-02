@@ -1,6 +1,6 @@
 import { describe, expect, test } from "@effect/vitest"
 import { createHash } from "node:crypto"
-import { chmod, mkdir, readlink } from "node:fs/promises"
+import { chmod, mkdir, readdir, readlink, symlink } from "node:fs/promises"
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -74,10 +74,11 @@ cp "$FIXTURE_RELEASE/\${url##*/}" "$output"
     expect(`install exit ${first.exitCode}: ${first.stderr}`).toBe("install exit 0: ")
     expect(first.stdout).toContain("integrations latest installed")
     expect(await readlink(path.join(binaries, "i"))).toBe("integrations")
-    expect(await readlink(path.join(binaries, "ii"))).toBe("integrations")
     expect(run([path.join(binaries, "i")], environment).stdout).toBe("standalone-release\n")
 
+    await symlink("integrations", path.join(binaries, "ii"))
     const upgrade = run(["sh", installer, "--bin-dir", binaries], environment)
     expect(`upgrade exit ${upgrade.exitCode}: ${upgrade.stderr}`).toBe("upgrade exit 0: ")
+    expect((await readdir(binaries)).sort()).toEqual(["i", "integrations"])
   })
 })

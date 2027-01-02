@@ -11,7 +11,7 @@ import {
   AuditId,
   ProfileId,
   ApprovalRuleId,
-  LoginHandoffHash,
+  SignInStateHash,
   OAuthApplicationId,
   OAuthGrantId,
   SubjectId,
@@ -54,18 +54,18 @@ export const generateApiKey: Effect.Effect<IssuedApiKey, never, CryptoServices> 
 export const hashApiKey = (secret: string): Effect.Effect<ApiKeyHash, never, CryptoServices> =>
   Effect.map(sha256Hex(secret), ApiKeyHash.make)
 
-export interface IssuedLoginHandoff {
+export interface IssuedSignInState {
   readonly secret: string
-  readonly hash: LoginHandoffHash
+  readonly hash: SignInStateHash
 }
 
-export const generateLoginHandoff: Effect.Effect<IssuedLoginHandoff, never, CryptoServices> = Effect.gen(function* () {
+export const generateSignInState: Effect.Effect<IssuedSignInState, never, CryptoServices> = Effect.gen(function* () {
   const secret = yield* prefixedSecret("igl_")
-  return { secret, hash: yield* hashLoginHandoff(secret) }
+  return { secret, hash: yield* hashSignInState(secret) }
 })
 
-export const hashLoginHandoff = (secret: string): Effect.Effect<LoginHandoffHash, never, CryptoServices> =>
-  Effect.map(sha256Hex(secret), LoginHandoffHash.make)
+export const hashSignInState = (secret: string): Effect.Effect<SignInStateHash, never, CryptoServices> =>
+  Effect.map(sha256Hex(secret), SignInStateHash.make)
 
 export const generateApprovalSigningSecret: Effect.Effect<string, never, CryptoServices> = prefixedSecret("igs_")
 

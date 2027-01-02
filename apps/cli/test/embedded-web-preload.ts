@@ -4,6 +4,9 @@ import { plugin } from "bun"
 plugin({
   name: "embedded-web",
   setup(build) {
-    build.module("integrations:embedded-web", () => ({ exports: { embeddedWebAssets: [] }, loader: "object" }))
+    build.module("integrations:embedded-web", () => ({
+      exports: { embeddedWebAssets: [], embeddedWebDigest: "test" },
+      loader: "object"
+    }))
   }
 })

@@ -23,7 +23,8 @@ import type {
   ToolName
 } from "@integragents/contracts"
 import { decideWaitingApproval, invokeAsProfile } from "@integragents/gateway-core"
-import type { CallOrigin, Interaction } from "@integragents/gateway-core"
+import type { CallOrigin, Interaction, OAuthActor } from "@integragents/gateway-core"
+import { CliLogin, startCliLogin } from "./cli-login.ts"
 import { connectService, searchServices, ServiceConnection, ServiceSearch, sessionLink } from "./agent-services.ts"
 import { mayConnect } from "./mcp-instructions.ts"
 import { capture } from "./observability.ts"
@@ -358,6 +359,23 @@ const connectServiceTool = agentTool({
     })
 })
 
-/** The gateway's own tools for a profile, beside its integrations' tools. */
-export const agentToolsFor = (profile: Profile): ReadonlyArray<AgentTool> =>
-  mayConnect(profile) ? [searchServicesTool, connectServiceTool] : []
+const setUpCliTool = (actor: OAuthActor): AgentTool =>
+  agentTool({
+    name: "set_up_cli",
+    title: "Set up the i command",
+    description:
+      "Get the commands that install `i` on the machine you have a shell on and log it in to this gateway with the " +
+      "access you have here. `i` calls the same tools from a shell: use it to send a local file to a tool, to save a " +
+      "file a tool returns, or to chain and repeat calls. Run `i whoami` first: if it names this gateway you need " +
+      "nothing, and if it names another one, ask your user before you switch it.",
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    input: Schema.Struct({}),
+    output: CliLogin,
+    run: ({ profile }) => Effect.map(startCliLogin(profile, actor), ok)
+  })
+
+/** The gateway's own tools for a profile, beside its integrations' tools; `cliFor` is the app `i` may be set up for. */
+export const agentToolsFor = (profile: Profile, cliFor: OAuthActor | undefined): ReadonlyArray<AgentTool> => [
+  ...(mayConnect(profile) ? [searchServicesTool, connectServiceTool] : []),
+  ...(cliFor === undefined ? [] : [setUpCliTool(cliFor)])
+]

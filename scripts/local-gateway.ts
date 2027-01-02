@@ -3,7 +3,7 @@ import * as BunServices from "@effect/platform-bun/BunServices"
 import type { ChildProcessSpawner } from "effect/process"
 import { FetchHttpClient, type HttpClient } from "effect/http"
 import { defaultGatewayPort, integrationsHome, readGatewayConfig } from "@integragents/client"
-import { operatorProgram } from "../apps/cli/install-local.ts"
+import { sourceProgram } from "../apps/cli/install-local.ts"
 import { serviceLabel } from "../apps/cli/src/service-descriptors.ts"
 import {
   installService,
@@ -39,7 +39,7 @@ export const stopLocalGateway = async (): Promise<LocalGateway> => {
 }
 
 export const startLocalGateway = async ({ registered, port }: LocalGateway): Promise<void> => {
-  const program = operatorProgram()
+  const program = sourceProgram()
   if (registered) {
     const descriptor = await run(installService({ program, port }))
     console.log(`restarted ${serviceLabel} on port ${descriptor.port}`)

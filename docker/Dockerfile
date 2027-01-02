@@ -27,6 +27,6 @@ COPY --from=build /out/integrations /usr/local/bin/integrations
 COPY --from=build --chown=nonroot:nonroot /out/data /data
 VOLUME ["/data"]
 EXPOSE 4788
-HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --start-interval=1s --retries=3 CMD ["/usr/local/bin/integrations", "health"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --start-interval=1s --retries=3 CMD ["/usr/local/bin/integrations", "gateway", "health"]
 ENTRYPOINT ["/usr/local/bin/integrations"]
-CMD ["serve", "--host", "0.0.0.0", "--port", "4788"]
+CMD ["gateway", "start", "--host", "0.0.0.0", "--port", "4788"]

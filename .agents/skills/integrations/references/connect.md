@@ -50,7 +50,9 @@ If a service offers several ways to authorize, choose with `--template`;
 ## The gateway itself
 
 - `i whoami` shows which gateway, profile and person `i` acts for.
-- "No integrations gateway configured": if you were given a gateway URL, run
+- "No integrations gateway configured": if you also reach the gateway over MCP,
+  call its `set_up_cli` tool and run the `login` command it answers with; nobody
+  has to approve it. Otherwise, if you were given a gateway URL, run
   `i login --url <url>`. It prints a link and a code. Ask the user to open the
   link, check the code and approve it, then run `i login` again.
 - Gateway unavailable: retry the same command once. If it still fails, tell the

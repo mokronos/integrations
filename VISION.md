@@ -64,8 +64,8 @@ or unclassified tools require approval. The gateway UI edits a profile's tools
 in bulk by integration or tool, on the profile itself.
 
 Humans may sign into the dashboard with a password or an identity provider.
-The `ii` operator CLI starts that same provider flow in a browser and collects a
-short-lived one-use handoff, rather than asking the human to copy a token.
+The `i` CLI shows a short-lived code that a signed-in person approves for a
+profile, rather than asking them to copy a token.
 
 Clients may include:
 

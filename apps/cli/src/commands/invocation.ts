@@ -14,6 +14,7 @@ import { Argument, Command, Flag } from "effect/cli"
 import {
   IdempotencyKey,
   InvocationOutcome,
+  localFileKey,
   PositiveInt,
   ToolName,
   whenPresent,
@@ -196,7 +197,12 @@ export const executeCommand = Command.make(
   {
     alias: Argument.String("alias").pipe(Argument.withDescription("Connection alias, as listed by `i tools`")),
     tool: Argument.String("tool").pipe(Argument.withSchema(ToolName), Argument.withDescription("Tool name")),
-    json: Argument.String("json").pipe(Argument.optional, Argument.withDescription("Arguments as JSON (default: {})")),
+    json: Argument.String("json").pipe(
+      Argument.optional,
+      Argument.withDescription(
+        `Arguments as JSON (default: {}). To send a local file, put {"${localFileKey}":"<path>"} in the argument that takes its content, base64 included`
+      )
+    ),
     argsFile: Flag.String("args-file").pipe(Flag.optional, Flag.withDescription("Read the JSON arguments from a file")),
     pages: Flag.String("pages").pipe(
       Flag.withSchema(Paging),

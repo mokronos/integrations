@@ -4,7 +4,6 @@ import type { IncomingHttpHeaders } from "node:http"
 import path from "node:path"
 import { gunzipSync } from "node:zlib"
 import { Effect, FileSystem } from "effect"
-import { readOperatorGatewayConfig } from "@integragents/contracts/gateway-config"
 import { defaultTenantId } from "@integragents/gateway-core"
 import { nativeConnect } from "@integragents/integrations/native-egress"
 import { localProfileName, serveGateway } from "../src/index.ts"
@@ -47,6 +46,9 @@ const ask = (url: string, asked: Asked = {}): Effect.Effect<Answer> =>
     return Effect.sync(() => outgoing.destroy())
   })
 
+/** What the gateway takes for a request of its own dashboard, opened on this machine. */
+const asDashboard = { "sec-fetch-site": "same-origin" }
+
 const served = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const home = yield* temporaryDirectory("gateway-compression-")
@@ -57,9 +59,8 @@ const served = Effect.gen(function* () {
     Effect.promise(() => serveGateway({ home, port: 0, connect: nativeConnect, webDirectory })),
     (gateway) => Effect.promise(() => gateway.stop())
   )
-  const operator = yield* Effect.promise(() => readOperatorGatewayConfig(home))
   const profile = yield* running.service.store.findProfileByName(defaultTenantId, localProfileName)
-  return { url: running.url, authorization: `Bearer ${operator?.apiKey ?? ""}`, profileId: profile?.id ?? "" }
+  return { url: running.url, profileId: profile?.id ?? "" }
 })
 
 describe("what a browser downloads", { concurrent: true }, () => {
@@ -119,8 +120,8 @@ describe("what a browser downloads", { concurrent: true }, () => {
 
   it.live("gzips the JSON it lists, but not the answer that hands out a key", () =>
     Effect.gen(function* () {
-      const { url, authorization, profileId } = yield* served
-      const headers = { authorization, "accept-encoding": "gzip", "content-type": "application/json" }
+      const { url, profileId } = yield* served
+      const headers = { ...asDashboard, "accept-encoding": "gzip", "content-type": "application/json" }
       const keys = `${url}/v1/profiles/${profileId}/keys`
 
       const name = "caller's own text, ".repeat(200).trim()
@@ -141,10 +142,10 @@ describe("what a browser downloads", { concurrent: true }, () => {
 
   it.live("sends the first event at once to a browser that accepts gzip", () =>
     Effect.gen(function* () {
-      const { url, authorization } = yield* served
+      const { url } = yield* served
 
       const answer = yield* ask(`${url}/v1/events`, {
-        headers: { authorization, "accept-encoding": "gzip, deflate, br, zstd" },
+        headers: { ...asDashboard, "accept-encoding": "gzip, deflate, br, zstd" },
         firstChunkOnly: true
       }).pipe(Effect.timeout("3 seconds"))
 

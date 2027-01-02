@@ -1,13 +1,8 @@
 import { chmod, lstat, mkdir, readlink, rm, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import path from "node:path"
-
-interface Installable {
-  readonly name: "i" | "ii"
-  readonly entry: string
-  /** Where the entry is compiled to; one that runs from its sources has none. */
-  readonly compiled?: string
-}
+import { Schema } from "effect"
+import { buildRelease, CompileTarget } from "../../scripts/build-release.ts"
 
 interface InstallOptions {
   readonly directory: string
@@ -16,29 +11,27 @@ interface InstallOptions {
 const packageDirectory = import.meta.dirname
 export const repositoryDirectory = path.resolve(packageDirectory, "../..")
 
-const operatorEntry = path.join(packageDirectory, "src", "main.ts")
+const executable = path.join(packageDirectory, "dist", "i")
 
-const installables: ReadonlyArray<Installable> = [
-  {
-    name: "i",
-    entry: path.join(packageDirectory, "src", "agent.ts"),
-    compiled: path.join(packageDirectory, "dist", "i")
-  },
-  { name: "ii", entry: operatorEntry }
+/** Runs `i` from this checkout's sources. */
+export const sourceProgram = (): ReadonlyArray<string> => [
+  process.execPath,
+  path.join(packageDirectory, "src", "main.ts")
 ]
 
-export const operatorProgram = (): ReadonlyArray<string> => [process.execPath, operatorEntry]
-
-export const usage = `Install this working tree's i and ii binaries onto PATH.
+export const usage = `Install this working tree's i onto PATH.
 
 Usage:
   bun run install:local [--dir <directory>]
 
-Agents start \`i\` for every call, so it is compiled: re-run this after changing
-its sources. \`ii\` runs the TypeScript sources through this checkout's Bun
-executable, so changes to it take effect without reinstalling. The default
-directory is the first existing directory of ~/.bun/bin or ~/.local/bin, falling back to ~/.local/bin.
+It is the executable a release ships, so re-run this after changing its sources
+or the dashboard. The default directory is the first existing directory of
+~/.bun/bin or ~/.local/bin, falling back to ~/.local/bin.
 `
+
+const hostTarget = Schema.decodeUnknownSync(CompileTarget)(
+  `bun-${process.platform}-${process.arch}${process.platform === "linux" && process.arch === "x64" ? "-baseline" : ""}`
+)
 
 const candidateDirectories = (): ReadonlyArray<string> => [
   path.join(homedir(), ".bun", "bin"),
@@ -94,24 +87,10 @@ const clearTarget = async (target: string): Promise<void> => {
 
 const shellQuote = (value: string): string => `'${value.replaceAll("'", `'"'"'`)}'`
 
-const commandOf = ({ entry, compiled }: Installable): ReadonlyArray<string> =>
-  compiled === undefined ? [process.execPath, entry] : [compiled]
-
-const compile = async ({ name, entry }: Installable, outfile: string): Promise<void> => {
-  const result = await Bun.build({
-    entrypoints: [entry],
-    compile: { outfile },
-    minify: true,
-    format: "esm",
-    bytecode: true
-  })
-  if (!result.success) throw new Error(`Could not compile ${name}: ${result.logs.map(String).join("\n")}`)
-}
-
-const shim = (installable: Installable): string => `#!/usr/bin/env sh
-# Local development install of ${installable.name}, written by: bun run install:local
+const shim = `#!/usr/bin/env sh
+# Local development install of i, written by: bun run install:local
 # Runs the working tree at ${repositoryDirectory}. Re-run after moving it.
-exec ${commandOf(installable).map(shellQuote).join(" ")} "$@"
+exec ${shellQuote(executable)} "$@"
 `
 
 const shellPathEntries = (): ReadonlyArray<string> => {
@@ -140,20 +119,14 @@ const shadowingWarning = async (target: string): Promise<string | undefined> => 
 
 export const installLocal = async (options: InstallOptions): Promise<void> => {
   await mkdir(options.directory, { recursive: true })
-  for (const installable of installables) {
-    if (!(await Bun.file(installable.entry).exists())) {
-      throw new Error(`CLI entry point is missing: ${installable.entry}`)
-    }
-    const target = path.join(options.directory, installable.name)
-    await clearTarget(target)
-    if (installable.compiled !== undefined) await compile(installable, installable.compiled)
-    await writeFile(target, shim(installable), { mode: 0o755 })
-    await chmod(target, 0o755)
-    console.log(`installed ${installable.name} -> ${target}`)
-    const warning = await shadowingWarning(target)
-    if (warning !== undefined) console.warn(`warning: ${warning}`)
-  }
-  console.log("changes to ii take effect at once; re-run this after changing i")
+  const target = path.join(options.directory, "i")
+  await clearTarget(target)
+  await buildRelease(hostTarget, executable)
+  await writeFile(target, shim, { mode: 0o755 })
+  await chmod(target, 0o755)
+  console.log(`installed i -> ${target}`)
+  const warning = await shadowingWarning(target)
+  if (warning !== undefined) console.warn(`warning: ${warning}`)
 }
 
 const main = async (): Promise<void> => {

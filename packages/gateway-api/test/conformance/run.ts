@@ -20,7 +20,7 @@ import {
   ProfileToolInput,
   whenPresentMap
 } from "@integragents/contracts"
-import { readGatewayConfig, readOperatorGatewayConfig } from "@integragents/contracts/gateway-config"
+import { readGatewayConfig } from "@integragents/contracts/gateway-config"
 import { nativeConnect } from "@integragents/integrations/native-egress"
 import { serveGateway } from "../../src/index.ts"
 
@@ -231,7 +231,6 @@ const testServer = async (): Promise<boolean> => {
   const app = new Client({ name: "conformance-setup", version: "1.0.0" })
   try {
     const agentKey = (await readGatewayConfig(home))?.apiKey ?? ""
-    const operatorKey = (await readOperatorGatewayConfig(home))?.apiKey ?? ""
     await app.connect(
       new StreamableHTTPClientTransport(new URL(`${gateway.url}/mcp`), {
         requestInit: { headers: { authorization: `Bearer ${agentKey}` } }
@@ -246,7 +245,7 @@ const testServer = async (): Promise<boolean> => {
     const administer = async (pathname: string, body?: typeof ProfileTools.Type) => {
       const answer = await fetch(`${gateway.url}${pathname}`, {
         method: body === undefined ? "GET" : "POST",
-        headers: { authorization: `Bearer ${operatorKey}`, "content-type": "application/json" },
+        headers: { "sec-fetch-site": "same-origin", origin: gateway.url, "content-type": "application/json" },
         ...whenPresentMap("body", body, (sent) => JSON.stringify(sent))
       })
       if (!answer.ok) throw new Error(`${pathname}: ${await answer.text()}`)

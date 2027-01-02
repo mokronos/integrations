@@ -180,13 +180,13 @@ type Polled =
   | { readonly status: "refused"; readonly reason: string }
 
 /** One poll of the token endpoint: tokens once the person approved, otherwise where the request stands. */
-const poll = (server: oauth.AuthorizationServer, issuer: URL, clientId: string, pending: PendingDevice) =>
+const poll = (server: oauth.AuthorizationServer, issuer: URL, clientId: string, deviceCode: string) =>
   oauthExchange(async () => {
     const client = { client_id: clientId }
     return oauth.processDeviceCodeResponse(
       server,
       client,
-      await oauth.deviceCodeGrantRequest(server, client, oauth.None(), pending.deviceCode, {
+      await oauth.deviceCodeGrantRequest(server, client, oauth.None(), deviceCode, {
         additionalParameters: { resource: issuer.origin },
         ...transport(issuer)
       })
@@ -296,12 +296,12 @@ export const loginToGateway = Effect.fn("AgentLogin.login")(function* (input: {
 
   if (Option.isNone(input.wait)) {
     if (Option.isNone(waiting)) return { status: "pending", url, pending } satisfies LoginResult
-    return yield* settle(yield* poll(server, issuer, clientId, pending))
+    return yield* settle(yield* poll(server, issuer, clientId, pending.deviceCode))
   }
 
   yield* input.onPending(pending)
   const patience = Duration.min(input.wait.value, Duration.millis(Math.max(0, pending.expiresAt - now)))
-  const polled = yield* poll(server, issuer, clientId, pending).pipe(
+  const polled = yield* poll(server, issuer, clientId, pending.deviceCode).pipe(
     Effect.repeat({
       schedule: Schedule.spaced(Duration.seconds(pending.intervalSeconds)),
       while: (result) => result.status === "pending"
@@ -312,6 +312,25 @@ export const loginToGateway = Effect.fn("AgentLogin.login")(function* (input: {
     })
   )
   return yield* settle(polled)
+})
+
+/** Logs in with a code an MCP app was given for its own profile; the code works once, so a failure needs a new one. */
+export const loginWithCode = Effect.fn("AgentLogin.loginWithCode")(function* (input: {
+  readonly url: string
+  readonly code: string
+}) {
+  const url = input.url.replace(/\/+$/, "")
+  const issuer = new URL(new URL(url).origin)
+  const [clientId, deviceCode] = input.code.split(".")
+  if (clientId === undefined || deviceCode === undefined) {
+    return yield* cliError("That is not a code `set_up_cli` gave. Call it again and run its `login` command as it is.")
+  }
+  const polled = yield* poll(yield* authorizationServer(issuer), issuer, clientId, deviceCode)
+  if (polled.status !== "authenticated") {
+    return yield* cliError("This code was already used or has expired. Call `set_up_cli` again for a new one.")
+  }
+  yield* writeLogin({ url, issuer: issuer.origin, clientId, tokens: polled.tokens })
+  return url
 })
 
 const lockStaleAfter = Duration.seconds(30)
@@ -429,7 +448,7 @@ export const connectToGateway = Effect.fn("Cli.connectToGateway")(function* (): 
   const connection = (yield* loggedIn()) ?? (yield* localGateway)
   if (connection === undefined) {
     return yield* cliError(
-      "No integrations gateway configured. Run `i login --url <gateway>`, set INTEGRATIONS_URL and INTEGRATIONS_API_KEY, or start the local gateway with `ii serve`."
+      "No integrations gateway configured. Run `i login --url <gateway>`, set INTEGRATIONS_URL and INTEGRATIONS_API_KEY, or start the local gateway with `i gateway start`."
     )
   }
   return yield* gatewayTransport(connection)

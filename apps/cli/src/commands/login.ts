@@ -2,7 +2,13 @@ import { AgentApi } from "@integragents/client"
 import { HttpApiClient } from "effect/http-api"
 import { DateTime, Duration, Effect, Option } from "effect"
 import { Command, Flag } from "effect/cli"
-import { forgetAgentLogin, loginToGateway, savedLoginIdentity, savedLoginUrl } from "../agent-credentials.ts"
+import {
+  forgetAgentLogin,
+  loginToGateway,
+  loginWithCode,
+  savedLoginIdentity,
+  savedLoginUrl
+} from "../agent-credentials.ts"
 import { gatewayTask } from "../tasks.ts"
 import { cliError, resolveGatewayUrl } from "../connection.ts"
 import { jsonOutput, writeStdoutLine } from "../output.ts"
@@ -23,7 +29,10 @@ const pendingOutput = (pending: {
     false
   )
 
-export const agentLoginCommand = Command.make(
+const authenticatedOutput = (gateway: string) =>
+  jsonOutput({ status: "authenticated", gateway, next: "Run `i integrations` to see what you can use." }, false)
+
+export const loginCommand = Command.make(
   "login",
   {
     url: Flag.String("url").pipe(
@@ -32,12 +41,16 @@ export const agentLoginCommand = Command.make(
         "The gateway to log in to. Defaults to the last login, INTEGRATIONS_URL, or the local gateway"
       )
     ),
+    code: Flag.String("code").pipe(
+      Flag.optional,
+      Flag.withDescription("A one-time code from the gateway's `set_up_cli` MCP tool, which needs no approval")
+    ),
     wait: Flag.Boolean("wait").pipe(
       Flag.withDefault(false),
       Flag.withDescription("Keep waiting until the code is approved or expires, instead of checking once")
     )
   },
-  ({ url, wait }) =>
+  ({ url, code, wait }) =>
     Effect.gen(function* () {
       const gateway = Option.isSome(url) ? url.value : ((yield* savedLoginUrl) ?? (yield* resolveGatewayUrl()))
       if (!URL.canParse(gateway)) {
@@ -57,6 +70,9 @@ export const agentLoginCommand = Command.make(
           )
         )
       }
+      if (Option.isSome(code)) {
+        return yield* writeStdoutLine(authenticatedOutput(yield* loginWithCode({ url: gateway, code: code.value })))
+      }
       const result = yield* loginToGateway({
         url: gateway,
         wait: wait ? Option.some(Duration.minutes(10)) : Option.none(),
@@ -66,16 +82,7 @@ export const agentLoginCommand = Command.make(
         if (wait) return yield* cliError("Nobody approved the login in time. Run `i login` again for another try.")
         return yield* writeStdoutLine(pendingOutput(result.pending))
       }
-      yield* writeStdoutLine(
-        jsonOutput(
-          {
-            status: "authenticated",
-            gateway: result.url,
-            next: "Run `i integrations` to see what you can use."
-          },
-          false
-        )
-      )
+      yield* writeStdoutLine(authenticatedOutput(result.url))
     })
 ).pipe(
   Command.withDescription(
@@ -83,7 +90,7 @@ export const agentLoginCommand = Command.make(
   )
 )
 
-export const agentLogoutCommand = Command.make("logout", {}, () =>
+export const logoutCommand = Command.make("logout", {}, () =>
   forgetAgentLogin().pipe(
     Effect.flatMap(() =>
       writeStdoutLine(

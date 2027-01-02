@@ -1,11 +1,20 @@
-import { randomBytes } from "node:crypto"
+import { createHash, randomBytes } from "node:crypto"
 import path from "node:path"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer, Schema } from "effect"
 import { Base64Url } from "effect/encoding"
-import { FetchHttpClient, HttpBody, HttpClient, HttpClientRequest } from "effect/http"
+import { FetchHttpClient, HttpBody, HttpClient, HttpClientRequest, HttpClientResponse, UrlParams } from "effect/http"
 import { aliasForConnection, onlyAccount, ConnectionName, IntegrationSlug } from "@integragents/contracts"
-import { agentCli, freePort, operatorCli, repoRoot, run, temporaryDirectory, testServices } from "./fixtures.ts"
+import {
+  administratorKey,
+  asDashboard,
+  cli,
+  freePort,
+  repoRoot,
+  run,
+  temporaryDirectory,
+  testServices
+} from "./fixtures.ts"
 
 const services = Layer.merge(testServices, FetchHttpClient.layer)
 
@@ -86,11 +95,14 @@ const AuditOutput = Schema.Struct({
     })
   )
 })
-const AuthenticationOutput = Schema.Struct({
-  authenticated: Schema.Boolean,
-  email: Schema.optional(Schema.String)
-})
 const LoginPending = Schema.Struct({ status: Schema.Literal("pending"), code: Schema.String, url: Schema.String })
+const ProfilesOutput = Schema.Struct({
+  profiles: Schema.Array(Schema.Struct({ profile: Schema.Struct({ id: Schema.String, name: Schema.String }) }))
+})
+const DeviceStarted = Schema.Struct({ device_code: Schema.String, user_code: Schema.String })
+const CliLoginAnswer = Schema.Struct({
+  result: Schema.Struct({ structuredContent: Schema.Struct({ login: Schema.String }) })
+})
 const LoginDone = Schema.Struct({ status: Schema.Literal("authenticated") })
 const CatalogOutput = Schema.Struct({
   oauthCallbackUrl: Schema.optional(Schema.NullOr(Schema.String))
@@ -189,7 +201,7 @@ const startVendor = Effect.acquireRelease(
 
 const listening = /listening at (\S+)/
 
-/** `ii serve` in its own process, stopped with the test's scope once it announces its URL. */
+/** `i gateway start` in its own process, stopped with the test's scope once it announces its URL. */
 const serveProcess = (
   args: ReadonlyArray<string>,
   environment: Readonly<Record<string, string | undefined>>,
@@ -198,7 +210,7 @@ const serveProcess = (
   Effect.acquireRelease(
     Effect.promise(async () => {
       const subprocess = Bun.spawn({
-        cmd: [process.execPath, "run", operatorCli, "serve", "--port", String(port), ...args],
+        cmd: [process.execPath, "run", cli, "gateway", "start", "--port", String(port), ...args],
         cwd: repoRoot,
         stdout: "pipe",
         stderr: "pipe",
@@ -208,7 +220,8 @@ const serveProcess = (
       let output = ""
       while (true) {
         const { done, value } = await reader.read()
-        if (done) throw new Error(`ii serve exited before listening: ${await new Response(subprocess.stderr).text()}`)
+        if (done)
+          throw new Error(`the gateway exited before listening: ${await new Response(subprocess.stderr).text()}`)
         output += value
         const url = listening.exec(output)?.[1]
         if (url !== undefined) {
@@ -243,8 +256,7 @@ const startGateway = Effect.fnUntraced(function* (
   )
   const config = yield* Effect.promise(() => Bun.file(path.join(home, "gateway.json")).text())
   const { apiKey } = parseOutput(ApiKeyConfig, config)
-  const operatorConfig = yield* Effect.promise(() => Bun.file(path.join(home, "operator-gateway.json")).text())
-  const { apiKey: adminApiKey } = parseOutput(ApiKeyConfig, operatorConfig)
+  const adminKey = yield* administratorKey(gateway.url)
   return {
     url: gateway.url,
     environment: {
@@ -252,10 +264,17 @@ const startGateway = Effect.fnUntraced(function* (
       INTEGRATIONS_HOME: home,
       INTEGRATIONS_URL: gateway.url,
       INTEGRATIONS_API_KEY: apiKey,
-      INTEGRATIONS_ADMIN_API_KEY: adminApiKey,
       ACCEPTANCE_TOKEN: "acceptance-secret",
       NO_COLOR: "1"
-    }
+    },
+    administer: (args: ReadonlyArray<string>) =>
+      run(["gateway", ...args], {
+        ...process.env,
+        INTEGRATIONS_HOME: home,
+        INTEGRATIONS_URL: gateway.url,
+        INTEGRATIONS_API_KEY: adminKey,
+        NO_COLOR: "1"
+      })
   }
 })
 
@@ -370,47 +389,12 @@ const startRecordingProxy = (gatewayUrl: string) =>
     ({ server }) => Effect.promise(() => server.stop(true))
   )
 
-/** A gateway reachable off loopback, as a deployed one would be. */
-const startRemoteGateway = Effect.fnUntraced(function* () {
-  const serverHome = yield* temporaryDirectory("integrations-remote-server-")
-  const clientHome = yield* temporaryDirectory("integrations-remote-client-")
-  const gateway = yield* serveProcess(["--host", "0.0.0.0"], {
-    ...process.env,
-    INTEGRATIONS_HOME: serverHome,
-    INTEGRATIONS_MASTER_KEY: Base64Url.encode(randomBytes(32)),
-    INTEGRATIONS_PUBLIC_URL: "https://gateway.example"
-  })
-  const url = `http://127.0.0.1:${new URL(gateway.url).port}`
-  return {
-    url,
-    environment: {
-      ...process.env,
-      INTEGRATIONS_HOME: clientHome,
-      INTEGRATIONS_URL: url,
-      INTEGRATIONS_API_KEY: undefined,
-      NO_COLOR: "1"
-    }
-  }
-})
-
-const loginOperator = Effect.fnUntraced(function* (gateway: {
-  readonly environment: Readonly<Record<string, string | undefined>>
-}) {
-  const signedUp = yield* run(
-    operatorCli,
-    ["signup", "--password", "correct horse battery", "operator@example.com"],
-    gateway.environment
-  )
-  expect(`signup exit ${signedUp.exitCode}: ${signedUp.stderr}`).toBe("signup exit 0: ")
-})
-
 describe("integrations CLI acceptance", { concurrent: true }, () => {
   it.live(
     "i logs in with a code a person approves in the dashboard, then calls as that profile",
     () =>
       Effect.gen(function* () {
         const gateway = yield* startGateway(undefined, yield* freePort)
-        yield* loginOperator(gateway)
         const agent = {
           ...process.env,
           INTEGRATIONS_HOME: yield* temporaryDirectory("integrations-device-login-"),
@@ -418,138 +402,165 @@ describe("integrations CLI acceptance", { concurrent: true }, () => {
           INTEGRATIONS_API_KEY: undefined,
           NO_COLOR: "1"
         }
-        const unconfigured = yield* run(agentCli, ["skills"], agent)
+        const unconfigured = yield* run(["skills"], agent)
         expect(unconfigured.stderr).toContain("i login --url")
 
-        const started = yield* run(agentCli, ["login", "--url", gateway.url], agent)
+        const started = yield* run(["login", "--url", gateway.url], agent)
         expect(started.exitCode, started.stderr).toBe(0)
         const pending = parseOutput(LoginPending, started.stdout)
         expect(new URL(pending.url).searchParams.get("user_code")).toBe(pending.code)
-        const stillPending = yield* run(agentCli, ["login"], agent)
+        const stillPending = yield* run(["login"], agent)
         expect(parseOutput(LoginPending, stillPending.stdout).code).toBe(pending.code)
 
-        const signedIn = yield* HttpClient.execute(
-          HttpClientRequest.setBody(
-            HttpClientRequest.post(`${gateway.url}/v1/auth/login`),
-            HttpBody.jsonUnsafe({ email: "operator@example.com", password: "correct horse battery" })
-          )
-        )
-        const cookie = (signedIn.headers["set-cookie"] ?? "").split(";", 1)[0] ?? ""
-        const profile = parseOutput(
-          IdOutput,
-          (yield* run(operatorCli, ["profile", "sandboxed-agent"], gateway.environment)).stdout
-        )
+        const profile = parseOutput(IdOutput, (yield* gateway.administer(["profile", "sandboxed-agent"])).stdout)
         const approved = yield* HttpClient.execute(
           HttpClientRequest.setBody(
             HttpClientRequest.post(`${gateway.url}/v1/oauth/device-request?code=${pending.code}`, {
-              headers: { cookie, origin: gateway.url }
+              headers: asDashboard(gateway.url)
             }),
             HttpBody.jsonUnsafe({ decision: "approve", profileId: profile.id })
           )
         )
         expect(approved.status).toBe(200)
 
-        const finished = yield* run(agentCli, ["login"], agent)
+        const finished = yield* run(["login"], agent)
         expect(finished.exitCode, finished.stderr).toBe(0)
         parseOutput(LoginDone, finished.stdout)
-        const skills = yield* run(agentCli, ["skills"], agent)
+        const skills = yield* run(["skills"], agent)
         expect(skills.exitCode, skills.stderr).toBe(0)
+
+        const administered = yield* run(["gateway", "profiles"], agent)
+        expect(administered.exitCode).toBe(3)
+        expect(administered.stderr).toContain("lacks the administer_gateway capability")
       }).pipe(Effect.provide(services)),
     60_000
   )
 
   it.live(
-    "local ii uses the operator key while i uses the agent key",
+    "an app connected over MCP logs i in to its own profile, once per code and without a person",
     () =>
       Effect.gen(function* () {
-        const gateway = yield* startGateway()
-        const environment = { ...gateway.environment, INTEGRATIONS_ADMIN_API_KEY: undefined }
-        const listed = yield* run(operatorCli, ["profiles"], environment)
-        expect(listed.exitCode, listed.stderr).toBe(0)
-        const connected = yield* run(agentCli, ["connections"], environment)
-        expect(connected.exitCode, connected.stderr).toBe(0)
-      }).pipe(Effect.provide(services)),
-    30_000
-  )
-
-  it.live(
-    "a remote ii uses a login session while i uses only its delegated API key",
-    () =>
-      Effect.gen(function* () {
-        const gateway = yield* startRemoteGateway()
-        const operator = (args: ReadonlyArray<string>) => run(operatorCli, args, gateway.environment)
-
-        const signedUp = yield* operator(["signup", "--password", "correct horse battery", "remote@example.com"])
-        expect(signedUp.exitCode, signedUp.stderr).toBe(0)
-
-        const catalog = yield* operator(["integrations"])
-        expect(catalog.exitCode, catalog.stderr).toBe(0)
-
-        const login = yield* HttpClient.execute(
+        const gateway = yield* startGateway(undefined, yield* freePort)
+        const deviceGrant = "urn:ietf:params:oauth:grant-type:device_code"
+        const post = <A>(schema: Schema.Codec<A>, route: string, body: HttpBody.HttpBody, headers = {}) =>
+          HttpClient.execute(
+            HttpClientRequest.setBody(HttpClientRequest.post(`${gateway.url}${route}`, { headers }), body)
+          ).pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(schema)))
+        const resource = `${gateway.url}/mcp`
+        const { client_id } = yield* post(
+          Schema.Struct({ client_id: Schema.String }),
+          "/oauth/register",
+          HttpBody.jsonUnsafe({ client_name: "Editor", grant_types: [deviceGrant] })
+        )
+        const device = yield* post(
+          DeviceStarted,
+          "/oauth/device_authorization",
+          HttpBody.urlParams(UrlParams.fromInput({ client_id, resource }))
+        )
+        const profile = parseOutput(IdOutput, (yield* gateway.administer(["profile", "editor-agent"])).stdout)
+        yield* post(
+          Schema.Struct({ approved: Schema.Literal(true) }),
+          `/v1/oauth/device-request?code=${device.user_code}`,
+          HttpBody.jsonUnsafe({ decision: "approve", profileId: profile.id }),
+          asDashboard(gateway.url)
+        )
+        const { access_token } = yield* post(
+          Schema.Struct({ access_token: Schema.String }),
+          "/oauth/token",
+          HttpBody.urlParams(
+            UrlParams.fromInput({ grant_type: deviceGrant, device_code: device.device_code, client_id, resource })
+          )
+        )
+        const called = yield* HttpClient.execute(
           HttpClientRequest.setBody(
-            HttpClientRequest.post(`${gateway.url}/v1/auth/login`),
+            HttpClientRequest.post(resource, {
+              headers: { authorization: `Bearer ${access_token}`, accept: "application/json, text/event-stream" }
+            }),
             HttpBody.jsonUnsafe({
-              email: "remote@example.com",
-              password: "correct horse battery"
+              jsonrpc: "2.0",
+              id: 1,
+              method: "tools/call",
+              params: { name: "set_up_cli", arguments: {} }
             })
           )
         )
-        expect(login.status).toBe(200)
-        const setCookie = login.headers["set-cookie"] ?? ""
-        expect(setCookie).toContain("Secure")
-        const cookie = setCookie.split(";", 1)[0] ?? ""
-        const remoteCatalogResponse = yield* HttpClient.get(`${gateway.url}/v1/integrations`, {
-          headers: { cookie }
+        const event = (yield* called.text).split("\n").find((line) => line.startsWith("data: "))
+        const answer = parseOutput(CliLoginAnswer, event?.slice("data: ".length) ?? "")
+        const [command, ...login] = answer.result.structuredContent.login.split(" ")
+        expect(command).toBe("i")
+
+        const machine = (home: string) => ({
+          ...process.env,
+          INTEGRATIONS_HOME: home,
+          INTEGRATIONS_URL: undefined,
+          INTEGRATIONS_API_KEY: undefined,
+          NO_COLOR: "1"
         })
-        expect(remoteCatalogResponse.status).toBe(200)
-        const remoteCatalog = Schema.decodeUnknownSync(CatalogOutput)(yield* remoteCatalogResponse.json)
-        expect(remoteCatalog.oauthCallbackUrl).toBe("https://gateway.example/v1/oauth/callback")
+        const agent = machine(yield* temporaryDirectory("integrations-cli-login-"))
+        const loggedIn = yield* run(login, agent)
+        expect(loggedIn.exitCode, loggedIn.stderr).toBe(0)
+        parseOutput(LoginDone, loggedIn.stdout)
+        expect(JSON.parse((yield* run(["whoami"], agent)).stdout)).toMatchObject({
+          gateway: gateway.url,
+          profile: { name: "editor-agent" }
+        })
 
-        const profile = parseOutput(IdOutput, (yield* operator(["profile", "remote-agent", "--provision"])).stdout)
-        const key = parseOutput(SecretOutput, (yield* operator(["key", profile.id, "Remote agent"])).stdout)
-        const agentEnvironment = {
-          ...gateway.environment,
-          INTEGRATIONS_API_KEY: key.secret
-        }
-        const connections = yield* run(agentCli, ["connections"], agentEnvironment)
-        expect(connections.exitCode, connections.stderr).toBe(0)
-        expect(parseOutput(ConnectionsOutput, connections.stdout).connections).toEqual([])
-
-        const administrative = yield* run(agentCli, ["profiles"], agentEnvironment)
-        expect(administrative.exitCode).not.toBe(0)
-        expect(administrative.stderr).toContain("Unknown subcommand")
-
-        expect((yield* operator(["logout"])).exitCode).toBe(0)
-        const afterLogout = yield* operator(["profiles"])
-        expect(afterLogout.exitCode).not.toBe(0)
-        expect(afterLogout.stderr).toContain("No operator credential found")
+        const again = yield* run(login, machine(yield* temporaryDirectory("integrations-cli-login-")))
+        expect(again.exitCode).not.toBe(0)
+        expect(again.stderr).toContain("already used or has expired")
       }).pipe(Effect.provide(services)),
-    40_000
+    60_000
   )
 
   it.live(
-    "ii signs a human out and back in without an API key",
+    "a key of an administrator's profile administers a gateway reachable off loopback",
     () =>
       Effect.gen(function* () {
-        const gateway = yield* startGateway()
-        yield* loginOperator(gateway)
-        const environment = { ...gateway.environment, INTEGRATIONS_API_KEY: undefined }
-        const operator = (args: ReadonlyArray<string>) => run(operatorCli, args, environment)
+        const gateway = yield* serveProcess(["--host", "0.0.0.0"], {
+          ...process.env,
+          INTEGRATIONS_HOME: yield* temporaryDirectory("integrations-remote-server-"),
+          INTEGRATIONS_MASTER_KEY: Base64Url.encode(randomBytes(32)),
+          INTEGRATIONS_PUBLIC_URL: "https://gateway.example"
+        })
+        const post = (route: string, body: Schema.Json, cookie = "") =>
+          HttpClient.execute(
+            HttpClientRequest.setBody(
+              HttpClientRequest.post(`${gateway.url}${route}`, {
+                headers: { cookie, origin: gateway.url }
+              }),
+              HttpBody.jsonUnsafe(body)
+            )
+          )
+        const signedUp = yield* post("/v1/auth/signup", {
+          email: "remote@example.com",
+          password: "correct horse battery"
+        })
+        const setCookie = signedUp.headers["set-cookie"] ?? ""
+        expect(setCookie).toContain("Secure")
+        const cookie = setCookie.split(";", 1)[0] ?? ""
+        const catalog = yield* HttpClient.get(`${gateway.url}/v1/integrations`, { headers: { cookie } })
+        expect(Schema.decodeUnknownSync(CatalogOutput)(yield* catalog.json).oauthCallbackUrl).toBe(
+          "https://gateway.example/v1/oauth/callback"
+        )
 
-        const signedIn = parseOutput(AuthenticationOutput, (yield* operator(["whoami"])).stdout)
-        expect(signedIn).toEqual({ authenticated: true, email: "operator@example.com" })
-
-        const logout = yield* operator(["logout"])
-        expect(logout.exitCode, logout.stderr).toBe(0)
-        const signedOut = parseOutput(AuthenticationOutput, (yield* operator(["whoami"])).stdout)
-        expect(signedOut).toEqual({ authenticated: false })
-
-        const login = yield* operator(["login", "--password", "correct horse battery", "operator@example.com"])
-        expect(login.exitCode, login.stderr).toBe(0)
-        const signedInAgain = parseOutput(AuthenticationOutput, (yield* operator(["whoami"])).stdout)
-        expect(signedInAgain).toEqual({ authenticated: true, email: "operator@example.com" })
+        const created = yield* post(
+          "/v1/profiles",
+          { name: "administrator", capabilities: ["administer_gateway"] },
+          cookie
+        )
+        const { id } = Schema.decodeUnknownSync(IdOutput)(yield* created.json)
+        const issued = yield* post(`/v1/profiles/${id}/keys`, { name: "Administrator" }, cookie)
+        const client = {
+          ...process.env,
+          INTEGRATIONS_HOME: yield* temporaryDirectory("integrations-remote-client-"),
+          INTEGRATIONS_URL: gateway.url,
+          INTEGRATIONS_API_KEY: Schema.decodeUnknownSync(SecretOutput)(yield* issued.json).secret,
+          NO_COLOR: "1"
+        }
+        const added = yield* run(["gateway", "profile", "remote-agent"], client)
+        expect(added.exitCode, added.stderr).toBe(0)
       }).pipe(Effect.provide(services)),
-    30_000
+    40_000
   )
 
   it.live(
@@ -558,7 +569,7 @@ describe("integrations CLI acceptance", { concurrent: true }, () => {
       Effect.gen(function* () {
         const vendor = yield* startVendor
         const gateway = yield* startGateway(vendor.registryUrl)
-        const integrations = (args: ReadonlyArray<string>) => run(agentCli, args, gateway.environment)
+        const integrations = (args: ReadonlyArray<string>) => run(args, gateway.environment)
 
         const searched = yield* integrations(["search", "acceptance tickets"])
         expect(searched.exitCode, searched.stderr).toBe(0)
@@ -609,9 +620,7 @@ describe("integrations CLI acceptance", { concurrent: true }, () => {
         expect(schema.stdout).toContain("title")
         expect(address).toMatch(new RegExp(`^tools\\.${slug}\\.user:local-operator\\.private`))
 
-        yield* loginOperator(gateway)
-        const operator = (args: ReadonlyArray<string>) =>
-          run(operatorCli, args, { ...gateway.environment, INTEGRATIONS_API_KEY: undefined })
+        const operator = gateway.administer
         const profile = parseOutput(IdOutput, (yield* operator(["profile", "acceptance-agent"])).stdout)
         const included = yield* operator([
           "profile-tool",
@@ -623,10 +632,16 @@ describe("integrations CLI acceptance", { concurrent: true }, () => {
           connectionName
         ])
         expect(included.exitCode, included.stderr).toBe(0)
-        const key = parseOutput(SecretOutput, (yield* operator(["key", profile.id, "acceptance"])).stdout)
+        yield* HttpClient.post(`${gateway.url}/v1/subjects`, {
+          headers: asDashboard(gateway.url),
+          body: HttpBody.jsonUnsafe({ id: "teammate" })
+        })
+        const key = parseOutput(
+          SecretOutput,
+          (yield* operator(["key", profile.id, "acceptance", "--subject", "teammate"])).stdout
+        )
 
         const executed = yield* run(
-          agentCli,
           [
             "execute",
             aliasOf(slug, connectionName),
@@ -649,9 +664,9 @@ describe("integrations CLI acceptance", { concurrent: true }, () => {
         const api = yield* startTicketApi
         const gateway = yield* startGateway()
         const proxy = yield* startRecordingProxy(gateway.url)
-        const integrations = (args: ReadonlyArray<string>) => run(agentCli, args, gateway.environment)
+        const integrations = (args: ReadonlyArray<string>) => run(args, gateway.environment)
         const schemaOf = (alias: string, tool: string) =>
-          run(agentCli, ["schema", alias, tool], { ...gateway.environment, INTEGRATIONS_URL: proxy.url })
+          run(["schema", alias, tool], { ...gateway.environment, INTEGRATIONS_URL: proxy.url })
 
         for (const field of ["subject", "summary"]) {
           yield* integrations(["discover", `http://127.0.0.1:${api.port}/${field}`, "--slug", field])
@@ -692,19 +707,14 @@ describe("integrations CLI acceptance", { concurrent: true }, () => {
       Effect.gen(function* () {
         const vendor = yield* startVendor
         const gateway = yield* startGateway()
-        yield* loginOperator(gateway)
-        const clientCli = (args: ReadonlyArray<string>, environment = gateway.environment) =>
-          run(agentCli, args, environment)
-        const operator = (args: ReadonlyArray<string>) =>
-          run(operatorCli, args, { ...gateway.environment, INTEGRATIONS_API_KEY: undefined })
+        const clientCli = (args: ReadonlyArray<string>, environment = gateway.environment) => run(args, environment)
+        const operator = gateway.administer
 
         const discovered = parseOutput(DiscoveredOutput, (yield* clientCli(["discover", vendor.specUrl])).stdout)
         const slug = discovered.integration.slug
         yield* clientCli(["connect", slug, "--shared", "--connection", "team", "--credential-env", "ACCEPTANCE_TOKEN"])
         const connections = parseOutput(ConnectionsOutput, (yield* clientCli(["connections"])).stdout)
         const connectionName = connections.connections[0]?.name ?? ""
-        const operatorCatalog = yield* operator(["integrations"])
-        expect(operatorCatalog.exitCode, operatorCatalog.stderr).toBe(0)
 
         const profile = parseOutput(IdOutput, (yield* operator(["profile", "sandbox"])).stdout)
         const allowed = yield* operator([
@@ -723,9 +733,9 @@ describe("integrations CLI acceptance", { concurrent: true }, () => {
           INTEGRATIONS_API_KEY: key.secret
         }
 
-        const escalation = yield* clientCli(["profile", "escalated"], sandbox)
-        expect(escalation.exitCode).toBe(2)
-        expect(escalation.stderr).toContain("Unknown subcommand")
+        const escalation = yield* clientCli(["gateway", "profile", "escalated"], sandbox)
+        expect(escalation.exitCode).toBe(3)
+        expect(escalation.stderr).toContain("lacks the administer_gateway capability")
 
         const discoverAttempt = yield* clientCli(["discover", vendor.specUrl], sandbox)
         expect(discoverAttempt.exitCode).toBe(3)
@@ -783,17 +793,12 @@ describe("integrations CLI acceptance", { concurrent: true }, () => {
         const vendor = yield* startOAuthVendor
         const gateway = yield* startGateway(undefined, yield* freePort, { INTEGRATIONS_RATE_LIMIT: "100" })
         const discovered = yield* run(
-          agentCli,
           ["discover", `http://127.0.0.1:${vendor.port}/mcp`, "--slug", "planner"],
           gateway.environment
         )
         expect(discovered.exitCode, discovered.stderr).toBe(0)
 
-        const connected = yield* run(
-          agentCli,
-          ["connect", "planner", "--no-open", "--timeout", "14"],
-          gateway.environment
-        )
+        const connected = yield* run(["connect", "planner", "--no-open", "--timeout", "14"], gateway.environment)
         expect(connected.stderr).toContain("Authorize in your browser")
         expect(connected.stderr).toContain("timed out after 14 seconds")
       }).pipe(Effect.provide(services)),
@@ -806,7 +811,7 @@ describe("integrations CLI acceptance", { concurrent: true }, () => {
       Effect.gen(function* () {
         const vendor = yield* startVendor
         const gateway = yield* startGateway()
-        const integrations = (args: ReadonlyArray<string>) => run(agentCli, args, gateway.environment)
+        const integrations = (args: ReadonlyArray<string>) => run(args, gateway.environment)
 
         const discovered = parseOutput(DiscoveredOutput, (yield* integrations(["discover", vendor.specUrl])).stdout)
         const slug = discovered.integration.slug
@@ -836,11 +841,8 @@ describe("integrations CLI acceptance", { concurrent: true }, () => {
       Effect.gen(function* () {
         const vendor = yield* startVendor
         const gateway = yield* startGateway()
-        yield* loginOperator(gateway)
-        const clientCli = (args: ReadonlyArray<string>, environment = gateway.environment) =>
-          run(agentCli, args, environment)
-        const operator = (args: ReadonlyArray<string>) =>
-          run(operatorCli, args, { ...gateway.environment, INTEGRATIONS_API_KEY: undefined })
+        const clientCli = (args: ReadonlyArray<string>, environment = gateway.environment) => run(args, environment)
+        const operator = gateway.administer
 
         const discovered = parseOutput(DiscoveredOutput, (yield* clientCli(["discover", vendor.specUrl])).stdout)
         const slug = discovered.integration.slug
@@ -899,16 +901,52 @@ describe("integrations CLI acceptance", { concurrent: true }, () => {
   )
 
   it.live(
+    "a local file reaches a tool that takes its content as text",
+    () =>
+      Effect.gen(function* () {
+        const url = yield* startFixtureServer()
+        const gateway = yield* startGateway()
+        const integrations = (args: ReadonlyArray<string>) => run(args, gateway.environment)
+        yield* integrations(["discover", url, "--slug", "fixture"])
+        yield* integrations(["connect", "fixture"])
+        const { connections } = parseOutput(ConnectionsOutput, (yield* integrations(["connections"])).stdout)
+        const alias = aliasOf("fixture", connections[0]?.name ?? "")
+        const fingerprint = (data: Schema.Json) =>
+          integrations(["execute", alias, "fingerprint", JSON.stringify({ data })])
+
+        const { profiles } = parseOutput(ProfilesOutput, (yield* gateway.administer(["profiles"])).stdout)
+        const agentProfile = profiles.find(({ profile }) => profile.name === "local-agent")
+        const allowed = yield* gateway.administer([
+          "profile-tool",
+          agentProfile?.profile.id ?? "",
+          "fixture",
+          "fingerprint",
+          "allow"
+        ])
+        expect(allowed.exitCode, allowed.stderr).toBe(0)
+
+        const content = randomBytes(3_000_000)
+        const file = path.join(yield* temporaryDirectory("integrations-upload-"), "report.xlsx")
+        yield* Effect.promise(() => Bun.write(file, content))
+        const sent = yield* fingerprint({ "@integrations/file": file })
+        expect(sent.exitCode, sent.stderr).toBe(0)
+        expect(sent.stdout).toContain(`3000000 bytes, ${createHash("sha256").update(content).digest("hex")}`)
+
+        const gone = yield* fingerprint(`integrations://blobs/${"0".repeat(32)}`)
+        expect(gone.exitCode).toBe(2)
+        expect(gone.stdout + gone.stderr).toContain("send it again")
+      }).pipe(Effect.provide(services)),
+    40_000
+  )
+
+  it.live(
     "a file a call returns lands where --out says, straight away or once a person approved",
     () =>
       Effect.gen(function* () {
         const url = yield* startFixtureServer()
         const gateway = yield* startGateway()
-        yield* loginOperator(gateway)
-        const integrations = (args: ReadonlyArray<string>, environment = gateway.environment) =>
-          run(agentCli, args, environment)
-        const operator = (args: ReadonlyArray<string>) =>
-          run(operatorCli, args, { ...gateway.environment, INTEGRATIONS_API_KEY: undefined })
+        const integrations = (args: ReadonlyArray<string>, environment = gateway.environment) => run(args, environment)
+        const operator = gateway.administer
         yield* integrations(["discover", url, "--slug", "fixture"])
         yield* integrations(["connect", "fixture"])
         const { connections } = parseOutput(ConnectionsOutput, (yield* integrations(["connections"])).stdout)
@@ -939,8 +977,11 @@ describe("integrations CLI acceptance", { concurrent: true }, () => {
           })
         expect(yield* listed()).toEqual({ ids: [approvalId], count: 1 })
         expect(yield* listed("--status", "decided")).toEqual({ ids: [], count: 0 })
-        const approved = yield* operator(["approve", approvalId])
-        expect(approved.exitCode, approved.stderr).toBe(0)
+        const approved = yield* HttpClient.post(`${gateway.url}/v1/approvals/${approvalId}/approve`, {
+          headers: asDashboard(gateway.url),
+          body: HttpBody.jsonUnsafe({})
+        })
+        expect(approved.status).toBe(200)
         expect(yield* listed()).toEqual({ ids: [], count: 0 })
         expect(yield* listed("--status", "approved", "--limit", "1")).toEqual({ ids: [approvalId], count: 1 })
 

@@ -1,8 +1,8 @@
 {
   "name": "@integragents/cli",
-  "version": "0.3.3",
+  "version": "0.4.0",
   "type": "module",
-  "description": "Agent-facing i CLI and its human/operator ii superset for the integration gateway.",
+  "description": "The i CLI: call services through an integrations gateway, and run or administer one.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -18,8 +18,7 @@
     "agent"
   ],
   "bin": {
-    "i": "dist/i.js",
-    "ii": "src/main.ts"
+    "i": "dist/main.js"
   },
   "engines": {
     "bun": ">=1.2"
@@ -29,17 +28,14 @@
     "registry": "https://registry.npmjs.org"
   },
   "files": [
-    "dist/i.js",
-    "src",
-    "!src/standalone.ts",
-    "!src/embedded-web.d.ts",
+    "dist/*.js",
     "web",
     "README.md"
   ],
   "scripts": {
     "test:remote": "bun run test/remote.acceptance.ts",
-    "build:agent": "bun build src/agent.ts --target bun --minify --outfile dist/i.js",
-    "build": "bun run build:agent && bun run --cwd ../web build && rm -rf web && cp -R ../web/dist web",
+    "build:bundle": "rm -f dist/*.js && bun build src/main.ts --target bun --minify --splitting --external @libsql/client --outdir dist",
+    "build": "bun run build:bundle && bun run --cwd ../web build && rm -rf web && cp -R ../web/dist web",
     "prepack": "bun run build"
   },
   "dependencies": {
@@ -49,6 +45,7 @@
     "@integragents/client": "workspace:^",
     "@integragents/integrations": "workspace:^",
     "@integragents/observability": "workspace:^",
+    "@libsql/client": "catalog:",
     "effect": "catalog:",
     "oauth4webapi": "catalog:"
   }

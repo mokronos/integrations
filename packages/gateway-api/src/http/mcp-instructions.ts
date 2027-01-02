@@ -14,6 +14,10 @@ const connecting =
   "When a task needs a service you have no tool for, find it with `search_services` and connect it with " +
   "`connect_service`: your user signs in, and its tools become yours."
 
+const commandLine =
+  "If you have a shell, `i` calls the same tools from it: use it to send a local file to a tool, save a file a tool " +
+  "returns, or chain and repeat calls. `set_up_cli` installs it and logs it in, without your user."
+
 export const mayConnect = (profile: Profile): boolean => profile.capabilities.includes("provision_connections")
 
 /** An MCP server's instructions are written for the agent; an OpenAPI document's description is not, and can fill pages. */
@@ -48,12 +52,13 @@ const signInsNeeded = (
 /**
  * What an MCP client is told about this server: how its tools are named, for
  * each connected service the instructions its own server gave, once however
- * many accounts it has, and which accounts wait for their user.
+ * many accounts it has, which accounts wait for their user, and the `i` command.
  */
 export const instructionsFor = (
   profile: Profile,
   accounts: ReadonlyArray<HeldAccount>,
-  integrations: ReadonlyArray<Integration>
+  integrations: ReadonlyArray<Integration>,
+  offersCli: boolean
 ): string => {
   const connections = shownAccounts(profile, accounts).map(({ held }) => held)
   const services = Map.groupBy(connections, (connection) => connection.integration)
@@ -67,6 +72,7 @@ export const instructionsFor = (
   return [
     [naming, ...(connections.some(isShared) ? [sharing] : [])].join(" "),
     ...(mayConnect(profile) ? [connecting, ...signInsNeeded(accounts, integrations)] : []),
+    ...(offersCli ? [commandLine] : []),
     ...described
   ].join("\n\n")
 }

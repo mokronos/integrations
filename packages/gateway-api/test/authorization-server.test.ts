@@ -1,6 +1,6 @@
 import { makeGatewayEvents } from "@integragents/gateway-core"
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Layer, Schema } from "effect"
+import { DateTime, Effect, Layer, Schema } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http"
 import {
   createGatewayHandler,
@@ -10,8 +10,18 @@ import {
   sha256Base64Url,
   SubjectId
 } from "./gateway.ts"
+import {
+  defaultLocalSubjectId,
+  newOAuthAccessToken,
+  newOAuthApplicationId,
+  newOAuthDeviceCode,
+  newOAuthGrantId,
+  OAuthSecretHash,
+  sha256Hex
+} from "@integragents/gateway-core"
 import { gatewayStore, testServices } from "./fixtures.ts"
-import { OAuthConsentDecision } from "@integragents/contracts"
+import { mcpClient } from "./http-support.ts"
+import { OAuthApplicationId, OAuthConsentDecision, OAuthGrantId } from "@integragents/contracts"
 import { idleOAuthSessions, stubIntegrationsContext } from "./stubs.ts"
 
 const JsonObject = Schema.Record(Schema.String, Schema.Json)
@@ -640,6 +650,69 @@ describe("MCP OAuth authorization server", () => {
       const refused = yield* body(DeviceAuthorization, yield* start())
       expect((yield* decide(refused.user_code, { decision: "deny" })).status).toBe(200)
       expect(yield* body(OAuthFailure, yield* poll(refused.device_code))).toEqual({ error: "access_denied" })
+
+      const application = yield* gateway.store.findOAuthApplication(client_id)
+      const lateCode = yield* newOAuthDeviceCode
+      yield* gateway.store.createOAuthDeviceRequest({
+        deviceCodeHash: OAuthSecretHash.make(yield* sha256Hex(lateCode)),
+        userCode: "LATE-CODE",
+        applicationId: application?.id ?? OAuthApplicationId.make(""),
+        resource: api,
+        scope: "mcp",
+        expiresAt: DateTime.toDateUtc(DateTime.addDuration(yield* DateTime.now, "1 minute"))
+      })
+      yield* gateway.store.decideOAuthDeviceRequest("LATE-CODE", OAuthGrantId.make(grants[0]?.id ?? ""))
+      expect(yield* body(OAuthFailure, yield* poll(lateCode))).toEqual({ error: "expired_token" })
+    }).pipe(Effect.provide(testServices))
+  )
+
+  it.effect("offers to log i in only for a profile that administers nothing", () =>
+    Effect.gen(function* () {
+      const gateway = yield* setup()
+      const application = yield* gateway.store.upsertOAuthApplication({
+        id: yield* newOAuthApplicationId,
+        kind: "dcr",
+        clientIdentifier: "editor",
+        name: "Editor",
+        redirectUris: [],
+        metadata: {}
+      })
+      const toolsAs = Effect.fnUntraced(function* (capabilities: ReadonlyArray<"administer_gateway">) {
+        const profile = yield* gateway.store.createProfile({
+          id: yield* newProfileId,
+          tenantId: defaultTenantId,
+          name: `editor ${capabilities.join()}`,
+          capabilities,
+          tools: []
+        })
+        const resource = "http://127.0.0.1:3210/mcp"
+        const grant = yield* gateway.store.findOrCreateOAuthGrant({
+          id: yield* newOAuthGrantId,
+          applicationId: application.id,
+          subjectId: defaultLocalSubjectId,
+          tenantId: defaultTenantId,
+          profileId: profile.id,
+          resource,
+          scope: "mcp"
+        })
+        const token = yield* newOAuthAccessToken
+        yield* gateway.store.createOAuthTokens([
+          {
+            hash: OAuthSecretHash.make(yield* sha256Hex(token)),
+            kind: "access",
+            familyId: grant.id,
+            grantId: grant.id,
+            applicationId: application.id,
+            resource,
+            scope: "mcp",
+            expiresAt: new Date(Date.now() + 60_000)
+          }
+        ])
+        const client = yield* mcpClient(gateway.handle, token)
+        return (yield* Effect.promise(() => client.listTools())).tools.map(({ name }) => name)
+      })
+      expect(yield* toolsAs([])).toEqual(["set_up_cli"])
+      expect(yield* toolsAs(["administer_gateway"])).toEqual([])
     }).pipe(Effect.provide(testServices))
   )
 

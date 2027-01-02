@@ -3,8 +3,6 @@ import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api"
 import {
   AlreadyExists,
   InvalidCredentials,
-  LoginHandoffFailed,
-  NotImplemented,
   PasswordRequired,
   ProfileCapability,
   ProfileId,
@@ -53,25 +51,6 @@ const ProvidersView = Schema.Struct({
   ])
 })
 
-const CliStartView = Schema.Struct({
-  requestId: Schema.String,
-  authorizationUrl: Schema.String,
-  expiresAt: Schema.Date,
-  intervalMs: Schema.Number
-})
-
-const CliPollView = Schema.Union([
-  Schema.Struct({
-    status: Schema.Literal("pending"),
-    expiresAt: Schema.Date
-  }),
-  Schema.Struct({
-    status: Schema.Literal("authenticated"),
-    token: Schema.String,
-    email: Schema.String
-  })
-])
-
 const MeView = Schema.Union([
   Schema.Struct({
     authenticated: Schema.Literal(true),
@@ -106,22 +85,8 @@ export const AuthGroup = HttpApiGroup.make("auth")
     }).annotate(RequiredAccess, "public")
   )
   .add(
-    HttpApiEndpoint.post("cliStart", "/v1/auth/cli/start", {
-      success: HttpApiSchema.status(201)(CliStartView),
-      error: NotImplemented
-    }).annotate(RequiredAccess, "public")
-  )
-  .add(
-    HttpApiEndpoint.get("cliPoll", "/v1/auth/cli/:id", {
-      params: { id: Schema.String },
-      success: CliPollView,
-      error: LoginHandoffFailed
-    }).annotate(RequiredAccess, "public")
-  )
-  .add(
     HttpApiEndpoint.get("googleStart", "/v1/auth/google/start", {
       query: {
-        handoff: Schema.optional(Schema.String),
         returnTo: Schema.optional(Schema.String)
       },
       success: Schema.Struct({ redirected: Schema.Literal(true) })

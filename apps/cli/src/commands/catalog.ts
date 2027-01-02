@@ -16,261 +16,253 @@ import {
 import { Effect, Option, Schema, Struct } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { jsonOutput, largeListing, page, pageFields, withNext, writeStdoutLine } from "../output.ts"
-import type { GatewayTask } from "../tasks.ts"
+import { gatewayTask } from "../tasks.ts"
 import { limitFlag, listing, offsetFlag, sortedBy, verboseFlag, window } from "./listing.ts"
 
 const encodeDiscovery = Schema.encodeSync(IntegrationDiscovery)
 const encodeOverview = Schema.encodeSync(IntegrationOverview)
 
-export const discoverCommand = (runGateway: GatewayTask) =>
-  Command.make(
-    "discover",
-    {
-      url: Argument.String("url").pipe(
-        Argument.withDescription("MCP server URL, or an OpenAPI document URL (legacy, unsupported)")
-      ),
-      slug: Flag.String("slug").pipe(
-        Flag.withSchema(IntegrationSlug),
-        Flag.optional,
-        Flag.withDescription("Address it as this instead of a name derived from the URL")
-      ),
-      name: Flag.String("name").pipe(
-        Flag.optional,
-        Flag.withDescription("Show it under this name instead of the derived one")
-      ),
-      verbose: verboseFlag()
-    },
-    ({ url, slug: chosenSlug, name, verbose }) =>
-      runGateway((client) =>
-        Effect.flatMap(
-          HttpApiClient.endpoint(AgentApi, { ...client, group: "provisioning", endpoint: "discover" }),
-          (discover) =>
-            discover({
-              payload: {
-                url,
-                ...whenPresent("slug", Option.getOrUndefined(chosenSlug)),
-                ...whenPresent("name", Option.getOrUndefined(name))
-              }
-            })
-        )
-      ).pipe(
-        Effect.flatMap((result) => {
-          const discovery = encodeDiscovery(result)
-          const { integration, tools } = discovery
-          return writeStdoutLine(
-            jsonOutput(
-              withNext(verbose ? discovery : { integration, toolCount: tools.length }, `i connect ${integration.slug}`),
-              verbose
-            )
-          )
-        })
-      )
-  ).pipe(Command.withDescription("Detect and register an integration"))
-
-export const searchCommand = (runGateway: GatewayTask) =>
-  Command.make(
-    "search",
-    {
-      query: Argument.String("query").pipe(Argument.withDescription("Service name, domain, or integration keyword")),
-      limit: Flag.Int("limit").pipe(
-        Flag.withSchema(PositiveInt),
-        Flag.withDefault(PositiveInt.make(5)),
-        Flag.withDescription("How many results to ask the registry for (default: 5)")
-      ),
-      verbose: verboseFlag()
-    },
-    ({ query, limit, verbose }) =>
-      runGateway((client) =>
-        Effect.flatMap(
-          HttpApiClient.endpoint(AgentApi, { ...client, group: "provisioning", endpoint: "registrySearch" }),
-          (registrySearch) =>
-            registrySearch({
-              query: { q: query, limit }
-            })
-        )
-      ).pipe(
-        Effect.flatMap((found) =>
-          writeStdoutLine(jsonOutput(withNext({ ...found, count: found.results.length }, "i discover <url>"), verbose))
-        )
-      )
-  ).pipe(Command.withDescription("Search integrations.sh for the URLs of MCP servers"))
-
-export const renameCommand = (runGateway: GatewayTask) =>
-  Command.make(
-    "rename",
-    {
-      integration: Argument.String("integration").pipe(Argument.withDescription("Integration slug")),
-      name: Argument.String("name").pipe(Argument.withDescription("What to show it as from now on")),
-      verbose: verboseFlag()
-    },
-    ({ integration, name, verbose }) =>
-      runGateway((client) =>
-        Effect.flatMap(
-          HttpApiClient.endpoint(AgentApi, { ...client, group: "provisioning", endpoint: "renameIntegration" }),
-          (renameIntegration) => renameIntegration({ params: { slug: integration }, payload: { name } })
-        )
-      ).pipe(Effect.flatMap((result) => writeStdoutLine(jsonOutput(result, verbose))))
-  ).pipe(Command.withDescription("Change an integration's display name. Its slug does not change"))
-
-export const integrationsCommand = (runGateway: GatewayTask) =>
-  Command.make(
-    "integrations",
-    {
-      limit: limitFlag(),
-      offset: offsetFlag(),
-      verbose: verboseFlag()
-    },
-    ({ limit, offset, verbose }) =>
-      runGateway((client) =>
-        Effect.flatMap(
-          HttpApiClient.endpoint(AgentApi, { ...client, group: "provisioning", endpoint: "listIntegrations" }),
-          (listIntegrations) => listIntegrations()
-        )
-      ).pipe(
-        Effect.flatMap((result) => {
-          const all = sortedBy(result.integrations, ({ slug }) => slug)
-          return listing(page(all, window(limit, offset)), {
-            key: "integrations",
-            verbose,
-            next: "i tools <integration>",
-            row: (integration) =>
-              verbose
-                ? encodeOverview(integration)
-                : {
-                    slug: integration.slug,
-                    kind: integration.kind,
-                    name: integration.name,
-                    connections: integration.connections.filter(({ status }) => status === "connected").length,
-                    reauthorizationRequired: integration.connections.filter(
-                      ({ status }) => status === "reauthorization_required"
-                    ).length
-                  }
+export const discoverCommand = Command.make(
+  "discover",
+  {
+    url: Argument.String("url").pipe(
+      Argument.withDescription("MCP server URL, or an OpenAPI document URL (legacy, unsupported)")
+    ),
+    slug: Flag.String("slug").pipe(
+      Flag.withSchema(IntegrationSlug),
+      Flag.optional,
+      Flag.withDescription("Address it as this instead of a name derived from the URL")
+    ),
+    name: Flag.String("name").pipe(
+      Flag.optional,
+      Flag.withDescription("Show it under this name instead of the derived one")
+    ),
+    verbose: verboseFlag()
+  },
+  ({ url, slug: chosenSlug, name, verbose }) =>
+    gatewayTask((client) =>
+      Effect.flatMap(
+        HttpApiClient.endpoint(AgentApi, { ...client, group: "provisioning", endpoint: "discover" }),
+        (discover) =>
+          discover({
+            payload: {
+              url,
+              ...whenPresent("slug", Option.getOrUndefined(chosenSlug)),
+              ...whenPresent("name", Option.getOrUndefined(name))
+            }
           })
-        })
       )
-  ).pipe(Command.withDescription("List registered integrations"))
+    ).pipe(
+      Effect.flatMap((result) => {
+        const discovery = encodeDiscovery(result)
+        const { integration, tools } = discovery
+        return writeStdoutLine(
+          jsonOutput(
+            withNext(verbose ? discovery : { integration, toolCount: tools.length }, `i connect ${integration.slug}`),
+            verbose
+          )
+        )
+      })
+    )
+).pipe(Command.withDescription("Detect and register an integration"))
+
+export const searchCommand = Command.make(
+  "search",
+  {
+    query: Argument.String("query").pipe(Argument.withDescription("Service name, domain, or integration keyword")),
+    limit: Flag.Int("limit").pipe(
+      Flag.withSchema(PositiveInt),
+      Flag.withDefault(PositiveInt.make(5)),
+      Flag.withDescription("How many results to ask the registry for (default: 5)")
+    ),
+    verbose: verboseFlag()
+  },
+  ({ query, limit, verbose }) =>
+    gatewayTask((client) =>
+      Effect.flatMap(
+        HttpApiClient.endpoint(AgentApi, { ...client, group: "provisioning", endpoint: "registrySearch" }),
+        (registrySearch) =>
+          registrySearch({
+            query: { q: query, limit }
+          })
+      )
+    ).pipe(
+      Effect.flatMap((found) =>
+        writeStdoutLine(jsonOutput(withNext({ ...found, count: found.results.length }, "i discover <url>"), verbose))
+      )
+    )
+).pipe(Command.withDescription("Search integrations.sh for the URLs of MCP servers"))
+
+export const renameCommand = Command.make(
+  "rename",
+  {
+    integration: Argument.String("integration").pipe(Argument.withDescription("Integration slug")),
+    name: Argument.String("name").pipe(Argument.withDescription("What to show it as from now on")),
+    verbose: verboseFlag()
+  },
+  ({ integration, name, verbose }) =>
+    gatewayTask((client) =>
+      Effect.flatMap(
+        HttpApiClient.endpoint(AgentApi, { ...client, group: "provisioning", endpoint: "renameIntegration" }),
+        (renameIntegration) => renameIntegration({ params: { slug: integration }, payload: { name } })
+      )
+    ).pipe(Effect.flatMap((result) => writeStdoutLine(jsonOutput(result, verbose))))
+).pipe(Command.withDescription("Change an integration's display name. Its slug does not change"))
+
+export const integrationsCommand = Command.make(
+  "integrations",
+  {
+    limit: limitFlag(),
+    offset: offsetFlag(),
+    verbose: verboseFlag()
+  },
+  ({ limit, offset, verbose }) =>
+    gatewayTask((client) =>
+      Effect.flatMap(
+        HttpApiClient.endpoint(AgentApi, { ...client, group: "provisioning", endpoint: "listIntegrations" }),
+        (listIntegrations) => listIntegrations()
+      )
+    ).pipe(
+      Effect.flatMap((result) => {
+        const all = sortedBy(result.integrations, ({ slug }) => slug)
+        return listing(page(all, window(limit, offset)), {
+          key: "integrations",
+          verbose,
+          next: "i tools <integration>",
+          row: (integration) =>
+            verbose
+              ? encodeOverview(integration)
+              : {
+                  slug: integration.slug,
+                  kind: integration.kind,
+                  name: integration.name,
+                  connections: integration.connections.filter(({ status }) => status === "connected").length,
+                  reauthorizationRequired: integration.connections.filter(
+                    ({ status }) => status === "reauthorization_required"
+                  ).length
+                }
+        })
+      })
+    )
+).pipe(Command.withDescription("List registered integrations"))
 
 const decodeSlug = Schema.decodeUnknownEffect(IntegrationSlug)
 
-export const toolsCommand = (runGateway: GatewayTask) =>
-  Command.make(
-    "tools",
-    {
-      integration: Argument.String("integration"),
-      filter: Flag.String("filter").pipe(
-        Flag.optional,
-        Flag.withDescription("Only list tools whose name or description contains this text")
-      ),
-      connection: Flag.String("connection").pipe(
-        Flag.withSchema(ConnectionName),
-        Flag.optional,
-        Flag.withDescription("Only list tools available through this connection")
-      ),
-      limit: limitFlag(),
-      offset: offsetFlag(),
-      verbose: verboseFlag()
-    },
-    ({ integration, connection, filter, limit, offset, verbose }) =>
-      runGateway((client) =>
-        Effect.gen(function* () {
-          const slug = yield* decodeSlug(integration).pipe(
-            Effect.mapError(() => new NotFound({ resource: "integration", id: integration }))
-          )
-          const listTools = yield* HttpApiClient.endpoint(AgentApi, {
-            ...client,
-            group: "delegated",
-            endpoint: "listTools"
-          })
-          return yield* listTools({
-            query: {
-              schemas: false,
-              integration: slug,
-              ...whenPresent("connection", Option.getOrUndefined(connection))
-            }
-          })
+export const toolsCommand = Command.make(
+  "tools",
+  {
+    integration: Argument.String("integration"),
+    filter: Flag.String("filter").pipe(
+      Flag.optional,
+      Flag.withDescription("Only list tools whose name or description contains this text")
+    ),
+    connection: Flag.String("connection").pipe(
+      Flag.withSchema(ConnectionName),
+      Flag.optional,
+      Flag.withDescription("Only list tools available through this connection")
+    ),
+    limit: limitFlag(),
+    offset: offsetFlag(),
+    verbose: verboseFlag()
+  },
+  ({ integration, connection, filter, limit, offset, verbose }) =>
+    gatewayTask((client) =>
+      Effect.gen(function* () {
+        const slug = yield* decodeSlug(integration).pipe(
+          Effect.mapError(() => new NotFound({ resource: "integration", id: integration }))
+        )
+        const listTools = yield* HttpApiClient.endpoint(AgentApi, {
+          ...client,
+          group: "delegated",
+          endpoint: "listTools"
         })
-      ).pipe(
-        Effect.flatMap((result) => {
-          const term = Option.getOrUndefined(filter)?.toLowerCase()
-          const matching = result.tools.filter(
-            ({ tool, description = "" }) =>
-              term === undefined || tool.toLowerCase().includes(term) || description.toLowerCase().includes(term)
-          )
-          const visible = page(
-            sortedBy(matching, ({ alias, tool }) => `${alias} ${tool}`),
-            window(limit, offset)
-          )
-          const [first, ...others] = visible.items
-          const next =
-            result.tools.length === 0
-              ? "i integrations"
-              : first === undefined
-                ? `i tools ${integration}`
-                : others.length === 0
-                  ? `i schema ${first.alias} ${first.tool}`
-                  : "i schema <alias> <tool>"
-          const summaries = visible.items.length <= largeListing
-          return writeStdoutLine(
-            jsonOutput(
-              withNext(
-                {
-                  ...(verbose
-                    ? { tools: visible.items.map((tool) => Struct.omit(tool, ["icons"])) }
-                    : { connections: briefTools(visible.items, summaries) }),
-                  ...pageFields(
-                    visible,
-                    "names only; --filter <text> searches names and descriptions and shows what each tool does"
-                  )
-                },
-                next
-              ),
-              verbose
-            )
-          )
+        return yield* listTools({
+          query: {
+            schemas: false,
+            integration: slug,
+            ...whenPresent("connection", Option.getOrUndefined(connection))
+          }
         })
-      )
-  ).pipe(Command.withDescription("List tool names and descriptions for an integration"))
+      })
+    ).pipe(
+      Effect.flatMap((result) => {
+        const term = Option.getOrUndefined(filter)?.toLowerCase()
+        const matching = result.tools.filter(
+          ({ tool, description = "" }) =>
+            term === undefined || tool.toLowerCase().includes(term) || description.toLowerCase().includes(term)
+        )
+        const visible = page(
+          sortedBy(matching, ({ alias, tool }) => `${alias} ${tool}`),
+          window(limit, offset)
+        )
+        const [first, ...others] = visible.items
+        const next =
+          result.tools.length === 0
+            ? "i integrations"
+            : first === undefined
+              ? `i tools ${integration}`
+              : others.length === 0
+                ? `i schema ${first.alias} ${first.tool}`
+                : "i schema <alias> <tool>"
+        const summaries = visible.items.length <= largeListing
+        return writeStdoutLine(
+          jsonOutput(
+            withNext(
+              {
+                ...(verbose
+                  ? { tools: visible.items.map((tool) => Struct.omit(tool, ["icons"])) }
+                  : { connections: briefTools(visible.items, summaries) }),
+                ...pageFields(
+                  visible,
+                  "names only; --filter <text> searches names and descriptions and shows what each tool does"
+                )
+              },
+              next
+            ),
+            verbose
+          )
+        )
+      })
+    )
+).pipe(Command.withDescription("List tool names and descriptions for an integration"))
 
-export const schemaCommand = (runGateway: GatewayTask) =>
-  Command.make(
-    "schema",
-    {
-      alias: Argument.String("alias").pipe(Argument.withDescription("Connection alias, as listed by `i tools`")),
-      tool: Argument.String("tool").pipe(Argument.withSchema(ToolName), Argument.withDescription("Tool name")),
-      verbose: Flag.Boolean("verbose").pipe(
-        Flag.withDefault(false),
-        Flag.withAlias("v"),
-        Flag.withDescription("Also show the full result schema, side-effect hints and metadata")
-      )
-    },
-    ({ alias, tool, verbose }) =>
-      runGateway((client) =>
-        Effect.gen(function* () {
-          const listTools = yield* HttpApiClient.endpoint(AgentApi, {
-            ...client,
-            group: "delegated",
-            endpoint: "listTools"
-          })
-          const named = yield* listTools({ query: { schemas: true, tool } })
-          return yield* locateTool(named.tools, { alias, tool }).pipe(
-            Effect.catchTag("NotFound", () =>
-              Effect.flatMap(listTools({ query: { schemas: false } }), ({ tools }) =>
-                locateTool(tools, { alias, tool })
-              )
-            )
-          )
+export const schemaCommand = Command.make(
+  "schema",
+  {
+    alias: Argument.String("alias").pipe(Argument.withDescription("Connection alias, as listed by `i tools`")),
+    tool: Argument.String("tool").pipe(Argument.withSchema(ToolName), Argument.withDescription("Tool name")),
+    verbose: Flag.Boolean("verbose").pipe(
+      Flag.withDefault(false),
+      Flag.withAlias("v"),
+      Flag.withDescription("Also show the full result schema, side-effect hints and metadata")
+    )
+  },
+  ({ alias, tool, verbose }) =>
+    gatewayTask((client) =>
+      Effect.gen(function* () {
+        const listTools = yield* HttpApiClient.endpoint(AgentApi, {
+          ...client,
+          group: "delegated",
+          endpoint: "listTools"
         })
-      ).pipe(
-        Effect.flatMap((found) => {
-          const complete = Struct.omit(found, ["icons"])
-          return writeStdoutLine(
-            jsonOutput(
-              withNext(verbose ? complete : briefTool(found), `i execute ${found.alias} ${tool} '<json>'`),
-              verbose
-            )
+        const named = yield* listTools({ query: { schemas: true, tool } })
+        return yield* locateTool(named.tools, { alias, tool }).pipe(
+          Effect.catchTag("NotFound", () =>
+            Effect.flatMap(listTools({ query: { schemas: false } }), ({ tools }) => locateTool(tools, { alias, tool }))
           )
-        })
-      )
-  ).pipe(
-    Command.withDescription("Show how to call one tool: its description, its arguments and the fields its result has")
-  )
+        )
+      })
+    ).pipe(
+      Effect.flatMap((found) => {
+        const complete = Struct.omit(found, ["icons"])
+        return writeStdoutLine(
+          jsonOutput(
+            withNext(verbose ? complete : briefTool(found), `i execute ${found.alias} ${tool} '<json>'`),
+            verbose
+          )
+        )
+      })
+    )
+).pipe(
+  Command.withDescription("Show how to call one tool: its description, its arguments and the fields its result has")
+)

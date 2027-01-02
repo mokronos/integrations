@@ -6,7 +6,7 @@ import { CredentialIdentity, ProfileId, whenPresent } from "@integragents/contra
 import { Effect, FileSystem, Layer, Schema } from "effect"
 import * as BunServices from "@effect/platform-bun/BunServices"
 import { FetchHttpClient, HttpClient } from "effect/http"
-import { serviceLabel } from "../src/service-descriptors.ts"
+import { serviceLabel, startArguments } from "../src/service-descriptors.ts"
 import { stopGateway } from "../src/service.ts"
 import { freePort, temporaryDirectory, testServices } from "./fixtures.ts"
 import { entryPoints, runCli } from "./stub-gateway.ts"
@@ -77,7 +77,7 @@ const impostor = (home: string, body: string, args: ReadonlyArray<string> = []) 
 const servingGateway = (home: string) =>
   Effect.acquireRelease(
     Effect.promise(async () => {
-      const child = Bun.spawn([process.execPath, ...entryPoints.ii, "serve", "--port", "0"], {
+      const child = Bun.spawn([process.execPath, ...entryPoints.i, ...startArguments, "--port", "0"], {
         stdout: "pipe",
         stderr: "ignore",
         env: { ...process.env, INTEGRATIONS_HOME: home }
@@ -122,7 +122,7 @@ describe("stopGateway", () => {
   it.live("refuses to signal another program that took the port of a gateway that is gone", () =>
     Effect.gen(function* () {
       const home = yield* temporaryHome()
-      const other = yield* impostor(home, "ok", ["serve"])
+      const other = yield* impostor(home, "ok", startArguments)
       yield* writeConfig(home, { port: other.port })
 
       const outcome = yield* Effect.result(stopGateway())
@@ -166,7 +166,7 @@ fi
     return { programs, calls: () => Bun.file(calls).text(), log: () => Bun.file(path.join(home, "unit.log")).text() }
   })
 
-describe.runIf(process.platform === "linux")("ii install", () => {
+describe.runIf(process.platform === "linux")("i gateway install", () => {
   it.live(
     "takes over the port from the gateway this home already runs",
     () =>
@@ -177,7 +177,7 @@ describe.runIf(process.platform === "linux")("ii install", () => {
         const port = new URL(before.url).port
         yield* Effect.addFinalizer(() => Effect.ignore(stopGateway()))
 
-        const installed = yield* runCli("ii", ["install", "--port", port], before.url, {
+        const installed = yield* runCli("i", ["gateway", "install", "--port", port], before.url, {
           home,
           environment: { HOME: home, PATH: manager.programs }
         })

@@ -25,7 +25,7 @@ import {
   unattributedOrigin
 } from "../src/index.ts"
 import type { Caller, ConnectionRef, GatewayStore, ProfileId } from "../src/index.ts"
-import { generateLoginHandoff } from "../src/keys.ts"
+import { generateSignInState } from "../src/keys.ts"
 import { freezeCall, openStore, temporaryDirectory, testServices } from "./fixtures.ts"
 
 const decodeWebhookEvent = Schema.decodeUnknownSync(Schema.fromJsonString(ApprovalWebhookEvent))
@@ -428,42 +428,13 @@ describe("gateway store", () => {
     }).pipe(Effect.provide(testServices))
   )
 
-  it.effect("completes and consumes login handoffs and OAuth state once", () =>
+  it.effect("consumes a sign-in state once, and never after it expired", () =>
     Effect.gen(function* () {
       const gateway = yield* store
-      const tenant = yield* gateway.createTenant({ id: yield* newTenantId, name: "OAuth workspace" })
-      const subject = yield* gateway.createSubject({
-        id: yield* newSubjectId,
-        tenantId: tenant.id
-      })
-      yield* gateway.createLogin({
-        subjectId: subject.id,
-        tenantId: tenant.id,
-        email: "oauth@example.com",
-        passwordHash: null
-      })
-      const handoff = yield* generateLoginHandoff
-      yield* gateway.createLoginHandoff({
-        requestHash: handoff.hash,
-        expiresAt: yield* notYet
-      })
-
-      expect(
-        yield* gateway.completeLoginHandoff({
-          requestHash: handoff.hash,
-          subjectId: subject.id,
-          tenantId: tenant.id,
-          email: "oauth@example.com"
-        })
-      ).toBe(true)
-      expect(yield* gateway.collectLoginHandoff(handoff.hash)).toBe(true)
-      expect(yield* gateway.collectLoginHandoff(handoff.hash)).toBe(false)
-
-      const state = yield* generateLoginHandoff
+      const state = yield* generateSignInState
       yield* gateway.createIdentityOAuthState({
         stateHash: state.hash,
         provider: "google",
-        handoffHash: handoff.hash,
         returnPath: "/approvals?approval=ap_1",
         expiresAt: yield* notYet
       })
@@ -471,11 +442,10 @@ describe("gateway store", () => {
       expect((yield* gateway.consumeIdentityOAuthState(state.hash))?.returnPath).toBe("/approvals?approval=ap_1")
       expect(yield* gateway.consumeIdentityOAuthState(state.hash)).toBeUndefined()
 
-      const expired = yield* generateLoginHandoff
+      const expired = yield* generateSignInState
       yield* gateway.createIdentityOAuthState({
         stateHash: expired.hash,
         provider: "google",
-        handoffHash: null,
         returnPath: null,
         expiresAt: new Date(yield* Clock.currentTimeMillis)
       })

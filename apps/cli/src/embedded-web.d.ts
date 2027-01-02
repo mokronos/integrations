@@ -5,4 +5,6 @@ declare module "integrations:embedded-web" {
   }
 
   export const embeddedWebAssets: ReadonlyArray<EmbeddedWebAsset>
+  /** Names these assets, so each build of the dashboard is unpacked beside the others. */
+  export const embeddedWebDigest: string
 }

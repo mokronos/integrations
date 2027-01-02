@@ -34,7 +34,7 @@ export const selectedGatewayUrl = Effect.fn("Session.selectedGatewayUrl")(functi
 export const resolveGatewayUrl = Effect.fn("Session.resolveGatewayUrl")(function* () {
   const selected = yield* selectedGatewayUrl()
   if (Option.isSome(selected)) return selected.value
-  return yield* cliError("No gateway found. Set INTEGRATIONS_URL, or start the local gateway with `ii serve`.")
+  return yield* cliError("No gateway found. Set INTEGRATIONS_URL, or start the local gateway with `i gateway start`.")
 })
 
 /** Failing to open a browser is fine, because the URL was printed either way. */

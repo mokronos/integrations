@@ -402,29 +402,6 @@ export class PasswordRequired extends Schema.TaggedError<PasswordRequired>()(
   }
 }
 
-export class LoginHandoffFailed extends Schema.TaggedError<LoginHandoffFailed>()(
-  "LoginHandoffFailed",
-  { state: Schema.Literals(["unknown", "expired", "collected"]), ...presented },
-  { httpApiStatus: 410 }
-) {
-  override get message(): string {
-    switch (this.state) {
-      case "unknown":
-        return "This sign-in request is unknown"
-      case "expired":
-        return "This sign-in request expired"
-      case "collected":
-        return "This sign-in request was already used"
-    }
-  }
-  override get hint(): string | undefined {
-    return "Start the sign-in again"
-  }
-  override get retryable(): boolean {
-    return false
-  }
-}
-
 export class NotImplemented extends Schema.TaggedError<NotImplemented>()(
   "NotImplemented",
   {
@@ -859,7 +836,7 @@ export class GatewayUnavailable extends Schema.TaggedError<GatewayUnavailable>()
     return `Gateway at ${this.url} is unavailable: ${this.detail}`
   }
   override get hint(): string | undefined {
-    return "Start the gateway (ii serve), or check INTEGRATIONS_URL"
+    return "Start the gateway (i gateway start), or check INTEGRATIONS_URL"
   }
   override get retryable(): boolean {
     return true
@@ -930,7 +907,6 @@ export const GatewayError = Schema.Union([
   InvalidCredentials,
   SignupClosed,
   PasswordRequired,
-  LoginHandoffFailed,
   NotImplemented,
   GatewayFailure,
   CallNotRecorded,

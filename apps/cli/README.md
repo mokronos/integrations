@@ -1,30 +1,28 @@
 # @integragents/cli
 
-One package installs two deliberate command surfaces:
+`i` is the command line of the integrations gateway. It mirrors the public
+TypeScript client: an agent discovers integrations, manages connections, inspects
+schemas, invokes its profile's tools, and polls its own approvals.
 
-- `i` is the agent/client CLI. It mirrors the public TypeScript client and can
-  discover integrations, manage connections, inspect schemas, invoke effective policy
-  tools, and poll its own approvals.
-- `ii` is the human/operator CLI. It is a strict superset of `i`, adds every
-  gateway dashboard action, human login and account management, and local
-  gateway lifecycle commands.
+`i gateway` runs a gateway on this machine and administers one. What a command
+may do is up to the credential `i` holds, which the gateway checks.
 
 Install the latest standalone Linux or macOS release with curl and tar:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/mokronos/integrations/main/install.sh | sh
-ii install
-ii dashboard
+i gateway install
+i gateway dashboard
 ```
 
-Use `ii serve -d` instead of `ii install` to run the gateway without registering
+Use `i gateway start -d` instead of `i gateway install` to run the gateway without registering
 a per-user service. Re-run the installer to upgrade. The release contains the
 Bun runtime, dependencies, and dashboard; Git, Bun, npm, and a source checkout
 are not required.
 
 Pin a release with `sh -s -- --version v0.2.0` after the pipe. Contributors can
-clone the repository and run `bun install && bun run install:local`; that
-compiles the checkout's `i` and runs its `ii` from the TypeScript sources.
+clone the repository and run `bun install && bun run install:local`, which
+compiles the checkout's `i`.
 
 With Bun installed, the same CLI is also available from npm:
 
@@ -32,11 +30,11 @@ With Bun installed, the same CLI is also available from npm:
 bun add -g @integragents/cli
 ```
 
-Run `i --help` or `ii --help` for the full command surface.
+Run `i --help` and `i gateway --help` for the full command surface.
 
 ## The local gateway
 
-`ii serve` runs the gateway and serves the browser control plane at the root of
+`i gateway start` runs the gateway and serves the browser control plane at the root of
 the same port. It keeps the integration catalog, sealed credentials and the
 gateway's own store (`gateway.sqlite`) in `INTEGRATIONS_HOME`, falling back to
 `~/.integrations`.

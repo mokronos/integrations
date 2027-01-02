@@ -78,6 +78,7 @@ import {
 import { qualifiedName } from "./agent-services.ts"
 import { outcomeResult, valueResult } from "./mcp-results.ts"
 import { isModern, relayedAnswers, relayedRound, requestStateOf, upstreamInputPrefix } from "./mcp-rounds.ts"
+import { mayLogInCli } from "./cli-login.ts"
 import { instructionsFor, shownAccounts } from "./mcp-instructions.ts"
 import { serveResources } from "./mcp-resources.ts"
 import { servePrompts } from "./mcp-prompts.ts"
@@ -417,6 +418,10 @@ const subjectOf = (principal: McpPrincipal): SubjectId | undefined =>
     ? (principal.credential.key.subjectId ?? undefined)
     : principal.credential.actor.subjectId
 
+/** The app `i` can be set up for: one that acts for a person, as anything but an administrator. */
+const cliActorOf = ({ profile, credential }: McpPrincipal): OAuthActor | undefined =>
+  credential.kind === "oauth" && mayLogInCli(profile) ? credential.actor : undefined
+
 const eventPrincipal = ({ credential }: McpPrincipal): EventWebhookPrincipal =>
   credential.kind === "key" ? { kind: "key", id: credential.key.id } : { kind: "oauth", id: credential.actor.grantId }
 
@@ -581,9 +586,14 @@ const isProfileRound = Effect.fnUntraced(function* (profileId: ProfileId, state:
   return yield* isRoundState(yield* GatewayStoreService, state, profileId)
 })
 
-const profileInstructions = Effect.fnUntraced(function* (reach: Reach) {
+const profileInstructions = Effect.fnUntraced(function* (reach: Reach, offersCli: boolean) {
   const integrations = yield* Integrations
-  return instructionsFor(reach.profile, yield* heldAccounts(reach), yield* capture(integrations.listIntegrations()))
+  return instructionsFor(
+    reach.profile,
+    yield* heldAccounts(reach),
+    yield* capture(integrations.listIntegrations()),
+    offersCli
+  )
 })
 
 const accountLabel = ({ owner, integration, name }: ConnectionRef): string => {
@@ -625,10 +635,11 @@ const serverFor = async (
 ): Promise<McpServer> => {
   const profile = principal.profile
   const reach: Reach = { profile, subject: subjectOf(principal) }
+  const cliFor = cliActorOf(principal)
   const [tools, instructions] = await runtime.runPromise(
     Effect.all([
       askedTools(reach, asked.tools),
-      asked.instructions ? profileInstructions(reach) : Effect.undefined
+      asked.instructions ? profileInstructions(reach, cliFor !== undefined) : Effect.undefined
     ]).pipe(Effect.withSpan("Mcp.listTools", { attributes: { "profile.id": profile.id }, ...spanOptionsFor(request) }))
   )
   const run = protocolRun(runtime)
@@ -659,7 +670,7 @@ const serverFor = async (
   servePrompts(server, run, reach)
   serveTasks(server, run, (context) => callerFor(principal, context))
 
-  for (const tool of agentToolsFor(profile)) registerAgentTool(server, runtime, principal, tool)
+  for (const tool of agentToolsFor(profile, cliFor)) registerAgentTool(server, runtime, principal, tool)
 
   for (const tool of tools.filter(reachableBy(reach.subject)).filter((candidate) => listedFor(candidate, asked.apps))) {
     const name = ToolName.make(tool.tool)

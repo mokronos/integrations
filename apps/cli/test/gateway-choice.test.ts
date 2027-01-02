@@ -1,24 +1,18 @@
-import { existsSync, writeFileSync } from "node:fs"
+import { writeFileSync } from "node:fs"
 import path from "node:path"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { gatewayProtocolVersion, GatewayMetadata } from "@integragents/contracts"
 import { temporaryDirectory, testServices } from "./fixtures.ts"
 import { runCli, stubGateway } from "./stub-gateway.ts"
 
-const unset = { INTEGRATIONS_URL: undefined, INTEGRATIONS_API_KEY: undefined, INTEGRATIONS_ADMIN_API_KEY: undefined }
+const unset = { INTEGRATIONS_URL: undefined, INTEGRATIONS_API_KEY: undefined }
 
 /** A gateway with nothing on it that notes which credentials it was called with. */
 const emptyGateway = (callers: Array<string | null>) =>
   stubGateway((request) => {
     const { pathname } = new URL(request.url)
-    if (pathname === "/v1/metadata") {
-      return Response.json(
-        GatewayMetadata.make({ ok: true, protocolVersion: gatewayProtocolVersion, gatewayVersion: "0" })
-      )
-    }
     if (pathname !== "/v1/integrations") return new Response("", { status: 404 })
-    callers.push(request.headers.get("authorization") ?? request.headers.get("cookie"))
+    callers.push(request.headers.get("authorization"))
     return Response.json({ integrations: [], oauthCallbackUrl: "http://localhost/callback" })
   })
 
@@ -26,20 +20,6 @@ const saveLocalGateway = (home: string, url: string) =>
   writeFileSync(path.join(home, "gateway.json"), JSON.stringify({ port: 1, url, apiKey: "igk_local" }))
 
 describe("which gateway a CLI talks to", { concurrent: true }, () => {
-  it.live("is the one ii signed in to when none is selected", () =>
-    Effect.gen(function* () {
-      const callers: Array<string | null> = []
-      const url = yield* emptyGateway(callers)
-      const home = yield* temporaryDirectory("integrations-cli-")
-      writeFileSync(path.join(home, "operator-session.json"), JSON.stringify({ url, token: "session", email: "a@b.c" }))
-
-      const listed = yield* runCli("ii", ["integrations"], url, { home, environment: unset })
-
-      expect(listed.exitCode, listed.stderr).toBe(0)
-      expect(callers).toEqual(["integrations_session=session"])
-    }).pipe(Effect.provide(testServices))
-  )
-
   it.live("is never another one than INTEGRATIONS_URL names", () =>
     Effect.gen(function* () {
       const callers: Array<string | null> = []
@@ -65,26 +45,13 @@ describe("which gateway a CLI talks to", { concurrent: true }, () => {
     }).pipe(Effect.provide(testServices))
   )
 
-  it.live("can be a remote one for ii dashboard", () =>
+  it.live("can be a remote one for i gateway dashboard", () =>
     Effect.gen(function* () {
       const url = yield* stubGateway(() => Response.json({ ok: true }))
 
-      const opened = yield* runCli("ii", ["dashboard", "--print"], url)
+      const opened = yield* runCli("i", ["gateway", "dashboard", "--print"], url)
 
       expect(opened.stdout.trim(), opened.stderr).toBe(url)
-    }).pipe(Effect.provide(testServices))
-  )
-
-  it.live("can be left even when the saved session cannot be read", () =>
-    Effect.gen(function* () {
-      const home = yield* temporaryDirectory("integrations-cli-")
-      const session = path.join(home, "operator-session.json")
-      writeFileSync(session, "{")
-
-      const left = yield* runCli("ii", ["logout"], "http://127.0.0.1:9", { home })
-
-      expect(left.exitCode, left.stderr).toBe(0)
-      expect(existsSync(session)).toBe(false)
     }).pipe(Effect.provide(testServices))
   )
 })

@@ -8,7 +8,7 @@ import {
   ConnectionName,
   defaultTenantId,
   diffSnapshots,
-  generateLoginHandoff,
+  generateSignInState,
   IntegrationSlug,
   newAuditId,
   newProfileId,
@@ -232,23 +232,19 @@ describe("gateway maintenance", () => {
     }).pipe(Effect.provide(testServices))
   )
 
-  it.effect("deletes abandoned identity and terminal login flows", () =>
+  it.effect("deletes abandoned identity flows", () =>
     Effect.gen(function* () {
       const gateway = yield* store
-      const handoff = yield* generateLoginHandoff
-      const state = yield* generateLoginHandoff
+      const state = yield* generateSignInState
       const expiredAt = new Date((yield* Clock.currentTimeMillis) - 1_000)
-      yield* gateway.createLoginHandoff({ requestHash: handoff.hash, expiresAt: expiredAt })
       yield* gateway.createIdentityOAuthState({
         stateHash: state.hash,
         provider: "google",
-        handoffHash: handoff.hash,
         returnPath: null,
         expiresAt: expiredAt
       })
 
-      expect((yield* maintain(gateway)).expiredIdentityFlows).toBe(2)
-      expect(yield* gateway.getLoginHandoff(handoff.hash)).toBeUndefined()
+      expect((yield* maintain(gateway)).expiredIdentityFlows).toBe(1)
       expect(yield* gateway.consumeIdentityOAuthState(state.hash)).toBeUndefined()
     }).pipe(Effect.provide(testServices))
   )

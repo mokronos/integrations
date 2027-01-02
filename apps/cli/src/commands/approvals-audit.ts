@@ -1,12 +1,9 @@
 import {
   Alias,
-  ApprovalId,
   AuditOutcome,
   DecidedApprovalStatus,
-  InvocationOutcome,
   ListedApproval,
   NonNegativeInt,
-  PendingApproval,
   PositiveInt,
   ProfileId,
   ToolName,
@@ -15,15 +12,12 @@ import {
 } from "@integragents/contracts"
 import { Effect, Option, Schema } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
-import { cliError } from "../connection.ts"
 import type { Window } from "../output.ts"
 import { jsonOutput, page, writeStdoutLine } from "../output.ts"
 import { controlPlaneTask } from "../control-plane.ts"
 import { limitFlag, listing, offsetFlag, sortedBy, verboseFlag, window } from "./listing.ts"
 
 const encodeListed = Schema.encodeSync(ListedApproval)
-const encodeApproval = Schema.encodeSync(PendingApproval)
-const encodeOutcome = Schema.encodeSync(InvocationOutcome)
 
 const decodePageQuery = Schema.decodeEffect(Schema.Struct({ limit: PositiveInt, offset: NonNegativeInt }))
 
@@ -32,7 +26,7 @@ const waitingApprovals = Effect.fn("Cli.waitingApprovals")(function* (shown: Win
   yield* listing(page(approvals, shown), {
     key: "approvals",
     verbose,
-    next: "ii approve <id>",
+    next: "A person approves or denies these in the dashboard: i gateway dashboard",
     row: encodeListed
   })
 })
@@ -56,7 +50,7 @@ const decidedApprovals = Effect.fn("Cli.decidedApprovals")(function* (
       key: "approvals",
       verbose,
       ...whenTrue(read < total, () => ({
-        next: `ii approvals --status ${status} --limit ${limit} --offset ${read}`
+        next: `i gateway approvals --status ${status} --limit ${limit} --offset ${read}`
       })),
       row: encodeListed
     }
@@ -79,48 +73,6 @@ export const approvalsCommand = Command.make(
       ? waitingApprovals(window(limit, offset), verbose)
       : decidedApprovals(status, window(limit, offset), verbose)
 ).pipe(Command.withDescription("List the frozen invocations that await a decision, or with --status the decided ones"))
-
-const decodeEditedArguments = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json))
-
-export const approveCommand = Command.make(
-  "approve",
-  {
-    id: Argument.String("approval-id").pipe(Argument.withSchema(ApprovalId)),
-    arguments: Flag.String("arguments").pipe(
-      Flag.optional,
-      Flag.withDescription("Run with these JSON arguments instead of the frozen ones; both are kept")
-    ),
-    verbose: verboseFlag()
-  },
-  ({ id, arguments: edited, verbose }) =>
-    Effect.gen(function* () {
-      const payload = Option.isNone(edited)
-        ? {}
-        : {
-            arguments: yield* decodeEditedArguments(edited.value).pipe(
-              Effect.mapError((cause) => cliError(`--arguments is not valid JSON: ${cause.message}`))
-            )
-          }
-      const { approval, outcome } = yield* controlPlaneTask((api) =>
-        api.administrative.approve({ params: { id }, payload })
-      )
-      return yield* writeStdoutLine(
-        jsonOutput({ approval: encodeApproval(approval), outcome: encodeOutcome(outcome) }, verbose)
-      )
-    })
-).pipe(Command.withDescription("Approve a frozen invocation; the gateway then performs it, with --arguments if given"))
-
-export const denyCommand = Command.make(
-  "deny",
-  {
-    id: Argument.String("approval-id").pipe(Argument.withSchema(ApprovalId)),
-    verbose: verboseFlag()
-  },
-  ({ id, verbose }) =>
-    controlPlaneTask((api) => api.administrative.deny({ params: { id } })).pipe(
-      Effect.flatMap(({ approval }) => writeStdoutLine(jsonOutput({ approval: encodeApproval(approval) }, verbose)))
-    )
-).pipe(Command.withDescription("Deny a frozen invocation"))
 
 export const auditCommand = Command.make(
   "audit",

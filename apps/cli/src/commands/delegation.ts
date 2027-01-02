@@ -29,7 +29,7 @@ export const profilesCommand = Command.make(
         return listing(page(all, window(limit, offset)), {
           key: "profiles",
           verbose,
-          next: "ii profile-tools <profile-id>",
+          next: "i gateway profile-tools <profile-id>",
           row: (entry) => entry
         })
       })
@@ -90,7 +90,9 @@ export const profileCommand = Command.make(
     }
     return controlPlaneTask((api) => api.administrative.createProfile({ payload })).pipe(
       Effect.flatMap((created) =>
-        writeStdoutLine(jsonOutput(withNext(created, `ii profile-tool ${created.id} <integration> <tool> ask`), false))
+        writeStdoutLine(
+          jsonOutput(withNext(created, `i gateway profile-tool ${created.id} <integration> <tool> ask`), false)
+        )
       )
     )
   }
@@ -113,7 +115,7 @@ export const profileToolsCommand = Command.make(
         return listing(page(all, window(limit, offset)), {
           key: "tools",
           verbose,
-          next: `ii profile-tool ${profileId} <integration> <tool> off|ask|allow`,
+          next: `i gateway profile-tool ${profileId} <integration> <tool> off|ask|allow`,
           row: (tool) => tool
         })
       })
@@ -216,7 +218,7 @@ export const keysCommand = Command.make(
         return listing(page(all, window(limit, offset)), {
           key: "keys",
           verbose,
-          next: "ii revoke key <key-id>",
+          next: "i gateway revoke key <key-id>",
           row: (key) => key
         })
       })

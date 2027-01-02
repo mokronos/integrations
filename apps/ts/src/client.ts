@@ -14,21 +14,11 @@ import {
   UnexpectedResponse
 } from "@integragents/contracts"
 
-export type GatewayCredential =
-  /** A client API key, presented as a bearer token. */
-  | { readonly apiKey: string }
-  /** An operator sign-in, presented as the session cookie the dashboard uses. */
-  | { readonly sessionToken: string }
-
-export type GatewayClientOptions = { readonly url: string } & GatewayCredential
-
-const authorize = (options: GatewayClientOptions) =>
-  "apiKey" in options
-    ? HttpClientRequest.setHeader("authorization", `Bearer ${options.apiKey}`)
-    : HttpClientRequest.setHeaders({
-        cookie: `integrations_session=${options.sessionToken}`,
-        origin: options.url
-      })
+/** Where a gateway is, and the key or login token its calls carry. */
+export interface GatewayClientOptions {
+  readonly url: string
+  readonly apiKey: string
+}
 
 const decodeGatewayMetadata = Schema.decodeUnknownEffect(GatewayMetadata)
 
@@ -90,7 +80,7 @@ export const gatewayTransport = (
   Effect.map(HttpClient.HttpClient, (http) => ({
     baseUrl: options.url.replace(/\/+$/, ""),
     httpClient: http.pipe(
-      HttpClient.mapRequest(authorize(options)),
+      HttpClient.mapRequest(HttpClientRequest.setHeader("authorization", `Bearer ${options.apiKey}`)),
       HttpClient.mapRequest(HttpClientRequest.setHeader(protocolVersionHeader, String(gatewayProtocolVersion))),
       HttpClient.transformResponse((send) => waitOutRateLimit(send))
     )

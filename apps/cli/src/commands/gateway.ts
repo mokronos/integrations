@@ -1,0 +1,210 @@
+import path from "node:path"
+import { Data, Effect, Option } from "effect"
+import { Command, Flag } from "effect/cli"
+import { HttpClient } from "effect/http"
+import { defaultGatewayPort, integrationsHome, readGatewayConfig } from "@integragents/client"
+import { openBrowser, resolveGatewayUrl, thrownMessage } from "../connection.ts"
+import { writeStdoutLine } from "../output.ts"
+import { serviceLabel } from "../service-descriptors.ts"
+import { installService, serviceProgram, startDetachedGateway, uninstall } from "../service.ts"
+import type { Uninstalled } from "../service.ts"
+import { approvalsCommand, auditCommand, driftCommand, maintenanceCommand } from "./approvals-audit.ts"
+import { renameCommand } from "./catalog.ts"
+import {
+  keyCommand,
+  keysCommand,
+  profileCommand,
+  profilesCommand,
+  profileToolCommand,
+  profileToolsCommand,
+  revokeCommand
+} from "./delegation.ts"
+
+class GatewayProcessError extends Data.TaggedError("GatewayProcessError")<{ readonly message: string }> {}
+
+const loopbackWarning = (host: string): void => {
+  if (!["127.0.0.1", "::1", "localhost"].includes(host)) {
+    console.error(
+      "Warning: binding outside loopback exposes a credential that unlocks every connection. Terminate TLS in front of it."
+    )
+  }
+}
+
+/** The dashboard the npm package carries beside the directory its entry point is in. */
+const bundledWebDirectory = (): string => path.join(path.dirname(Bun.main), "..", "web")
+
+const runForeground = async (port: number, host: string): Promise<void> => {
+  const { serveGateway } = await import("@integragents/gateway-api")
+  const { nativeConnect } = await import("@integragents/integrations/native-egress")
+  const running = await serveGateway({
+    port,
+    hostname: host,
+    connect: nativeConnect,
+    webDirectory: process.env["INTEGRATIONS_WEB_DIR"] ?? bundledWebDirectory()
+  })
+  await Effect.runPromise(writeStdoutLine(`integrations gateway listening at ${running.url}`))
+  loopbackWarning(host)
+  await new Promise<void>((resolve) => {
+    const stop = (): void => {
+      void running.stop().then(resolve)
+    }
+    process.once("SIGINT", stop)
+    process.once("SIGTERM", stop)
+  })
+}
+
+const startCommand = Command.make(
+  "start",
+  {
+    port: Flag.Int("port").pipe(
+      Flag.withDefault(defaultGatewayPort),
+      Flag.withDescription(`Port to listen on (default: ${defaultGatewayPort})`)
+    ),
+    host: Flag.String("host").pipe(
+      Flag.withDefault("127.0.0.1"),
+      Flag.withDescription("Bind address. Anything other than loopback exposes credentials")
+    ),
+    detach: Flag.Boolean("detach").pipe(
+      Flag.withDefault(false),
+      Flag.withAlias("d"),
+      Flag.withDescription("Start in the background and return, waiting until the gateway is ready")
+    )
+  },
+  ({ port, host, detach }) =>
+    Effect.gen(function* () {
+      if (!detach) {
+        return yield* Effect.tryPromise({
+          try: () => runForeground(port, host),
+          catch: (cause) => new GatewayProcessError({ message: thrownMessage(cause) })
+        })
+      }
+      const started = yield* startDetachedGateway({ program: serviceProgram(), port, host })
+      loopbackWarning(host)
+      yield* writeStdoutLine(
+        `integrations gateway listening at ${started.url} (pid ${started.pid})\nlogs: ${started.logPath}\nstop: kill ${started.pid}\nAt login too: i gateway install`
+      )
+    })
+).pipe(Command.withDescription("Run the integration gateway, in this terminal or detached"))
+
+const answersHealth = (url: string): Effect.Effect<boolean, never, HttpClient.HttpClient> =>
+  HttpClient.get(`${url}/v1/health`).pipe(
+    Effect.match({
+      onFailure: () => false,
+      onSuccess: (response) => response.status >= 200 && response.status < 300
+    })
+  )
+
+const healthCommand = Command.make(
+  "health",
+  {
+    url: Flag.String("url").pipe(Flag.optional, Flag.withDescription("Gateway to probe (default: the local gateway)"))
+  },
+  ({ url }) =>
+    Effect.gen(function* () {
+      const target = Option.isSome(url)
+        ? url.value
+        : ((yield* Effect.promise(() => readGatewayConfig(integrationsHome())))?.url ??
+          `http://127.0.0.1:${defaultGatewayPort}`)
+      if (!(yield* answersHealth(target))) {
+        return yield* new GatewayProcessError({ message: `The gateway at ${target} is not healthy.` })
+      }
+      yield* writeStdoutLine(`ok ${target}`)
+    })
+).pipe(Command.withDescription("Exit 0 when the gateway answers its health check"))
+
+const dashboardCommand = Command.make(
+  "dashboard",
+  {
+    print: Flag.Boolean("print").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription("Print the URL instead of opening a browser")
+    )
+  },
+  ({ print }) =>
+    Effect.gen(function* () {
+      const url = yield* resolveGatewayUrl()
+      if (!(yield* answersHealth(url))) {
+        return yield* new GatewayProcessError({
+          message: `Nothing is answering at ${url}. Start the gateway with \`i gateway start\`.`
+        })
+      }
+      if (!print) yield* openBrowser(url)
+      yield* writeStdoutLine(print ? url : `Opening the control plane at ${url}`)
+    })
+).pipe(Command.withDescription("Open the gateway's control plane in a browser"))
+
+const installCommand = Command.make(
+  "install",
+  {
+    port: Flag.Int("port").pipe(
+      Flag.withDefault(defaultGatewayPort),
+      Flag.withDescription(`Port the service listens on (default: ${defaultGatewayPort})`)
+    ),
+    verbose: Flag.Boolean("verbose").pipe(
+      Flag.withDefault(false),
+      Flag.withAlias("v"),
+      Flag.withDescription("Show service-manager output")
+    )
+  },
+  ({ port, verbose }) =>
+    installService({ program: serviceProgram(), port, verbose }).pipe(
+      Effect.flatMap((descriptor) =>
+        writeStdoutLine(
+          `integrations gateway service installed and started as ${serviceLabel} at http://127.0.0.1:${descriptor.port}\nRemove integrations with: i gateway uninstall`
+        )
+      )
+    )
+).pipe(Command.withDescription("Register and start the gateway as a per-user service"))
+
+const uninstalledReport = (outcome: Uninstalled): string =>
+  [
+    ...(outcome.deregistered ? [`${serviceLabel} stopped and deregistered.`] : []),
+    ...(outcome.gateway === undefined
+      ? []
+      : [`Stopped the gateway at ${outcome.gateway.url} (pid ${outcome.gateway.pid}).`]),
+    ...outcome.removed.map((file) => `Removed ${file}`),
+    ...(outcome.removed.length === 0 ? ["This is a source install, so no executable was removed."] : []),
+    outcome.purged
+      ? `Deleted ${outcome.home}.`
+      : `Connections and credentials were left in ${outcome.home}; delete it to remove them too.`
+  ].join("\n")
+
+const uninstallCommand = Command.make(
+  "uninstall",
+  {
+    purge: Flag.Boolean("purge").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription("Also delete every connection, credential, and log in the integrations home")
+    ),
+    verbose: Flag.Boolean("verbose").pipe(
+      Flag.withDefault(false),
+      Flag.withAlias("v"),
+      Flag.withDescription("Show service-manager output")
+    )
+  },
+  ({ purge, verbose }) =>
+    uninstall({ purge, verbose }).pipe(Effect.flatMap((outcome) => writeStdoutLine(uninstalledReport(outcome))))
+).pipe(Command.withDescription("Stop the gateway, deregister its service, and remove the installed executable"))
+
+export const gatewayCommand = Command.make("gateway").pipe(
+  Command.withDescription("Run a gateway on this machine, and administer one you are logged in to as an admin"),
+  Command.withSubcommands([
+    startCommand,
+    healthCommand,
+    dashboardCommand,
+    installCommand,
+    uninstallCommand,
+    profilesCommand,
+    profileCommand,
+    profileToolsCommand,
+    profileToolCommand,
+    keyCommand,
+    keysCommand,
+    revokeCommand,
+    approvalsCommand,
+    auditCommand,
+    driftCommand,
+    maintenanceCommand,
+    renameCommand
+  ])
+)

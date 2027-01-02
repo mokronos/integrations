@@ -1,12 +1,11 @@
 import path from "node:path"
 import { Effect } from "effect"
-import { spawned, temporaryDirectory } from "./fixtures.ts"
+import { cli, spawned, temporaryDirectory } from "./fixtures.ts"
 
 const sources = path.resolve(import.meta.dirname, "../src")
 
 export const entryPoints = {
-  i: [path.join(sources, "agent.ts")],
-  ii: [path.join(sources, "main.ts")],
+  i: [cli],
   standalone: [
     "--preload",
     path.join(import.meta.dirname, "embedded-web-preload.ts"),
@@ -40,7 +39,6 @@ export const runCli = Effect.fnUntraced(function* (
     INTEGRATIONS_HOME: home,
     INTEGRATIONS_URL: url,
     INTEGRATIONS_API_KEY: "igk_test",
-    INTEGRATIONS_ADMIN_API_KEY: "igk_test",
     NO_COLOR: "1",
     ...options.environment
   })

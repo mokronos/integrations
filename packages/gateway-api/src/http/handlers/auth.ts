@@ -3,7 +3,7 @@ import { HttpServerResponse } from "effect/http"
 import type { HttpClient } from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
 import { SubjectId, TenantId, type CryptoServices } from "@integragents/contracts"
-import type { GoogleIdentityOAuth, LoginHandoffHash } from "@integragents/gateway-core"
+import type { GoogleIdentityOAuth } from "@integragents/gateway-core"
 import {
   googleIdentityAuthorizationUrl,
   googleIdentityCallbackUrl,
@@ -12,8 +12,8 @@ import {
 import {
   catalogProfileTools,
   defaultLocalSubjectId,
-  generateLoginHandoff,
-  hashLoginHandoff,
+  generateSignInState,
+  hashSignInState,
   newProfileId,
   newSubjectId,
   newTenantId
@@ -25,8 +25,6 @@ import {
   AlreadyExists,
   Forbidden,
   InvalidCredentials,
-  LoginHandoffFailed,
-  NotImplemented,
   PasswordRequired,
   SignupClosed,
   integrationLogoUrl,
@@ -145,85 +143,19 @@ export const AuthLayer = HttpApiBuilder.group(GatewayApi, "auth", (handlers) =>
           }
         })
       )
-      .handle("cliStart", () =>
-        Effect.gen(function* () {
-          const google = sessions.google
-          if (google === undefined) {
-            return yield* new NotImplemented({ feature: "Browser sign-in" })
-          }
-          const request = yield* generateLoginHandoff
-          const expiresAt = DateTime.toDateUtc(DateTime.addDuration(yield* DateTime.now, handoffTtl))
-          yield* capture(store.createLoginHandoff({ requestHash: request.hash, expiresAt }))
-          const start = new URL("/v1/auth/google/start", googleIdentityCallbackUrl(google))
-          start.searchParams.set("handoff", request.secret)
-          return {
-            requestId: request.secret,
-            authorizationUrl: start.toString(),
-            expiresAt,
-            intervalMs: 1_000
-          }
-        })
-      )
-      .handle("cliPoll", (request) =>
-        Effect.gen(function* () {
-          const requestHash = yield* hashLoginHandoff(request.params["id"])
-          const handoff = yield* capture(store.getLoginHandoff(requestHash))
-          if (handoff === undefined) {
-            return yield* new LoginHandoffFailed({ state: "unknown" })
-          }
-          if (DateTime.isLessThanOrEqualTo(DateTime.fromDateUnsafe(handoff.expiresAt), yield* DateTime.now)) {
-            return yield* new LoginHandoffFailed({ state: "expired" })
-          }
-          if (handoff.collectedAt !== null) {
-            return yield* new LoginHandoffFailed({ state: "collected" })
-          }
-          const subjectId = handoff.subjectId
-          const tenantId = handoff.tenantId
-          const email = handoff.email
-          if (subjectId === null || tenantId === null || email === null) {
-            return { status: "pending" as const, expiresAt: handoff.expiresAt }
-          }
-          if (!(yield* capture(store.collectLoginHandoff(requestHash)))) {
-            return yield* new LoginHandoffFailed({ state: "collected" })
-          }
-          const session = yield* issueSession(subjectId, tenantId)
-          return {
-            status: "authenticated" as const,
-            token: session.token,
-            email
-          }
-        })
-      )
       .handle("googleStart", (request) =>
         Effect.gen(function* () {
           const google = sessions.google
           if (google === undefined) {
             return yield* googleUnavailable
           }
-          const handoffSecret = request.query["handoff"]
-          const handoffHash = handoffSecret === undefined ? null : yield* hashLoginHandoff(handoffSecret)
-          if (handoffHash !== null) {
-            const handoff = yield* capture(store.getLoginHandoff(handoffHash))
-            const now = yield* DateTime.now
-            if (
-              handoff === undefined ||
-              DateTime.isLessThanOrEqualTo(DateTime.fromDateUnsafe(handoff.expiresAt), now) ||
-              handoff.collectedAt !== null
-            ) {
-              return yield* signInFailed(410, {
-                title: "Sign-in link expired",
-                message: "Return to the terminal and run `ii login` again."
-              })
-            }
-          }
-          const state = yield* generateLoginHandoff
+          const state = yield* generateSignInState
           const returnPath = safeReturnPath(request.query["returnTo"])
-          const stateExpiresAt = DateTime.toDateUtc(DateTime.addDuration(yield* DateTime.now, handoffTtl))
+          const stateExpiresAt = DateTime.toDateUtc(DateTime.addDuration(yield* DateTime.now, signInStateTtl))
           yield* capture(
             store.createIdentityOAuthState({
               stateHash: state.hash,
               provider: "google",
-              handoffHash,
               returnPath,
               expiresAt: stateExpiresAt
             })
@@ -248,32 +180,18 @@ export const AuthLayer = HttpApiBuilder.group(GatewayApi, "auth", (handlers) =>
               message: "Google did not return a complete sign-in response."
             })
           }
-          const state = yield* capture(store.consumeIdentityOAuthState(yield* hashLoginHandoff(stateSecret)))
+          const state = yield* capture(store.consumeIdentityOAuthState(yield* hashSignInState(stateSecret)))
           if (state === undefined) {
             return yield* signInFailed(400, {
               title: "Sign-in expired",
               message: "This sign-in could not be verified. Start again."
             })
           }
-          const outcome = yield* completeGoogleSignIn(
-            { store, sessions, integrations },
-            google,
-            code,
-            state,
-            issueSession
-          )
+          const outcome = yield* completeGoogleSignIn({ store, sessions, integrations }, google, code, issueSession)
           if (outcome._tag === "page") {
             return yield* signInFailed(outcome.status, { title: outcome.title, message: outcome.message })
           }
           yield* startSession(outcome.token)
-          if (state.handoffHash !== null) {
-            return browserPageResponse(200, {
-              outcome: "success",
-              integration: googlePage,
-              title: "Signed in",
-              message: "The terminal is authenticated. You can close this window and return to ii."
-            })
-          }
           return HttpServerResponse.redirect(state.returnPath ?? "/", {
             status: 302,
             headers: { "cache-control": "no-store" }
@@ -447,7 +365,7 @@ export const AuthLayer = HttpApiBuilder.group(GatewayApi, "auth", (handlers) =>
 
 const sessionTtl = Duration.days(30)
 
-const handoffTtl = Duration.minutes(10)
+const signInStateTtl = Duration.minutes(10)
 
 type GoogleCallbackOutcome =
   | {
@@ -469,7 +387,6 @@ const completeGoogleSignIn = (
   },
   google: GoogleIdentityOAuth,
   code: string,
-  state: { readonly handoffHash: LoginHandoffHash | null },
   issueSession: (
     subjectId: SubjectId,
     tenantId: TenantId
@@ -516,25 +433,6 @@ const completeGoogleSignIn = (
         email: identity.success.email
       })
     )
-    const handoffHash = state.handoffHash
-    if (handoffHash !== null) {
-      const completed = yield* capture(
-        store.completeLoginHandoff({
-          requestHash: handoffHash,
-          subjectId: login.subjectId,
-          tenantId: login.tenantId,
-          email: login.email
-        })
-      )
-      if (!completed) {
-        return {
-          _tag: "page",
-          status: 410,
-          title: "Terminal sign-in expired",
-          message: "Return to the terminal and run `ii login` again."
-        } as const
-      }
-    }
     const session = yield* issueSession(login.subjectId, login.tenantId)
     return {
       _tag: "signedIn",

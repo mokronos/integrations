@@ -276,7 +276,7 @@ function SettingsForm({
         <Setting title="Administration" description="Beyond calling tools.">
           <Toggle
             label="Administer the gateway"
-            description="Its apps may manage profiles, keys, approvals, and the activity log over the HTTP API and ii, never over MCP."
+            description="Its apps may manage profiles, keys, approvals, and the activity log over the HTTP API and the i command, never over MCP."
             checked={capabilities.has("administer_gateway")}
             disabled={disabled}
             onChange={(checked) => setCapability("administer_gateway", checked)}

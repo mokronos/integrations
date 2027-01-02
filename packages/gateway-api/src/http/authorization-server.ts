@@ -113,6 +113,14 @@ const decodeClientMetadata = Schema.decodeUnknownEffect(Schema.fromJsonString(Cl
 
 export const deviceCodeGrantType = "urn:ietf:params:oauth:grant-type:device_code"
 
+/** A public client without a browser of its own, such as `i`. */
+export const deviceClientMetadata = {
+  redirect_uris: [],
+  grant_types: [deviceCodeGrantType, "refresh_token"],
+  response_types: [],
+  token_endpoint_auth_method: "none"
+}
+
 /**
  * What this server registers of the metadata a client gave, which may be written for every authorization server: a
  * public client that redirects a browser back with a code, or else (a device with no browser of its own, such as `i`)
@@ -135,10 +143,8 @@ const supportedMetadata = (asked: typeof DcrMetadata.Type) => {
   if (!grants.includes(deviceCodeGrantType)) return undefined
   return {
     ...asked,
-    redirect_uris: [],
-    grant_types: [deviceCodeGrantType, ...refresh],
-    response_types: [],
-    token_endpoint_auth_method: "none"
+    ...deviceClientMetadata,
+    grant_types: [deviceCodeGrantType, ...refresh]
   }
 }
 
@@ -220,7 +226,7 @@ export const mcpOAuthPaths = {
 /** The dashboard page where a person confirms a device's user code. */
 export const deviceVerificationPath = "/oauth/device"
 
-const deviceRequestLifetime = Duration.minutes(10)
+export const deviceRequestLifetime = Duration.minutes(10)
 const devicePollIntervalSeconds = 5
 
 export const createMcpOAuthHandler = (options: {
@@ -456,6 +462,8 @@ export const createMcpOAuthHandler = (options: {
     if (request === undefined || request.applicationId !== application.id || request.resource !== requestedResource)
       return { error: "invalid_grant" } as const
     if (request.deniedAt !== null) return { error: "access_denied" } as const
+    if (request.expiresAt.getTime() <= DateTime.toEpochMillis(yield* DateTime.now))
+      return { error: "expired_token" } as const
     if (request.grantId !== null) {
       return yield* issueTokens({
         grantId: request.grantId,
@@ -463,8 +471,6 @@ export const createMcpOAuthHandler = (options: {
         resource: request.resource
       })
     }
-    if (request.expiresAt.getTime() <= DateTime.toEpochMillis(yield* DateTime.now))
-      return { error: "expired_token" } as const
     return { error: "authorization_pending" } as const
   })
 

@@ -8,7 +8,7 @@ import path from "node:path"
 import { Record, Schema } from "effect"
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client"
 import { asJson, whenPresentMap } from "@integragents/contracts"
-import { readGatewayConfig, readOperatorGatewayConfig } from "@integragents/contracts/gateway-config"
+import { readGatewayConfig } from "@integragents/contracts/gateway-config"
 import { nativeConnect } from "@integragents/integrations/native-egress"
 import { serveGateway } from "../../src/index.ts"
 
@@ -42,7 +42,6 @@ const freePort = (): number => {
 const home = await mkdtemp(path.join(tmpdir(), "mcp-conformance-"))
 const gateway = await serveGateway({ home, port: freePort(), web: false, connect: nativeConnect })
 const agentKey = (await readGatewayConfig(home))?.apiKey ?? ""
-const operatorKey = (await readOperatorGatewayConfig(home))?.apiKey ?? ""
 
 /** The user at the authorization server, who approves at once and follows the redirect back to the gateway. */
 const signIn = async (link: string): Promise<void> => {
@@ -50,7 +49,7 @@ const signIn = async (link: string): Promise<void> => {
   if (setup !== null) {
     const resumed = await fetch(`${gateway.url}/v1/connections/oauth/${setup}/client`, {
       method: "POST",
-      headers: { authorization: `Bearer ${operatorKey}`, "content-type": "application/json" },
+      headers: { "sec-fetch-site": "same-origin", origin: gateway.url, "content-type": "application/json" },
       body: JSON.stringify({ clientId: context.client_id, clientSecret: context.client_secret })
     })
     return signIn(decodeSession(await resumed.json()).state.authorizationUrl)

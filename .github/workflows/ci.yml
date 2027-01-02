@@ -50,9 +50,7 @@ jobs:
         run: |
           bun run release:build --target bun-linux-x64-baseline --outfile "${{ runner.temp }}/integrations"
           ln -s "${{ runner.temp }}/integrations" "${{ runner.temp }}/i"
-          ln -s "${{ runner.temp }}/integrations" "${{ runner.temp }}/ii"
           "${{ runner.temp }}/i" --help >/dev/null
-          "${{ runner.temp }}/ii" --help >/dev/null
           code=0
           INTEGRATIONS_URL=http://127.0.0.1:9 INTEGRATIONS_API_KEY=unused "${{ runner.temp }}/i" integrations || code=$?
           [ "$code" = 4 ]

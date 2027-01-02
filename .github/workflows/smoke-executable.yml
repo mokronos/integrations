@@ -28,10 +28,8 @@ jobs:
           cd "${{ runner.temp }}"
           tar -xzf "${{ inputs.asset }}.tar.gz"
           ln -s integrations i
-          ln -s integrations ii
           ./i --help >/dev/null
-          ./ii --help >/dev/null
-          INTEGRATIONS_HOME="$PWD/smoke-home" ./ii serve --port 24788 >gateway.log 2>&1 &
+          INTEGRATIONS_HOME="$PWD/smoke-home" ./i gateway start --port 24788 >gateway.log 2>&1 &
           gateway_pid=$!
           trap 'kill "$gateway_pid" 2>/dev/null || true' EXIT
           for _ in $(seq 40); do

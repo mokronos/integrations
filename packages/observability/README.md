@@ -10,8 +10,8 @@ Tracing and logging for the gateway and the CLIs.
 
 | What                                                      | Where                                                                                             |
 | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| Gateway spans (`ii serve`, detached or installed)         | `$INTEGRATIONS_HOME/logs/gateway.trace.ndjson`                                                    |
-| CLI spans (`i`, `ii`)                                     | `$INTEGRATIONS_HOME/logs/cli.trace.ndjson`                                                        |
+| Gateway spans (`i gateway start`, detached or installed)  | `$INTEGRATIONS_HOME/logs/gateway.trace.ndjson`                                                    |
+| CLI spans (`i`)                                           | `$INTEGRATIONS_HOME/logs/cli.trace.ndjson`                                                        |
 | Gateway console output of a detached or installed gateway | `$INTEGRATIONS_HOME/logs/integrations.log` (info), `integrations.error.log` (warnings and errors) |
 | Cloudflare (`apps/host-cloudflare`)                       | Workers Logs, plus OTLP when `OTEL_*` is set at deploy                                            |
 
@@ -71,7 +71,7 @@ jq -c 'select(.name == "Invocation.invokeAsProfile") | .attributes' gateway.trac
 | `OTEL_EXPORTER_OTLP_PROTOCOL`                                         | `http/protobuf` (default) or `http/json`                                                       |
 | `OTEL_SDK_DISABLED`                                                   | `true` turns OTLP export off                                                                   |
 
-`ii install` copies these variables from the installing shell into the systemd unit or launchd plist. After changing them, run `ii install` again.
+`i gateway install` copies these variables from the installing shell into the systemd unit or launchd plist. After changing them, run `i gateway install` again.
 
 ### A local trace viewer
 
@@ -80,7 +80,7 @@ docker run --rm -p 3000:3000 -p 4318:4318 grafana/otel-lgtm
 
 OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 \
 OTEL_TRACES_EXPORTER=otlp OTEL_LOGS_EXPORTER=otlp OTEL_METRICS_EXPORTER=otlp \
-  bun run ii serve
+  bun run i gateway start
 ```
 
 Grafana is then at <http://localhost:3000>: Tempo has the traces and Loki the logs. The trace file is still written either way.

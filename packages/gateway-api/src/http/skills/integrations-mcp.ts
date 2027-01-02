@@ -1,4 +1,4 @@
-/** The skill this gateway serves over MCP: how to use it through its MCP tools rather than the `i` CLI. */
+/** The skill this gateway serves over MCP: how to use its MCP tools, and when to reach for `i`. */
 export const integrationsMcpSkill = `---
 name: integrations-mcp
 description: Use the integrations gateway's MCP tools to find, authorize, and call external services (Linear, GitHub, Gmail, Slack, any MCP server). Use when a task needs an outside service and this MCP server is connected.
@@ -60,28 +60,41 @@ everybody on the gateway to use the account.
 ## Files, media, and resources
 
 Images arrive inline. Larger files and documents arrive as resource links; read
-them with \`resources/read\`. The resources each connection's server offers are
+them with \`resources/read\`, or give a link that starts with
+\`integrations://blobs/\` to another tool, as the argument that takes the
+content. The resources each connection's server offers are
 listed alongside them, and its templates tell you how to address more.
 
-## Working from a terminal
+## The \`i\` command
 
-If you also have a shell, the \`i\` CLI does the same against this gateway and
-writes files to disk. First check whether it is already set up: \`i whoami\`
-prints the gateway and profile it uses. If \`i\` is missing, install only the
-CLI:
+If you also have a shell, \`i\` calls the same tools from it. Call tools over MCP
+as usual, and use \`i\` when:
 
-\`\`\`bash
-curl -fsSL https://raw.githubusercontent.com/mokronos/integrations/main/install.sh | sh
-\`\`\`
-
-If \`i whoami\` says no gateway is configured, log in to this gateway; its URL
-is the origin of the MCP URL you reach it at:
+- a tool needs a local file: name its path in the argument that takes the
+  content, base64 included, and \`i\` sends it. Never paste a file's content
+  into a call yourself.
+- a file a tool returns has to land on disk.
+- steps need none of your judgement in between: chain them or repeat them in
+  one script, and print only what you need.
 
 \`\`\`bash
-i login --url https://gateway.example
+i execute <alias> <tool> '{"filename":"report.xlsx","data":{"@integrations/file":"./report.xlsx"}}'
+i execute <alias> <tool> '<json>' --out ./invoice.pdf
 \`\`\`
 
-It prints a link and a code. Ask the user to open the link, check the code, and
-approve it for a profile, then run \`i login\` again to finish. Do not run
-\`ii install\`: it starts a gateway of its own.
+The alias is what stands before the tool in its name here: \`gmail__work\` in
+\`gmail__work__send_email\`. \`i tools <service>\` and \`i schema <alias> <tool>\`
+show the same tools as this server.
+
+To set it up:
+
+1. \`i whoami\`. If it names this gateway, you are done. If it names another one,
+   ask your user before you switch it.
+2. Call \`set_up_cli\` and run the commands it answers with: \`install\` only if
+   \`i\` is missing, then \`login\`. Your user has nothing to do. The login code
+   works once and for ten minutes; call the tool again for another.
+
+Without \`set_up_cli\`, run \`i login --url <gateway>\` with the origin of this
+server's URL. It prints a link and a code: ask your user to open the link, check
+the code and approve it, then run \`i login\` again.
 `

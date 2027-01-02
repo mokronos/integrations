@@ -21,8 +21,7 @@ import {
   gatewayOrigin,
   integrationsHome,
   traceFilePath,
-  writeGatewayConfig,
-  writeOperatorGatewayConfig
+  writeGatewayConfig
 } from "@integragents/contracts/gateway-config"
 import { webCryptoLayer } from "@integragents/contracts"
 import { BlobStore, Egress, Integrations } from "@integragents/integrations"
@@ -369,13 +368,6 @@ export const ensureLocalCredential = Effect.fn("Gateway.ensureLocalCredential")(
     writeGatewayConfig(home, {
       ...address,
       apiKey: agentSecret,
-      pid: process.pid
-    })
-  )
-  yield* Effect.promise(() =>
-    writeOperatorGatewayConfig(home, {
-      ...address,
-      apiKey: operatorSecret,
       pid: process.pid
     })
   )

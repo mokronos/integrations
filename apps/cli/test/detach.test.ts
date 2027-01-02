@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer, Schedule } from "effect"
 import { FetchHttpClient, HttpClient } from "effect/http"
-import { freePort, operatorCli, run, temporaryDirectory, testServices } from "./fixtures.ts"
+import { freePort, run, temporaryDirectory, testServices } from "./fixtures.ts"
 
 const services = Layer.merge(testServices, FetchHttpClient.layer)
 
@@ -17,7 +17,7 @@ const reaped = (pid: number) =>
     })
   )
 
-describe("integrations serve --detach", () => {
+describe("i gateway start --detach", () => {
   it.live(
     "returns a usable gateway that outlives the launching process",
     () =>
@@ -26,18 +26,18 @@ describe("integrations serve --detach", () => {
         const port = yield* freePort
         const environment = { ...process.env, INTEGRATIONS_HOME: home, NO_COLOR: "1" }
 
-        const detached = yield* run(operatorCli, ["serve", "--detach", "--port", String(port)], environment)
+        const detached = yield* run(["gateway", "start", "--detach", "--port", String(port)], environment)
         expect(`detach exit ${detached.exitCode}: ${detached.stderr}`).toBe("detach exit 0: ")
         const pid = Number(/\(pid (\d+)\)/.exec(detached.stdout)?.[1])
         expect(Number.isInteger(pid)).toBe(true)
         yield* reaped(pid)
         expect(detached.stdout).toContain(`http://127.0.0.1:${port}`)
 
-        const listed = yield* run(operatorCli, ["integrations"], environment)
+        const listed = yield* run(["integrations"], environment)
         expect(`integrations exit ${listed.exitCode}: ${listed.stderr}`).toBe("integrations exit 0: ")
         expect(JSON.parse(listed.stdout)).toMatchObject({ integrations: [] })
 
-        const second = yield* run(operatorCli, ["serve", "--detach", "--port", String(port)], environment)
+        const second = yield* run(["gateway", "start", "--detach", "--port", String(port)], environment)
         expect(second.exitCode).toBe(1)
         expect(second.stderr).toContain("already listening")
 

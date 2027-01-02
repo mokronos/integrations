@@ -32,8 +32,8 @@ export const ApiKey = Schema.Struct({
 export type ApiKey = typeof ApiKey.Type
 export const SessionTokenHash = Schema.String.pipe(Schema.brand("SessionTokenHash"))
 export type SessionTokenHash = typeof SessionTokenHash.Type
-export const LoginHandoffHash = Schema.String.pipe(Schema.brand("LoginHandoffHash"))
-export type LoginHandoffHash = typeof LoginHandoffHash.Type
+export const SignInStateHash = Schema.String.pipe(Schema.brand("SignInStateHash"))
+export type SignInStateHash = typeof SignInStateHash.Type
 export const defaultTenantId = TenantId.make("default")
 export const defaultLocalSubjectId = SubjectId.make("local-operator")
 export const Tenant = Schema.Struct({ id: TenantId, name: Schema.String, createdAt: Schema.Date })
@@ -67,16 +67,6 @@ export const ExternalIdentity = Schema.Struct({
   createdAt: Schema.Date
 })
 export type ExternalIdentity = typeof ExternalIdentity.Type
-export const LoginHandoff = Schema.Struct({
-  requestHash: LoginHandoffHash,
-  subjectId: Schema.NullOr(SubjectId),
-  tenantId: Schema.NullOr(TenantId),
-  email: Schema.NullOr(Schema.String),
-  createdAt: Schema.Date,
-  expiresAt: Schema.Date,
-  collectedAt: Schema.NullOr(Schema.Date)
-})
-export type LoginHandoff = typeof LoginHandoff.Type
 export const defaultApprovalMethod: ApprovalMethod = "elicitation"
 export const Authorized = Schema.Struct({
   status: Schema.Literal("authorized"),

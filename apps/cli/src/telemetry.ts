@@ -7,13 +7,12 @@ import { telemetryLayer } from "@integragents/observability"
 import packageMetadata from "../package.json" with { type: "json" }
 
 /** Platform services plus telemetry: stdout stays the command's, spans land in the CLI trace file. */
-export const cliLayer = (serviceName: string) =>
-  telemetryLayer({
-    serviceName,
-    serviceVersion: packageMetadata.version,
-    console: "stderr",
-    traceFile: traceFilePath(integrationsHome(), "cli")
-  }).pipe(Layer.provideMerge(BunServices.layer))
+export const cliLayer = telemetryLayer({
+  serviceName: "integrations-cli",
+  serviceVersion: packageMetadata.version,
+  console: "stderr",
+  traceFile: traceFilePath(integrationsHome(), "cli")
+}).pipe(Layer.provideMerge(BunServices.layer))
 
 const subcommandNames = (command: Command.Command.Any, argv: ReadonlyArray<string>): ReadonlyArray<string> => {
   const [name, ...rest] = argv

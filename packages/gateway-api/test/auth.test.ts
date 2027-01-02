@@ -298,8 +298,8 @@ describe("login", () => {
   )
 })
 
-describe("Google identity and CLI handoff", () => {
-  it.effect("signs ii in through a one-time browser handoff", () =>
+describe("Google identity", () => {
+  it.effect("signs up a person who may set a password afterwards", () =>
     Effect.gen(function* () {
       const setup_ = yield* setup({ google: googleIdentity() })
       const providers = yield* setup_.call("GET", "/v1/auth/providers")
@@ -310,12 +310,7 @@ describe("Google identity and CLI handoff", () => {
       })
       expect(providers.body["signupOpen"]).toBe(true)
 
-      const handoff = yield* setup_.call("POST", "/v1/auth/cli/start")
-      expect(handoff.status).toBe(201)
-      const requestId = String(handoff.body["requestId"])
-      expect(requestId).toMatch(/^igl_/)
-
-      const start = yield* Effect.promise(() => setup_.handle(new Request(String(handoff.body["authorizationUrl"]))))
+      const start = yield* Effect.promise(() => setup_.handle(new Request("http://gateway.test/v1/auth/google/start")))
       expect(start.status).toBe(302)
       const callback = yield* Effect.promise(() =>
         setup_.handle(
@@ -324,16 +319,9 @@ describe("Google identity and CLI handoff", () => {
           )
         )
       )
-      expect(callback.status).toBe(200)
-      expect(yield* Effect.promise(() => callback.text())).toContain("The terminal is authenticated")
-
-      const collected = yield* setup_.call("GET", `/v1/auth/cli/${encodeURIComponent(requestId)}`)
-      expect(collected.body["status"]).toBe("authenticated")
-      expect(collected.body["email"]).toBe("google@example.com")
-      const token = String(collected.body["token"])
+      expect(callback.status).toBe(302)
+      const token = /integrations_session=([^;]+)/.exec(callback.headers.get("set-cookie") ?? "")?.[1] ?? ""
       expect(token).toMatch(/^igs_/)
-      const replay = yield* setup_.call("GET", `/v1/auth/cli/${encodeURIComponent(requestId)}`)
-      expect(replay.status).toBe(410)
 
       const me = yield* setup_.call("GET", "/v1/auth/me", { cookie: token })
       expect(me.body["hasPassword"]).toBe(false)

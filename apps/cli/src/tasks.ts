@@ -16,5 +16,3 @@ export const gatewayTask = <A, E extends GatewayCallFailure | IntegrationsCliErr
   task: (client: GatewayTransport) => Effect.Effect<A, E, R>
 ): Effect.Effect<A, CliFailure, R | HttpClient.HttpClient> =>
   connectToGateway().pipe(Effect.flatMap(task), Effect.mapError(asCliFailure))
-
-export type GatewayTask = typeof gatewayTask

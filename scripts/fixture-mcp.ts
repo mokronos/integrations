@@ -2,8 +2,8 @@
  * A throwaway upstream MCP server for manual testing, no auth: `echo`;
  * `greet`, which asks for a name in an `input_required` round first; and
  * `weather`, which declares an output schema, returns structured content and
- * an image, and renders in an MCP App view. It also serves a plain resource,
- * one skill, and one MCP Events event type, `echo.sent`, to poll for what
+ * an image, and renders in an MCP App view; and `fingerprint`, which takes a
+ * file as base64. It also serves a plain resource, one skill, and one MCP Events event type, `echo.sent`, to poll for what
  * `echo` was asked to say.
  * Prints every traceparent it receives, so a run shows whether the gateway propagated the trace.
  *
@@ -204,6 +204,22 @@ const handler = createMcpHandler(() => {
     async ({ text }) => {
       echoed.push({ text: text ?? "pong", at: new Date().toISOString() })
       return { content: [{ type: "text", text: text ?? "pong" }] }
+    }
+  )
+  server.registerTool(
+    "fingerprint",
+    {
+      description: "Tells the size and SHA-256 of a file, given as base64",
+      inputSchema: fromJsonSchema<{ readonly data: string }>({
+        type: "object",
+        properties: { data: { type: "string", minLength: 1, description: "The file's content, base64-encoded" } },
+        required: ["data"]
+      })
+    },
+    async ({ data }) => {
+      const file = Buffer.from(data, "base64")
+      const sha256 = new Bun.CryptoHasher("sha256").update(file).digest("hex")
+      return { content: [{ type: "text", text: `${file.length} bytes, ${sha256}` }] }
     }
   )
   server.registerTool(

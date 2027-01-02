@@ -9,7 +9,6 @@ import { cliLayer, commandSpan } from "./telemetry.ts"
 /** Runs one command line to its end and leaves the exit code it came to. */
 export const runCli = async <const Name extends string, Input, ContextInput, E>(
   command: Command.Command<Name, Input, ContextInput, E, BunServices.BunServices | HttpClient.HttpClient>,
-  serviceName: string,
   argv: ReadonlyArray<string>
 ): Promise<void> => {
   try {
@@ -23,7 +22,7 @@ export const runCli = async <const Name extends string, Input, ContextInput, E>(
             })
         ),
         commandSpan(command, argv),
-        Effect.provide(Layer.merge(cliLayer(serviceName), BunHttpClient.layer))
+        Effect.provide(Layer.merge(cliLayer, BunHttpClient.layer))
       )
     )
   } catch (cause) {

@@ -13,7 +13,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { readlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { Schema } from "effect"
+import { Effect, Schema } from "effect"
+import { administratorKey } from "../apps/cli/test/fixtures.ts"
 
 const root = path.resolve(import.meta.dirname, "..")
 
@@ -22,7 +23,9 @@ const Environment = Schema.Struct({
   gateway: Schema.Struct({ url: Schema.String, pid: Schema.Number }),
   dashboard: Schema.Struct({ url: Schema.String, pid: Schema.Number }),
   fixture: Schema.Struct({ url: Schema.String, pid: Schema.Number }),
-  traces: Schema.String
+  traces: Schema.String,
+  /** What `i gateway` needs as INTEGRATIONS_API_KEY, beside INTEGRATIONS_URL; absent until the gateway is up. */
+  adminKey: Schema.optional(Schema.String)
 })
 type Environment = typeof Environment.Type
 
@@ -66,10 +69,14 @@ const waitFor = async (url: string, what: string): Promise<void> => {
   throw new Error(`${what} did not come up at ${url}; see its log in the home directory`)
 }
 
-const cli = async (program: "agent" | "main", args: ReadonlyArray<string>, home: string): Promise<string> => {
-  const child = Bun.spawn(["bun", "run", `apps/cli/src/${program}.ts`, ...args], {
+const cli = async (
+  args: ReadonlyArray<string>,
+  home: string,
+  environment: Record<string, string> = {}
+): Promise<string> => {
+  const child = Bun.spawn(["bun", "run", "apps/cli/src/main.ts", ...args], {
     cwd: root,
-    env: { ...process.env, INTEGRATIONS_HOME: home },
+    env: { ...process.env, INTEGRATIONS_HOME: home, ...environment },
     stdout: "pipe",
     stderr: "pipe"
   })
@@ -78,7 +85,7 @@ const cli = async (program: "agent" | "main", args: ReadonlyArray<string>, home:
     new Response(child.stderr).text(),
     child.exited
   ])
-  if (code !== 0) throw new Error(`${program === "agent" ? "i" : "ii"} ${args.join(" ")} failed: ${err || out}`)
+  if (code !== 0) throw new Error(`i ${args.join(" ")} failed: ${err || out}`)
   return out
 }
 
@@ -116,12 +123,17 @@ const decodeProfiles = Schema.decodeUnknownSync(
 const read = async (home: string): Promise<Environment> =>
   decodeEnvironment(await readFile(path.join(home, "test-env.json"), "utf8"))
 
-const seed = async (home: string, fixtureUrl: string): Promise<void> => {
-  await cli("agent", ["discover", `${fixtureUrl}/mcp`], home)
-  const { profiles } = decodeProfiles(await cli("main", ["profiles"], home))
+const save = (environment: Environment): Promise<void> =>
+  writeFile(path.join(environment.home, "test-env.json"), JSON.stringify(environment, null, 2))
+
+const seed = async ({ home, gateway, fixture }: Environment, adminKey: string): Promise<void> => {
+  const administer = (...args: ReadonlyArray<string>) =>
+    cli(["gateway", ...args], home, { INTEGRATIONS_URL: gateway.url, INTEGRATIONS_API_KEY: adminKey })
+  await cli(["discover", `${fixture.url}/mcp`], home)
+  const { profiles } = decodeProfiles(await administer("profiles"))
   const agent = profiles.find((entry) => entry.profile.name === "local-agent")
   if (agent === undefined) throw new Error("The gateway did not create the local-agent profile")
-  await cli("main", ["profile-tool", agent.profile.id, "fixture", "echo", "allow"], home)
+  await administer("profile-tool", agent.profile.id, "fixture", "echo", "allow")
 }
 
 const up = async (): Promise<void> => {
@@ -143,7 +155,7 @@ const up = async (): Promise<void> => {
     home,
     gateway: {
       url: gateway,
-      pid: spawn(["bun", "run", "apps/cli/src/main.ts", "serve", "--port", String(gatewayPort)], {
+      pid: spawn(["bun", "run", "apps/cli/src/main.ts", "gateway", "start", "--port", String(gatewayPort)], {
         cwd: root,
         log: path.join(home, "gateway.log"),
         env: { INTEGRATIONS_HOME: home, INTEGRATIONS_WEB_DIR: path.join(root, "apps/web/dist") }
@@ -177,18 +189,21 @@ const up = async (): Promise<void> => {
     },
     traces: path.join(home, "logs")
   }
-  await writeFile(path.join(home, "test-env.json"), JSON.stringify(environment, null, 2))
+  await save(environment)
 
   await waitFor(`${gateway}/v1/health`, "the gateway")
-  // The CLIs find the gateway through the credential it writes once it is listening.
+  // `i` finds the gateway through the credential it writes once it is listening.
   for (let attempt = 0; attempt < 120 && !(await Bun.file(path.join(home, "gateway.json")).exists()); attempt++) {
     await Bun.sleep(250)
   }
   await waitFor(`${fixture}/mcp`, "the fixture MCP server")
   await waitFor(dashboard, "the dashboard")
-  if (previous === undefined && !process.argv.includes("--no-seed")) await seed(home, fixture)
+  const adminKey = previous?.adminKey ?? (await Effect.runPromise(administratorKey(gateway)))
+  if (previous === undefined && !process.argv.includes("--no-seed")) await seed(environment, adminKey)
+  const ready = { ...environment, adminKey }
+  await save(ready)
 
-  console.log(JSON.stringify(environment, null, 2))
+  console.log(JSON.stringify(ready, null, 2))
 }
 
 const status = async (): Promise<void> => {

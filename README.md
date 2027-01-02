@@ -14,7 +14,7 @@ Install from GitHub and start the local gateway:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/mokronos/integrations/main/install.sh | sh
-ii install
+i gateway install
 ```
 
 Add the integrations skill globally to your agent:
@@ -36,10 +36,10 @@ directly with `i`.
 
 `i` is a client for the gateway, so a gateway must be running. Pick one of:
 
-- **Local (recommended).** `ii install` registers and starts the gateway as a
+- **Local (recommended).** `i gateway install` registers and starts the gateway as a
   per-user service on Linux or macOS, so it survives reboots and `i` finds it
-  with no configuration. Use `ii serve -d` instead to run it only for the
-  current session.
+  with no configuration. Use `i gateway start -d` instead to run it only
+  for the current session.
 - **Self-hosted.** Run the Docker image or the same binary on a server to share
   one gateway across machines or a team. See [Self-hosting](#self-hosting).
 - **Embedded.** Run the gateway core in-process on your application's own
@@ -74,11 +74,11 @@ that matter have an MCP server.
 Open the optional control plane with:
 
 ```bash
-ii dashboard
+i gateway dashboard
 ```
 
 The installer requires curl and tar. It downloads the latest standalone binary
-for Linux or macOS, verifies its SHA-256 checksum, and installs `i` and `ii`
+for Linux or macOS, verifies its SHA-256 checksum, and installs `i`
 under `~/.local/bin`. Git, Bun, npm, and a source checkout are not required.
 Override the destination with `INTEGRATIONS_BIN_DIR`.
 
@@ -89,11 +89,11 @@ curl -fsSL https://raw.githubusercontent.com/mokronos/integrations/main/install.
   | sh -s -- --version v0.2.0
 ```
 
-To remove it, stop the gateway, deregister its service, and delete `i`, `ii`,
+To remove it, stop the gateway, deregister its service, and delete `i`
 and the executable:
 
 ```bash
-ii uninstall
+i gateway uninstall
 ```
 
 Add `--purge` to also delete every connection and credential in
@@ -101,14 +101,15 @@ Add `--purge` to also delete every connection and credential in
 
 `i` mirrors the public TypeScript client: agents can discover integrations,
 manage connections, inspect schemas, invoke their profile's tools, and poll
-their own approvals. `ii` is its strict operator superset, adding every
-dashboard action, human login/account commands, and local gateway lifecycle
-commands.
+their own approvals. `i gateway` runs a gateway on this machine and administers
+one: profiles, keys, the activity log and maintenance.
 
-The local gateway creates separate credentials for these commands. `i` reads
-the agent key from `~/.integrations/gateway.json`; it can provision connections
-but cannot administer profiles or keys. Without a saved operator session, `ii`
-reads its administrator key from `~/.integrations/operator-gateway.json`.
+`i` only calls the gateway's API, and the gateway alone decides what the
+credential behind a call may do. On the machine the gateway runs on, `i` uses
+the key in `~/.integrations/gateway.json`, which can provision connections but
+not administer anything. To administer from a shell, run `i login` and approve
+it for a profile with the `administer_gateway` capability, such as `local`.
+Approving or denying a call always takes a person in the dashboard.
 For a remote gateway, see [Self-hosting](#self-hosting).
 
 State defaults to `~/.integrations`; set `INTEGRATIONS_HOME` to use another
@@ -148,7 +149,7 @@ To build this checkout instead of pulling, run
 
 The image is `ghcr.io/mokronos/integrations` (`latest`, `nightly`, or a
 version). State lives in the `/data` volume. Probe `GET /v1/health`, or run
-`ii health [--url <gateway>]`, which the image uses as its `HEALTHCHECK`.
+`i gateway health [--url <gateway>]`, which the image uses as its `HEALTHCHECK`.
 
 ### Binary
 
@@ -156,27 +157,21 @@ Install as above, then:
 
 ```bash
 export INTEGRATIONS_MASTER_KEY="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
-INTEGRATIONS_PUBLIC_URL=https://integrations.example.com ii serve --host 0.0.0.0
+INTEGRATIONS_PUBLIC_URL=https://integrations.example.com i gateway start --host 0.0.0.0
 ```
 
 ### First sign-in
 
-The first account to sign up claims the gateway, in the dashboard at the public
-URL or from a client machine:
+The first account to sign up in the dashboard, at the public URL, claims the
+gateway. Create a profile there and enable its tools. Then, on an agent's
+machine, log in and approve the code for that profile:
 
 ```bash
-export INTEGRATIONS_URL=https://integrations.example.com
-ii signup you@example.com --tenant "Your Company"
+i login --url https://integrations.example.com
 ```
 
-Create a profile with `ii profile <name>`, enable tools with
-`ii profile-tool <profile-id> <integration> <tool> ask|allow`, and issue each app
-its own key with `ii key <profile-id> "<app name>"`. Then on the app's machine:
-
-```bash
-export INTEGRATIONS_URL=https://integrations.example.com
-export INTEGRATIONS_API_KEY=...
-```
+A machine nobody can approve a login for takes a key instead, issued on the
+profile's page, in `INTEGRATIONS_URL` and `INTEGRATIONS_API_KEY`.
 
 Signing up then closes. `INTEGRATIONS_ALLOW_SIGNUP=true` keeps it open; every
 account created that way gets its own profiles and approvals, but services and
@@ -196,7 +191,7 @@ trust.
 | `packages/integrations/`  | MCP catalog, connections, and tool invocation                                                |
 | `packages/contracts/`     | Shared vocabulary and wire contracts                                                         |
 | `packages/observability/` | Trace file, console logs, and OTLP export for every process                                  |
-| `apps/cli/`               | `i`, the agent CLI, and `ii`, the operator CLI that also runs the local gateway              |
+| `apps/cli/`               | `i`, the command line for agents, which also runs and administers a gateway                  |
 | `apps/ts/`                | `@integragents/client`: what `i` does, for scripts an agent writes                           |
 | `apps/web/`               | Browser control plane                                                                        |
 | `apps/host-cloudflare/`   | Experimental Cloudflare host: a Worker and a SQLite Durable Object, provisioned with Alchemy |
@@ -243,23 +238,21 @@ bun run build:control-plane
 
 `bun run format` applies the formatter (`.oxfmtrc.json`).
 
-Run the CLIs from source with:
+Run `i` from source with:
 
 ```bash
-bun run apps/cli/src/agent.ts --help
-bun run apps/cli/src/main.ts serve
+bun run apps/cli/src/main.ts --help
+bun run apps/cli/src/main.ts gateway start
 ```
 
-Install this checkout's `i` and `ii` commands with:
+Install this checkout's `i` with:
 
 ```bash
 bun run install:local
 ```
 
-Agents start `i` once per call, so it is compiled into `apps/cli/dist`: re-run
-`bun run install:local` after changing its sources. `ii` runs the TypeScript
-sources directly. Keep the checkout where it is; moving it means re-running
-`bun run install:local`.
+It is compiled into `apps/cli/dist`, as a release is: re-run
+`bun run install:local` after changing the sources or moving the checkout.
 
 After changing sources, hand the machine to the working tree in one step:
 
@@ -267,8 +260,8 @@ After changing sources, hand the machine to the working tree in one step:
 bun run refresh
 ```
 
-That reinstalls the `i` and `ii` shims, stops the gateway that is running —
-service unit or a `serve` started by hand — and starts one from these sources on
+That reinstalls `i`, stops the gateway that is running —
+service unit or one started by hand — and starts one from these sources on
 the same port. A gateway keeps the modules Bun loaded at startup, so one left
 running across a change serves the older wire shape to newly started clients.
 
@@ -375,7 +368,7 @@ uses these parts of the embedding API. All of them come from
   reviewer, leaves it to a human.
 - **Editing before approving.** `approveApproval(dependencies, { tenantId, id,
   decidedBy, arguments })` (and `POST /v1/approvals/:id/approve` with
-  `{ "arguments": … }`, `ii approve --arguments`) runs replacement arguments
+  `{ "arguments": … }`) runs replacement arguments
   once they pass the tool's input schema; the approval keeps both.
 - **Tool hints.** `listEffectiveTools` reports `readOnly`, `destructive` and
   `idempotent` for each tool, from MCP annotations, the HTTP method of an
@@ -448,8 +441,8 @@ developer SDK:
   not enough, for example to chain calls or reshape their results. Tools that
   agents run, such as [`wf`](https://github.com/mokronos/wf), use it the same
   way. It speaks only the versioned HTTP API and holds no integration logic.
-- `ii` is the operator's superset of `i`: dashboard actions, login and account
-  commands, and the local gateway's lifecycle.
+- `i gateway` is for the people who run a gateway: its lifecycle on this machine,
+  and profiles, keys and maintenance for a login that may administer it.
 
 An application that wants the gateway inside its own process embeds
 `gateway-core` instead; see [Embedding](#embedding).
@@ -507,6 +500,13 @@ then join the app's list. The account is the user's own unless the agent asks fo
 a shared one. The agent never carries a credential: a service that takes a key
 sends the user to the dashboard to enter it. A connection some other profile
 made is not the agent's to take either; its user has to allow it there.
+
+**The `i` command.** An MCP app that acts for a person also gets `set_up_cli`. It
+answers with the commands that install `i` and log it in to the same profile,
+with a code that works once within ten minutes, so an agent with a shell sets it
+up without asking anybody. That login is listed beside the app it came from, as
+`i (<app>)`, and is revoked there. An administrator's profile gets no such tool:
+a person approves that login.
 
 **Tools that change.** The gateway keeps each server's tool list and asks for it
 again when an agent uses one that has gone stale: after the time the server

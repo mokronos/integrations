@@ -78,7 +78,7 @@ export const start = async (options: {
   const fjelPort = freePort()
   const planner = serve(freePort())
   const children = [
-    spawn(["bun", "run", path.join(cli, "main.ts"), "serve", "--port", String(port)], checkout, {
+    spawn(["bun", "run", path.join(cli, "main.ts"), "gateway", "start", "--port", String(port)], checkout, {
       INTEGRATIONS_HOME: home
     }),
     spawn(["bun", "run", "src/mcp.ts", String(fjelPort)], example, { FJEL_DB: database }),
@@ -104,7 +104,7 @@ export const start = async (options: {
         ["discover", urls[service], "--slug", service],
         ["connect", service]
       ]) {
-        const done = spawn(["bun", "run", path.join(cli, "agent.ts"), ...words], checkout, { INTEGRATIONS_HOME: home })
+        const done = spawn(["bun", "run", path.join(cli, "main.ts"), ...words], checkout, { INTEGRATIONS_HOME: home })
         if ((await done.exited) !== 0) throw new Error(`i ${words.join(" ")} failed, see ${run}/sandbox.log`)
       }
     }

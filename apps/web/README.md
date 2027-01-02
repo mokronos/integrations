@@ -4,7 +4,7 @@ The human control plane for the integration gateway: a home page of what needs
 attention, integrations and connections, profiles (their tools, keys, connected
 apps, and saved approvals), approvals, settings, drift checks, and the permanent
 activity trail. Headless validation,
-direct invocation, and maintenance stay in the API and `ii` CLI instead of
+direct invocation, and maintenance stay in the API and the `i` CLI instead of
 competing with those workflows in the dashboard.
 
 ## Running it
@@ -12,8 +12,8 @@ competing with those workflows in the dashboard.
 In normal use the installed gateway serves this at the root of its own port:
 
 ```bash
-ii serve -d
-ii dashboard      # opens http://127.0.0.1:4788
+i gateway start -d
+i gateway dashboard      # opens http://127.0.0.1:4788
 ```
 
 A `vite build` is enough to refresh it in a working tree — the gateway resolves

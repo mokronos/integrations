@@ -18,7 +18,7 @@ Defaults:
   binaries:   $binary_directory
 
 The installer downloads a platform release, verifies its SHA-256 checksum,
-and installs the integrations executable as both i and ii. Git, Bun, npm, and
+and installs the integrations executable as i. Git, Bun, npm, and
 a source checkout are not required.
 "
 }
@@ -106,11 +106,10 @@ tar -xzf "$temporary_directory/$asset" -C "$temporary_directory"
 mkdir -p "$binary_directory"
 managed=false
 if [ -f "$binary_directory/integrations" ] &&
-  [ -L "$binary_directory/i" ] && [ "$(readlink "$binary_directory/i")" = "integrations" ] &&
-  [ -L "$binary_directory/ii" ] && [ "$(readlink "$binary_directory/ii")" = "integrations" ]; then
+  [ -L "$binary_directory/i" ] && [ "$(readlink "$binary_directory/i")" = "integrations" ]; then
   managed=true
 fi
-for target in "$binary_directory/integrations" "$binary_directory/i" "$binary_directory/ii"; do
+for target in "$binary_directory/integrations" "$binary_directory/i"; do
   if [ -d "$target" ] && [ ! -L "$target" ]; then
     printf '%s\n' "error: refusing to replace directory $target" >&2
     exit 1
@@ -126,27 +125,22 @@ done
 install -m 755 "$temporary_directory/integrations" "$binary_directory/integrations.new"
 mv "$binary_directory/integrations.new" "$binary_directory/integrations"
 ln -sf integrations "$binary_directory/i"
-ln -sf integrations "$binary_directory/ii"
+if [ "$(readlink "$binary_directory/ii" 2>/dev/null || true)" = "integrations" ]; then rm "$binary_directory/ii"; fi
 
 case ":${PATH:-}:" in
   *:"$binary_directory":*) ;;
   *) printf '%s\n' "warning: $binary_directory is not on PATH" >&2 ;;
 esac
-for command_name in i ii; do
-  installed="$binary_directory/$command_name"
-  resolved="$(command -v "$command_name" 2>/dev/null || true)"
-  if [ -n "$resolved" ] && [ "$resolved" != "$installed" ]; then
-    printf '%s\n' "warning: PATH resolves $command_name to $resolved instead of $installed" >&2
-  fi
-done
+resolved="$(command -v i 2>/dev/null || true)"
+if [ -n "$resolved" ] && [ "$resolved" != "$binary_directory/i" ]; then
+  printf '%s\n' "warning: PATH resolves i to $resolved instead of $binary_directory/i" >&2
+fi
 
 printf '%s\n' "integrations $version installed in $binary_directory.
 
-Start the local gateway at login:
-  ii install
+Log in to a gateway you already have:
+  i login --url <gateway>
 
-Or start it for this session:
-  ii serve -d
-
-Then open the control plane:
-  ii dashboard"
+Or run one on this machine, started at login:
+  i gateway install
+  i gateway dashboard"

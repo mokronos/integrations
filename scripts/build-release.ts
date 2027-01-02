@@ -5,7 +5,7 @@ import { Command, Flag } from "effect/cli"
 import * as BunServices from "@effect/platform-bun/BunServices"
 import packageMetadata from "../package.json" with { type: "json" }
 
-const CompileTarget = Schema.Literals([
+export const CompileTarget = Schema.Literals([
   "bun-linux-x64-baseline",
   "bun-linux-arm64",
   "bun-darwin-x64",
@@ -28,6 +28,11 @@ const webAssetModule = async (): Promise<string> => {
     throw new Error(`Built dashboard not found at ${webDirectory}`)
   }
 
+  const digest = new Bun.CryptoHasher("sha256")
+  for (const relativePath of paths) {
+    digest.update(relativePath).update(await Bun.file(path.join(webDirectory, relativePath)).bytes())
+  }
+
   const imports = paths.map(
     (relativePath, index) =>
       `import asset${index} from ${JSON.stringify(path.join(webDirectory, relativePath))} with { type: "file" }`
@@ -35,7 +40,7 @@ const webAssetModule = async (): Promise<string> => {
   const records = paths.map(
     (relativePath, index) => `  { path: ${JSON.stringify(relativePath)}, source: asset${index} }`
   )
-  return `${imports.join("\n")}\n\nexport const embeddedWebAssets = [\n${records.join(",\n")}\n]\n`
+  return `${imports.join("\n")}\n\nexport const embeddedWebAssets = [\n${records.join(",\n")}\n]\nexport const embeddedWebDigest = "${digest.digest("hex").slice(0, 16)}"\n`
 }
 
 const nativePackageFile = (packageName: string): string => {
@@ -87,7 +92,7 @@ const releasePlugin = (target: typeof CompileTarget.Type): BunPlugin => {
   }
 }
 
-const build = async (target: typeof CompileTarget.Type, outfile: string): Promise<void> => {
+export const buildRelease = async (target: typeof CompileTarget.Type, outfile: string): Promise<void> => {
   const result = await Bun.build({
     entrypoints: [path.join(repositoryDirectory, "apps", "cli", "src", "standalone.ts")],
     compile: { target, outfile: path.resolve(outfile) },
@@ -105,10 +110,12 @@ const build = async (target: typeof CompileTarget.Type, outfile: string): Promis
 const command = Command.make(
   "release:build",
   { target: Flag.Literals("target", CompileTarget.literals), outfile: Flag.String("outfile") },
-  (flags) => Effect.promise(() => build(flags.target, flags.outfile))
+  (flags) => Effect.promise(() => buildRelease(flags.target, flags.outfile))
 ).pipe(Command.withDescription("Build a standalone integrations release executable."))
 
-Command.runWith(command, { version: packageMetadata.version })(process.argv.slice(2)).pipe(
-  Effect.provide(BunServices.layer),
-  Effect.runPromise
-)
+if (import.meta.main) {
+  await Command.runWith(command, { version: packageMetadata.version })(process.argv.slice(2)).pipe(
+    Effect.provide(BunServices.layer),
+    Effect.runPromise
+  )
+}

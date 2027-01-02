@@ -22,7 +22,7 @@ describe("gateway service definitions", () => {
       { INTEGRATIONS_HOME: "/tmp/integrations home" }
     )
 
-    expect(unit).toContain("ExecStart=/opt/integrations serve --port 4788")
+    expect(unit).toContain("ExecStart=/opt/integrations gateway start --port 4788")
     expect(unit).toContain('Environment="INTEGRATIONS_HOME=/tmp/integrations home"')
     expect(unit).toContain('WorkingDirectory="/tmp/integrations home"')
     expect(unit).toContain("Restart=on-failure")
@@ -32,7 +32,7 @@ describe("gateway service definitions", () => {
     const plist = launchdPlist(descriptor, { INTEGRATIONS_HOME: "/tmp/integrations" })
 
     expect(plist).toContain(`<string>${serviceLabel}</string>`)
-    expect(plist).toContain("<string>serve</string>")
+    expect(plist).toContain("<string>start</string>")
     expect(plist).toContain("<string>/opt/integrations</string>")
     expect(plist).toContain("<key>INTEGRATIONS_HOME</key><string>/tmp/integrations</string>")
   })
@@ -44,7 +44,7 @@ describe("gateway service definitions", () => {
       "<string>/repo/apps/cli/src/main.ts</string>"
     )
     expect(systemdUnit({ ...descriptor, program }, { INTEGRATIONS_HOME: "/tmp/integrations" })).toContain(
-      "ExecStart=/home/me/.bun/bin/bun /repo/apps/cli/src/main.ts serve --port 4788"
+      "ExecStart=/home/me/.bun/bin/bun /repo/apps/cli/src/main.ts gateway start --port 4788"
     )
   })
 

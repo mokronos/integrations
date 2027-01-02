@@ -19,6 +19,7 @@ import {
   serviceErrorLogPath,
   serviceLabel,
   serviceLogPath,
+  startArguments,
   systemdUnit,
   type ServiceDescriptor
 } from "./service-descriptors.ts"
@@ -65,7 +66,7 @@ const launchdTarget = (): string => `gui/${process.getuid?.() ?? userInfo().uid}
 
 const unsupportedPlatform = (verb: string): ServiceError =>
   new ServiceError({
-    message: `ii ${verb} currently supports Linux systemd --user and macOS launchd (this is ${process.platform})`
+    message: `i gateway ${verb} currently supports Linux systemd --user and macOS launchd (this is ${process.platform})`
   })
 
 const attempt = <A>(work: () => Promise<A>): Effect.Effect<A, ServiceError> =>
@@ -168,18 +169,13 @@ const isStandalone = (): boolean => Bun.main.startsWith("/$bunfs/") || Bun.main.
 export const serviceProgram = (): ReadonlyArray<string> =>
   isStandalone() ? [process.execPath] : [process.execPath, Bun.main]
 
-/** The standalone executable and the `i`/`ii` links the installer put beside it. */
+/** The standalone executable and the `i` link the installer put beside it. */
 const installedFiles = async (): Promise<ReadonlyArray<string>> => {
   if (!isStandalone()) return []
   const executable = process.execPath
-  const links = await Promise.all(
-    ["i", "ii"].map(async (name) => {
-      const link = path.join(path.dirname(executable), name)
-      const target = await readlink(link).catch(() => undefined)
-      return target === path.basename(executable) ? [link] : []
-    })
-  )
-  return [executable, ...links.flat()]
+  const link = path.join(path.dirname(executable), "i")
+  const target = await readlink(link).catch(() => undefined)
+  return target === path.basename(executable) ? [executable, link] : [executable]
 }
 
 export interface Uninstalled {
@@ -315,12 +311,15 @@ export const startDetachedGateway = Effect.fn("Service.startDetached")(function*
     await mkdir(path.join(home, "logs"), { recursive: true })
     const stdout = openSync(logPath, "a")
     const stderr = openSync(errorPath, "a")
-    const child = Bun.spawn([...options.program, "serve", "--port", String(options.port), "--host", options.host], {
-      cwd: home,
-      stdin: "ignore",
-      stdout,
-      stderr
-    })
+    const child = Bun.spawn(
+      [...options.program, ...startArguments, "--port", String(options.port), "--host", options.host],
+      {
+        cwd: home,
+        stdin: "ignore",
+        stdout,
+        stderr
+      }
+    )
     closeSync(stdout)
     closeSync(stderr)
     child.unref()
@@ -435,7 +434,7 @@ export const stopGateway = Effect.fn("Service.stopGateway")(function* (): Effect
     })
   }
   const command = yield* processCommand(pid)
-  if (command !== undefined && !command.split(/\s+/).includes("serve")) {
+  if (command !== undefined && !command.includes(startArguments.join(" "))) {
     return yield* new ServiceError({
       message: `Refusing to stop pid ${pid}: its command line is not a gateway (${command}).`
     })

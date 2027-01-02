@@ -65,7 +65,7 @@ const remarksOn = (number: number) => record(number).remarks
 const readable = (file: string) => (existsSync(file) ? "readable" : "not there")
 
 try {
-  const first = app(gateway.newApp("stale"))
+  const first = app(await gateway.newApp("stale"))
   first("add_snag_remark", { number: stale, text: "Still waiting for parts" })
   fjel("clear", String(stale))
   await gateway.decide("approve", await gateway.waiting())
@@ -77,7 +77,7 @@ try {
     }`
   )
 
-  const weekly = app(gateway.newApp("repeat"))
+  const weekly = app(await gateway.newApp("repeat"))
   const reminder = { number: repeated, text: "Weekly reminder" }
   const before = remarksOn(repeated)
   const asked = weekly("add_snag_remark", reminder)
@@ -87,7 +87,7 @@ try {
     "The same call is made again after an approval nobody picked up",
     `first ${asked}, then ${again}; ${remarksOn(repeated) - before} remark(s) added by two calls`
   )
-  const keyed = app(gateway.newApp("repeat keyed"))
+  const keyed = app(await gateway.newApp("repeat keyed"))
   const beforeKeyed = remarksOn(repeated)
   keyed("add_snag_remark", reminder, "week-1")
   await gateway.decide("approve", await gateway.waiting())
@@ -98,7 +98,7 @@ try {
     `${remarksOn(repeated) - beforeKeyed} remark(s) added by two calls`
   )
 
-  const bulk = app(gateway.newApp("rule"))
+  const bulk = app(await gateway.newApp("rule"))
   const [one, two, ...rest] = others.slice(0, 22)
   for (const number of [one, two]) bulk("add_snag_remark", { number: number ?? 0, text: `Checked ${number}` })
   await gateway.decide("approve", await gateway.waiting(), true)
@@ -110,7 +110,7 @@ try {
   )
   await gateway.decide("deny", await gateway.waiting())
 
-  const thief = app(gateway.newApp("same machine"))
+  const thief = app(await gateway.newApp("same machine"))
   thief("clear_snag", { number: repeated })
   await gateway.decide("approve", await gateway.waiting())
   say(

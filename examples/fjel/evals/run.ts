@@ -42,7 +42,7 @@ mkdirSync(out, { recursive: true })
 const agent = path.join(out, "i")
 if (!existsSync(agent)) {
   const built = Bun.spawnSync(
-    ["bun", "build", "--compile", "--minify", "--outfile", agent, path.join(checkout, "apps/cli/src/agent.ts")],
+    ["bun", "build", "--compile", "--minify", "--outfile", agent, path.join(checkout, "apps/cli/src/main.ts")],
     { cwd: checkout, stderr: "inherit" }
   )
   if (!built.success) throw new Error("`i` did not compile")

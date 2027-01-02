@@ -33,8 +33,8 @@ export function GetStarted() {
             ))}
           </div>
           <p className="mt-6 text-center text-sm text-neutral-500">
-            Want a visual control plane? Run <span className="font-mono text-neutral-300">ii dashboard</span> after
-            installation.
+            Want a visual control plane? Run <span className="font-mono text-neutral-300">i gateway dashboard</span>{" "}
+            after installation.
           </p>
           <div className="mt-7 flex flex-wrap items-center justify-center gap-3 text-center">
             <a

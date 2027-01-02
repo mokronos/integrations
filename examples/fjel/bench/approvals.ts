@@ -221,9 +221,9 @@ const prepare = async (job: Job, records: string, directory: string, asked: stri
   if (job.mode === "gateway") {
     env.set("INTEGRATIONS_HOME", directory)
     env.set("INTEGRATIONS_URL", gateway.url)
-    env.set("INTEGRATIONS_API_KEY", gateway.newApp(job.id))
+    env.set("INTEGRATIONS_API_KEY", await gateway.newApp(job.id))
   }
-  if (job.mode === "gateway-code") env.set("INTEGRATIONS_KEY", gateway.newApp(job.id))
+  if (job.mode === "gateway-code") env.set("INTEGRATIONS_KEY", await gateway.newApp(job.id))
   if (inCodeMode(job.mode)) env.set("CLAUDE_CODE_EXPERIMENTAL_CODE_MODE", "1")
   const id = crypto.randomUUID()
   const session: Session = {
