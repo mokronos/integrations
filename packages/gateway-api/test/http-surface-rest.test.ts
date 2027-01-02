@@ -1,13 +1,13 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Schema } from "effect"
+import { Effect, Option, Schema } from "effect"
 import {
   asJson,
-  blobHandleKey,
-  BlobRef,
+  blobIdOf,
   delegationTemplateOf,
   maxUploadBytes,
   OAuthScopeRequired,
   ToolCallFailed,
+  UploadedFile,
   whenPresent
 } from "@integragents/contracts"
 import { BlobStore, EventsRefused } from "@integragents/integrations"
@@ -681,9 +681,10 @@ describe("gateway http surface", () => {
       const query = new URLSearchParams({ filename: "Übersicht.pdf", contentType: "application/pdf" })
       const uploaded = yield* send("POST", `/v1/blobs?${query}`, { body: content })
       expect(uploaded.status).toBe(200)
-      const { [blobHandleKey]: id } = yield* Effect.promise(() => uploaded.json()).pipe(
-        Effect.flatMap(Schema.decodeUnknownEffect(BlobRef))
+      const { uri } = yield* Effect.promise(() => uploaded.json()).pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(UploadedFile))
       )
+      const id = Option.getOrThrow(blobIdOf(uri))
       expect((yield* blobs.open(id)).metadata).toEqual({
         filename: "Übersicht.pdf",
         contentType: "application/pdf",

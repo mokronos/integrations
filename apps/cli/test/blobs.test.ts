@@ -83,7 +83,7 @@ describe("a file a call returned", { concurrent: true }, () => {
 })
 
 describe("a file sent with a call", () => {
-  it.live("is uploaded, and the call carries the gateway's handle in its place", () =>
+  it.live("is uploaded, and the call carries its URI in its place", () =>
     Effect.gen(function* () {
       const home = yield* temporaryDirectory("integrations-cli-")
       writeFileSync(path.join(home, "Übersicht.pdf"), "content")
@@ -94,7 +94,7 @@ describe("a file sent with a call", () => {
         received.push([pathname, searchParams.get("filename"), searchParams.get("contentType"), body])
         return Response.json(
           pathname === "/v1/blobs"
-            ? { "@integrations/blob": blobId }
+            ? { uri: `integrations://blobs/${blobId}` }
             : { status: "succeeded", invocationId: "inv_1", result: null }
         )
       })
@@ -104,7 +104,7 @@ describe("a file sent with a call", () => {
       expect(sent.exitCode, sent.stderr).toBe(0)
       expect(received[0]).toEqual(["/v1/blobs", "Übersicht.pdf", "application/pdf", "content"])
       expect(JSON.parse(received[1]?.[3] ?? "")).toMatchObject({
-        arguments: { body: { files: [{ "@integrations/blob": blobId }] } }
+        arguments: { body: { files: [`integrations://blobs/${blobId}`] } }
       })
     }).pipe(Effect.provide(testServices))
   )

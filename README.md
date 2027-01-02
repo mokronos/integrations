@@ -48,13 +48,21 @@ directly with `i`.
 `apps/host-cloudflare/` also runs the gateway on Cloudflare Workers. It is
 experimental: the local and self-hosted paths are the ones to rely on.
 
+## Sending files
+
+A call names a file in its arguments, the same way for MCP and OpenAPI, and the
+gateway sends the content: as base64 to an MCP server, as a file to an HTTP API
+that takes one. `i` uploads a local file named as
+`{"@integrations/file":"./report.pdf"}`. Other clients send it to
+`POST /v1/blobs` and give the `uri` they get back as the argument. The same works
+for the `uri` of a file that another call returned. The gateway keeps files for 7
+days, and a call can carry 16 MB of them as base64.
+
 ## OpenAPI (legacy)
 
 The gateway connects MCP servers. It can still add a plain HTTP API by the URL
 of its OpenAPI 3 or Google Discovery document, but that is a legacy feature and
 unsupported. It covers the basics: operations that take JSON, a form or a file.
-`i` uploads a local file named as `{"@integrations/file":"./report.pdf"}` in the
-arguments; other clients send it to `POST /v1/blobs` and pass on the handle.
 
 All of it lives in `packages/integrations/src/openapi/`, and the rest of the
 gateway imports only its `index.ts`, so that it can be removed once the services

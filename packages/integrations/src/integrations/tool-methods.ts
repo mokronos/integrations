@@ -27,6 +27,7 @@ import { CatalogStore } from "../catalog/store.ts"
 import type { ConnectionRecord, ConnectionReference, IntegrationRecord, ToolFilter } from "../catalog/store.ts"
 import { InvocationError } from "../errors.ts"
 import type { StorageError } from "../errors.ts"
+import { withFilesAsBase64 } from "../files.ts"
 import { HostToolError, HostTools } from "../host-tools.ts"
 import type { ToolCallContext } from "../host-tools.ts"
 import { McpClient } from "../mcp/client.ts"
@@ -272,11 +273,12 @@ export const toolMethods = (
         const run = (credential: Option.Option<ResolvedCredential>) =>
           Effect.gen(function* (): Effect.fn.Return<ToolExecution, IntegrationFailure | InvocationError> {
             if (call.kind === "mcp") {
+              const sent = yield* withFilesAsBase64(tool.name, input).pipe(Effect.provideService(BlobStore, blobs))
               const called = yield* mcp.callTool(
                 yield* requireMcpServer(integration),
                 mcpCredential(credential),
                 { name: call.tool, inputSchema: tool.inputSchema },
-                input,
+                sent,
                 answer
               )
               if (called.toolsChanged) yield* store.scheduleToolRefresh(connection, yield* Clock.currentTimeMillis)

@@ -1,8 +1,18 @@
 import { Option, Schema } from "effect"
 import { isJsonObject, type Json } from "./json.ts"
 
-export const BlobId = Schema.String.pipe(Schema.brand("BlobId"))
+export const BlobId = Schema.String.check(Schema.isPattern(/^[0-9a-f]{32}$/)).pipe(Schema.brand("BlobId"))
 export type BlobId = typeof BlobId.Type
+
+export const blobResourcePrefix = "integrations://blobs/"
+
+/** Names a file the gateway holds, as a resource to read and in the arguments of a call. */
+export const blobResourceUri = (id: BlobId): string => `${blobResourcePrefix}${id}`
+
+const decodeBlobId = Schema.decodeUnknownOption(BlobId)
+
+export const blobIdOf = (uri: string): Option.Option<BlobId> =>
+  uri.startsWith(blobResourcePrefix) ? decodeBlobId(uri.slice(blobResourcePrefix.length)) : Option.none()
 
 /**
  * Distinctive enough that a real API response cannot collide with it: a plain
@@ -12,6 +22,8 @@ export const blobHandleKey = "@integrations/blob"
 
 export const BlobHandle = Schema.Struct({
   [blobHandleKey]: BlobId,
+  /** What the arguments of a later call name this file by; results stored before it existed lack it. */
+  uri: Schema.optional(Schema.String),
   bytes: Schema.Number,
   contentType: Schema.String,
   sha256: Schema.String,
@@ -37,11 +49,10 @@ export const handlesIn = (value: Json): ReadonlyArray<BlobHandle> =>
           : []
   })
 
-/** All that names a file in the arguments of a call; a handle that another call returned will do. */
-export const BlobRef = Schema.Struct({ [blobHandleKey]: BlobId })
-export type BlobRef = typeof BlobRef.Type
+/** What an upload answers with: the `blobResourceUri` to name the file by. */
+export const UploadedFile = Schema.Struct({ uri: Schema.String })
 
-/** Names a file on the machine of the caller, which its client uploads and replaces with a `BlobRef`. */
+/** Names a file on the machine of the caller, which its client uploads and replaces with its `blobResourceUri`. */
 export const localFileKey = "@integrations/file"
 
 export const LocalFileRef = Schema.Struct({ [localFileKey]: Schema.String })

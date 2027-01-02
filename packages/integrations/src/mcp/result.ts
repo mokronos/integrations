@@ -1,15 +1,10 @@
 import { Effect, Option, Result, Schema, Stream } from "effect"
 import { Base64 } from "effect/encoding"
-import {
-  blobHandleKey,
-  binaryNote,
-  parseJsonString,
-  ResourceLinkAttachment,
-  whenPresent
-} from "@integragents/contracts"
+import { binaryNote, parseJsonString, ResourceLinkAttachment, whenPresent } from "@integragents/contracts"
 import type { Attachment, BlobHandle, Json, ReplyBlock, ToolReply } from "@integragents/contracts"
 import { InvocationError, savingResultOf } from "../errors.ts"
 import type { StorageError } from "../errors.ts"
+import { handleOf } from "../files.ts"
 import { BlobStore } from "../storage/blobs.ts"
 
 const Meta = Schema.Record(Schema.String, Schema.Json)
@@ -82,13 +77,7 @@ const storeBase64 = (
     const stored = yield* blobs
       .write({ contentType, filename: undefined }, Stream.succeed(bytes))
       .pipe(savingResultOf(tool))
-    return {
-      [blobHandleKey]: stored.id,
-      bytes: stored.bytes,
-      contentType,
-      sha256: stored.sha256,
-      note: binaryNote(contentType)
-    }
+    return handleOf(stored, binaryNote(contentType))
   })
 
 const attachmentOf = (

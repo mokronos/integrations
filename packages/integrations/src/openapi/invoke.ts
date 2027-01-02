@@ -1,11 +1,9 @@
-import { Effect, Option, Schema, Stream } from "effect"
+import { Effect, Option, Stream } from "effect"
 import { Base64 } from "effect/encoding"
 import { HttpClient, HttpClientRequest } from "effect/http"
 import type { HttpClientError, HttpClientResponse } from "effect/http"
 import {
   binaryNote,
-  blobHandleKey,
-  BlobRef,
   defaultMaxInlineBytes,
   isJsonObject,
   isJsonString,
@@ -20,6 +18,7 @@ import type { AuthPlacement, Json } from "@integragents/contracts"
 import type { ResolvedCredential } from "../catalog/auth-methods.ts"
 import { InvocationError, savingResultOf } from "../errors.ts"
 import type { StorageError } from "../errors.ts"
+import { fileNamedBy, handleOf, readFile, withFilesAsBase64 } from "../files.ts"
 import { BlobStore } from "../storage/blobs.ts"
 import { hostOf, refusedDestination, transportCode } from "../unreachable.ts"
 import type { CallParameter, HttpCall } from "./call.ts"
@@ -68,26 +67,6 @@ const listed = (value: Json, encode = textOf): string =>
 
 const pathText = (value: Json): string => encodeURIComponent(textOf(value))
 
-const decodeFile = Schema.decodeUnknownOption(BlobRef)
-
-const fileOf = Effect.fnUntraced(
-  function* (_tool: string, { [blobHandleKey]: id }: BlobRef) {
-    const blobs = yield* BlobStore
-    const { metadata } = yield* blobs.open(id)
-    return new File([new Uint8Array(yield* blobs.readAll(id))], metadata.filename ?? id, { type: metadata.contentType })
-  },
-  (reading, tool, { [blobHandleKey]: id }) =>
-    Effect.catchTag(reading, "NotFound", () =>
-      Effect.fail(
-        new InvocationError({
-          code: "invalid_argument",
-          detail: `${tool} was given the file ${id}, which the gateway does not hold or no longer holds: send it again`,
-          arguments: ["body"]
-        })
-      )
-    )
-)
-
 const withBody = Effect.fnUntraced(function* (
   request: HttpClientRequest.HttpClientRequest,
   tool: string,
@@ -95,12 +74,12 @@ const withBody = Effect.fnUntraced(function* (
   body: Json
 ) {
   if (jsonContentType.test(contentType)) {
-    return HttpClientRequest.bodyText(request, JSON.stringify(body), contentType)
+    return HttpClientRequest.bodyText(request, JSON.stringify(yield* withFilesAsBase64(tool, body)), contentType)
   }
   if (urlEncodedType.test(contentType)) {
     return HttpClientRequest.bodyUrlParams(
       request,
-      Object.entries(objectEntries(body)).flatMap(([name, value]) =>
+      Object.entries(objectEntries(yield* withFilesAsBase64(tool, body))).flatMap(([name, value]) =>
         pairsOf({ name, style: encoding?.[name]?.style ?? "form", explode: encoding?.[name]?.explode ?? true }, value)
       )
     )
@@ -109,18 +88,21 @@ const withBody = Effect.fnUntraced(function* (
     const form = new FormData()
     for (const [name, value] of Object.entries(objectEntries(body))) {
       for (const entry of Array.isArray(value) ? value : [value]) {
-        const file = decodeFile(entry)
-        form.append(name, Option.isSome(file) ? yield* fileOf(tool, file.value) : textOf(entry))
+        const file = fileNamedBy(entry)
+        form.append(
+          name,
+          Option.isSome(file) ? yield* readFile(tool, file.value) : textOf(yield* withFilesAsBase64(tool, entry))
+        )
       }
     }
     return HttpClientRequest.bodyFormData(request, form)
   }
   const declared = contentType.includes("*") ? undefined : contentType
-  const referenced = decodeFile(body)
-  if (Option.isNone(referenced)) {
+  const named = fileNamedBy(body)
+  if (Option.isNone(named)) {
     return HttpClientRequest.bodyText(request, textOf(body), declared ?? "text/plain")
   }
-  const file = yield* fileOf(tool, referenced.value)
+  const file = yield* readFile(tool, named.value)
   const known = file.type === "application/octet-stream" ? declared : file.type
   return HttpClientRequest.bodyUint8Array(
     request,
@@ -265,13 +247,7 @@ const answerOf = Effect.fnUntraced(function* (
   ) {
     const blobs = yield* BlobStore
     const blob = yield* blobs.write({ contentType, filename: undefined }, content)
-    return {
-      [blobHandleKey]: blob.id,
-      bytes: blob.bytes,
-      contentType,
-      sha256: blob.sha256,
-      note: note(blob.bytes)
-    }
+    return handleOf(blob, note(blob.bytes))
   })
   if (contentType !== "" && !isTextualContentType(contentType)) {
     return yield* stored(response.stream, () => binaryNote(contentType)).pipe(savingResultOf(tool))

@@ -17,10 +17,10 @@ import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api"
 import {
   ApprovalId,
   BlobId,
-  BlobRef,
   CredentialIdentity,
   IdempotencyKey,
-  PendingApproval
+  PendingApproval,
+  UploadedFile
 } from "@integragents/contracts"
 import {
   Alias,
@@ -142,7 +142,7 @@ export const DelegatedGroup = HttpApiGroup.make("delegated")
         contentType: Schema.optional(Schema.String)
       },
       payload: HttpApiSchema.StreamUint8Array({ maxBytes: maxUploadBytes }),
-      success: BlobRef
+      success: UploadedFile
     }).annotate(RequiredAccess, "delegated")
   )
   .middleware(Authority)
